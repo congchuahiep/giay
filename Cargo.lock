@@ -5560,15 +5560,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "test-gpui-wysiwyg"
-version = "0.1.0"
-dependencies = [
- "gpui-ce",
- "gpui_ce_platform",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7025,6 +7016,23 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "wysiwyg-app"
+version = "0.1.0"
+dependencies = [
+ "gpui-ce",
+ "gpui_ce_platform",
+ "wysiwyg-editor",
+]
+
+[[package]]
+name = "wysiwyg-editor"
+version = "0.1.0"
+dependencies = [
+ "gpui-ce",
+ "unicode-segmentation",
+]
 
 [[package]]
 name = "x11"

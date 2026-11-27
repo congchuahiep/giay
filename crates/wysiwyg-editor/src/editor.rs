@@ -41,8 +41,7 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let document = sample_document();
+    pub fn new(document: Document, cx: &mut Context<Self>) -> Self {
         let selection = Selection::caret(document.last_position());
         Self {
             document,
@@ -1044,19 +1043,5 @@ fn block_kind_label(kind: BlockKind) -> String {
         BlockKind::Heading { level } => format!("heading {level}"),
         BlockKind::Bullet => "bullet".to_string(),
         BlockKind::Ordered => "ordered".to_string(),
-    }
-}
-
-fn sample_document() -> Document {
-    Document {
-        blocks: vec![
-            Block::heading(1, "GPUI WYSIWYG"),
-            Block::paragraph("Milestone 2: block model với paragraph, heading và list."),
-            Block::bullet("Enter để tách block, Backspace để gộp block."),
-            Block::bullet("Gõ `# `, `## `, `- ` hoặc `1. ` ở đầu paragraph để đổi kiểu."),
-            Block::ordered("Bôi đen nhiều block rồi thử Ctrl+B / Ctrl+I / Ctrl+U."),
-            Block::ordered("Click hoặc kéo chuột để đặt caret và selection."),
-            Block::paragraph("Đây là block cuối. Thử xóa hết để xem placeholder."),
-        ],
     }
 }
