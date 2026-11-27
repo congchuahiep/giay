@@ -1,0 +1,9 @@
+[package]
+name = "test-gpui-wysiwyg"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui = { package = "gpui-ce", version = "0.3.0" }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
+unicode-segmentation = "1"
