@@ -1,0 +1,11 @@
+//! The document model: blocks, the runs inside them, and the edits on them.
+//!
+//! Nothing in this module touches the GUI, so every rule here is unit tested.
+
+mod block;
+mod document;
+mod marks;
+
+pub use block::*;
+pub use document::*;
+pub use marks::*;

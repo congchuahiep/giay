@@ -1,16 +1,19 @@
-mod document;
-mod document_editor;
-mod editor;
+mod editing;
+mod model;
+mod ui;
 
 use freya::{
     prelude::*,
     winit::platform::windows::{BackdropType, WindowExtWindows},
 };
 
+use crate::model::{BlockKind, Document};
+use crate::ui::Editor;
+
 fn main() {
     launch(
         LaunchConfig::new().with_window(
-            WindowConfig::new(editor::editor)
+            WindowConfig::new(|| Editor::new(sample_document()))
                 .with_title("Freya WYSIWYG")
                 .with_transparency(true)
                 .with_background(Color::TRANSPARENT)
@@ -20,4 +23,31 @@ fn main() {
                 .with_size(900., 700.),
         ),
     )
+}
+
+fn sample_document() -> Document {
+    Document::from_blocks([
+        (BlockKind::Heading(1), "Freya WYSIWYG".to_string()),
+        (
+            BlockKind::Paragraph,
+            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
+        ),
+        (BlockKind::Heading(2), "Try it".to_string()),
+        (
+            BlockKind::Bulleted,
+            "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
+        ),
+        (
+            BlockKind::Bulleted,
+            "Enter splits a block, Backspace at the start merges it back".to_string(),
+        ),
+        (
+            BlockKind::Numbered,
+            "Headings and lists are block kinds".to_string(),
+        ),
+        (
+            BlockKind::Numbered,
+            "The toolbar acts on the block you edited last".to_string(),
+        ),
+    ])
 }

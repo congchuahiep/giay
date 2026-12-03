@@ -1,0 +1,230 @@
+//! The app root: a toolbar above the block list.
+
+use std::rc::Rc;
+
+use freya::prelude::*;
+
+use crate::editing::DocumentEditor;
+use crate::model::{Block, BlockKind, Document, Mark};
+
+use super::BlockView;
+
+/// The app root: a toolbar above the block list.
+#[derive(PartialEq)]
+pub struct Editor {
+    document: Document,
+    key: DiffKey,
+}
+
+impl Editor {
+    pub fn new(document: Document) -> Self {
+        Self {
+            document,
+            key: DiffKey::None,
+        }
+    }
+}
+
+impl KeyExt for Editor {
+    fn key_mut(&mut self) -> &mut DiffKey {
+        &mut self.key
+    }
+}
+
+impl Component for Editor {
+    fn render(&self) -> impl IntoElement {
+        let preferred_theme = Platform::get().current_window().preferred_theme;
+        let theme = use_init_theme(|| preferred_theme.peek().to_theme());
+
+        use_side_effect(move || {
+            let mut theme = theme;
+            theme.set(preferred_theme.read().to_theme());
+        });
+
+        // The document is only read once, when the editing state is created, so
+        // keep one copy for the component and hand out cheap handles to it.
+        let document = use_hook(|| Rc::new(self.document.clone()));
+        let editor = use_state(move || DocumentEditor::new(Document::clone(&document)));
+
+        let (text_color, muted_color) = {
+            let theme = theme.read();
+            (
+                theme.color(ColorRole::TextPrimary),
+                theme.color(ColorRole::TextSecondary),
+            )
+        };
+
+        let (block_ids, marks, active_kind) = {
+            let state = editor.read();
+            (
+                state
+                    .doc()
+                    .blocks()
+                    .iter()
+                    .map(Block::id)
+                    .collect::<Vec<_>>(),
+                state.marks_at_selection(),
+                state.active_kind(),
+            )
+        };
+
+        let on_paragraph = move |_: Event<PressEventData>| {
+            let mut editor = editor;
+            let mut state = editor.write();
+            state.set_kind(BlockKind::Paragraph);
+            state.refocus();
+        };
+        let on_heading_1 = move |_: Event<PressEventData>| {
+            let mut editor = editor;
+            let mut state = editor.write();
+            state.set_kind(BlockKind::Heading(1));
+            state.refocus();
+        };
+        let on_heading_2 = move |_: Event<PressEventData>| {
+            let mut editor = editor;
+            let mut state = editor.write();
+            state.set_kind(BlockKind::Heading(2));
+            state.refocus();
+        };
+        let on_heading_3 = move |_: Event<PressEventData>| {
+            let mut editor = editor;
+            let mut state = editor.write();
+            state.set_kind(BlockKind::Heading(3));
+            state.refocus();
+        };
+        let on_bulleted = move |_: Event<PressEventData>| {
+            let mut editor = editor;
+            let mut state = editor.write();
+            state.set_kind(BlockKind::Bulleted);
+            state.refocus();
+        };
+        let on_numbered = move |_: Event<PressEventData>| {
+            let mut editor = editor;
+            let mut state = editor.write();
+            state.set_kind(BlockKind::Numbered);
+            state.refocus();
+        };
+        let on_bold = move |_: Event<PressEventData>| {
+            let mut editor = editor;
+            let mut state = editor.write();
+            state.toggle_mark(Mark::Bold);
+            state.refocus();
+        };
+        let on_italic = move |_: Event<PressEventData>| {
+            let mut editor = editor;
+            let mut state = editor.write();
+            state.toggle_mark(Mark::Italic);
+            state.refocus();
+        };
+        let on_code = move |_: Event<PressEventData>| {
+            let mut editor = editor;
+            let mut state = editor.write();
+            state.toggle_mark(Mark::Code);
+            state.refocus();
+        };
+        let on_strikethrough = move |_: Event<PressEventData>| {
+            let mut editor = editor;
+            let mut state = editor.write();
+            state.toggle_mark(Mark::Strikethrough);
+            state.refocus();
+        };
+
+        rect()
+            .expanded()
+            .background(Color::TRANSPARENT)
+            .color(text_color)
+            .content(Content::Flex)
+            .padding(Gaps::new_all(24.))
+            .spacing(12.)
+            .child(
+                rect()
+                    .horizontal()
+                    .width(Size::fill())
+                    .spacing(6.)
+                    .child(Button::new().on_press(on_paragraph).child("¶"))
+                    .child(Button::new().on_press(on_heading_1).child("H1"))
+                    .child(Button::new().on_press(on_heading_2).child("H2"))
+                    .child(Button::new().on_press(on_heading_3).child("H3"))
+                    .child(Button::new().on_press(on_bulleted).child("•"))
+                    .child(Button::new().on_press(on_numbered).child("1."))
+                    .child(
+                        Button::new().on_press(on_bold).child(
+                            label()
+                                .font_weight(if marks.bold {
+                                    FontWeight::BOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text("B"),
+                        ),
+                    )
+                    .child(
+                        Button::new().on_press(on_italic).child(
+                            label()
+                                .font_slant(if marks.italic {
+                                    FontSlant::Italic
+                                } else {
+                                    FontSlant::Upright
+                                })
+                                .text("I"),
+                        ),
+                    )
+                    .child(
+                        Button::new().on_press(on_code).child(
+                            label()
+                                .color(if marks.code { muted_color } else { text_color })
+                                .text("</>"),
+                        ),
+                    )
+                    .child(
+                        Button::new().on_press(on_strikethrough).child(
+                            label()
+                                .text_decoration(if marks.strikethrough {
+                                    TextDecoration::LineThrough
+                                } else {
+                                    TextDecoration::None
+                                })
+                                .text("S"),
+                        ),
+                    ),
+            )
+            .child(
+                ScrollView::new()
+                    .width(Size::fill())
+                    .height(Size::flex(1.))
+                    .child(
+                        rect()
+                            .width(Size::fill())
+                            .spacing(2.)
+                            .children(block_ids.into_iter().map(|id| BlockView::new(id, editor))),
+                    ),
+            )
+            .child(
+                label()
+                    .color(muted_color)
+                    .font_size(12.)
+                    .text(hint(active_kind)),
+            )
+    }
+
+    fn render_key(&self) -> DiffKey {
+        self.key.clone().or(self.default_key())
+    }
+}
+
+fn hint(active_kind: Option<BlockKind>) -> String {
+    let kind = match active_kind {
+        Some(BlockKind::Paragraph) => "paragraph",
+        Some(BlockKind::Heading(1)) => "heading 1",
+        Some(BlockKind::Heading(2)) => "heading 2",
+        Some(BlockKind::Heading(3)) => "heading 3",
+        Some(BlockKind::Heading(_)) => "heading",
+        Some(BlockKind::Bulleted) => "bulleted list",
+        Some(BlockKind::Numbered) => "numbered list",
+        None => "no block",
+    };
+
+    format!(
+        "{kind} · Shift+arrows select across blocks · Ctrl+B/I/E marks · Ctrl+A all · Enter splits · Backspace at the start merges"
+    )
+}

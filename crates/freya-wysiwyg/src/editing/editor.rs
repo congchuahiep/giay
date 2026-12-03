@@ -1,52 +1,15 @@
-//! A document level editing hook.
+//! The document, the caret, the selection and the keys, edited as one unit.
 //!
 //! Freya's `use_editable` drives one `paragraph()`: its caret, its selection and
 //! the keys it handles all belong to a single block. A block editor needs the
-//! opposite, one caret and one selection over the whole document, so this hook
-//! keeps that state next to the document model and hands the view the pieces it
-//! needs to render it.
+//! opposite, one caret and one selection over the whole document, so that state
+//! lives here instead, next to the document model.
 
 use freya::prelude::*;
 
-use crate::document::{Block, BlockId, BlockKind, Document, Mark, Marks};
+use crate::model::{Block, BlockId, BlockKind, Document, Mark, Marks};
 
-/// A position in the document: a block and a character offset inside it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Point {
-    pub block: BlockId,
-    pub index: usize,
-}
-
-/// Where a selection starts (`anchor`) and where the caret is (`focus`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Selection {
-    pub anchor: Point,
-    pub focus: Point,
-}
-
-impl Selection {
-    fn caret(point: Point) -> Self {
-        Self {
-            anchor: point,
-            focus: point,
-        }
-    }
-
-    pub fn collapsed(self) -> bool {
-        self.anchor == self.focus
-    }
-}
-
-/// One step of caret movement.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Motion {
-    Left,
-    Right,
-    Up,
-    Down,
-    Home,
-    End,
-}
+use super::{Motion, Point, Selection};
 
 /// The document, the caret and the selection, edited as one unit.
 #[derive(Clone, PartialEq)]
@@ -60,7 +23,7 @@ pub struct DocumentEditor {
 }
 
 impl DocumentEditor {
-    fn new(doc: Document) -> Self {
+    pub(crate) fn new(doc: Document) -> Self {
         let first = doc
             .blocks()
             .first()
@@ -118,17 +81,8 @@ impl DocumentEditor {
             return None;
         }
 
-        let length = self.doc.block(block)?.len_chars();
-        let from = if block == start.block { start.index } else { 0 };
-        let to = if block == end.block {
-            end.index
-        } else {
-            length
-        };
-
-        (from < to).then_some((from, to))
+        self.local_range(block, start, end)
     }
-
     /// The composition an input method is showing, when it belongs to `block`.
     pub fn preedit_in(&self, block: BlockId) -> Option<(usize, &str)> {
         self.preedit.as_ref().and_then(|(point, text)| {
@@ -143,8 +97,8 @@ impl DocumentEditor {
             return Marks::default();
         }
 
-        let ids = self.block_ids_between(start.block, end.block);
-        ids.into_iter()
+        self.block_ids_between(start.block, end.block)
+            .into_iter()
             .filter_map(|id| {
                 let block = self.doc.block(id)?;
                 let (from, to) = self.local_range(id, start, end)?;
@@ -495,34 +449,11 @@ impl DocumentEditor {
     }
 }
 
-/// Shared handle to a [`DocumentEditor`].
-#[derive(Clone, Copy, PartialEq)]
-pub struct DocumentEditorHandle {
-    state: State<DocumentEditor>,
-}
-
-impl DocumentEditorHandle {
-    /// Read the editor, subscribing the caller to its changes.
-    pub fn with<R>(&self, read: impl FnOnce(&DocumentEditor) -> R) -> R {
-        read(&self.state.read())
-    }
-
-    /// Change the editor from an event handler.
-    pub fn edit(&self, change: impl FnOnce(&mut DocumentEditor)) {
-        let mut state = self.state;
-        change(&mut state.write());
-    }
-}
-
-/// Create the document, caret and selection state of a block editor.
-pub fn use_document_editor(init: impl FnOnce() -> Document) -> DocumentEditorHandle {
-    let state = use_state(move || DocumentEditor::new(init()));
-
-    DocumentEditorHandle { state }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editing::{Motion, Point};
+    use crate::model::{Block, BlockKind, Document};
 
     fn editor(blocks: &[(BlockKind, &str)]) -> DocumentEditor {
         DocumentEditor::new(Document::from_blocks(
