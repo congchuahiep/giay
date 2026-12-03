@@ -123,6 +123,14 @@ pub fn utf16_to_char(text: &str, utf16_index: usize) -> usize {
     text.chars().count()
 }
 
+/// Byte offset of a character index, or the end of the string.
+fn byte_index(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map(|(byte, _)| byte)
+        .unwrap_or(text.len())
+}
+
 /// One paragraph, heading or list item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -265,6 +273,42 @@ impl Block {
         let index = index.min(cells.len());
         let previous = index.saturating_sub(1);
         cells[previous].1
+    }
+
+    /// Insert text at a character offset. The inserted text inherits the marks of
+    /// the character before it, the way typing does.
+    pub fn insert_text(&mut self, index: usize, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+
+        let mut plain = self.plain_text();
+        let byte = byte_index(&plain, index);
+        plain.insert_str(byte, text);
+        self.replace_text(&plain);
+    }
+
+    /// Remove a character range.
+    pub fn remove_range(&mut self, range: Range<usize>) {
+        let plain = self.plain_text();
+        let start = byte_index(&plain, range.start);
+        let end = byte_index(&plain, range.end);
+        if start >= end {
+            return;
+        }
+
+        let mut rest = plain;
+        rest.replace_range(start..end, "");
+        self.replace_text(&rest);
+    }
+
+    /// Text between two character offsets.
+    pub fn text_range(&self, range: Range<usize>) -> String {
+        self.plain_text()
+            .chars()
+            .skip(range.start)
+            .take(range.end.saturating_sub(range.start))
+            .collect()
     }
 
     /// Split the runs at `index`, returning the runs that move to the new block.
@@ -412,6 +456,48 @@ impl Document {
         number
     }
 
+    /// Delete everything between two points, merging the two boundary blocks into
+    /// the first one. Returns where the caret belongs afterwards.
+    pub fn delete_range(
+        &mut self,
+        start: (BlockId, usize),
+        end: (BlockId, usize),
+    ) -> Option<(BlockId, usize)> {
+        let (start, end) = self.sorted(start, end);
+        let start_index = self.index_of(start.0)?;
+        let end_index = self.index_of(end.0)?;
+
+        if start_index == end_index {
+            self.blocks[start_index].remove_range(start.1..end.1);
+            return Some(start);
+        }
+
+        let prefix = self.blocks[start_index].text_range(0..start.1);
+        let suffix = self.blocks[end_index].text_range(end.1..usize::MAX);
+        self.blocks[start_index].replace_text(&format!("{prefix}{suffix}"));
+        self.blocks.drain(start_index + 1..=end_index);
+
+        Some(start)
+    }
+
+    /// Put two points in document order.
+    pub fn sorted(
+        &self,
+        a: (BlockId, usize),
+        b: (BlockId, usize),
+    ) -> ((BlockId, usize), (BlockId, usize)) {
+        let order = match (self.index_of(a.0), self.index_of(b.0)) {
+            (Some(a_index), Some(b_index)) => a_index.cmp(&b_index),
+            _ => std::cmp::Ordering::Equal,
+        };
+
+        match order {
+            std::cmp::Ordering::Greater => (b, a),
+            std::cmp::Ordering::Equal if a.1 > b.1 => (b, a),
+            _ => (a, b),
+        }
+    }
+
     fn allocate_id(&mut self) -> BlockId {
         let id = BlockId(self.next_id);
         self.next_id += 1;
@@ -424,11 +510,7 @@ mod tests {
     use super::*;
 
     fn doc(blocks: &[(BlockKind, &str)]) -> Document {
-        Document::from_blocks(
-            blocks
-                .iter()
-                .map(|(kind, text)| (*kind, text.to_string())),
-        )
+        Document::from_blocks(blocks.iter().map(|(kind, text)| (*kind, text.to_string())))
     }
 
     fn bold() -> Marks {
@@ -523,7 +605,10 @@ mod tests {
     fn splitting_keeps_the_text_and_marks_on_both_sides() {
         let mut document = doc(&[(BlockKind::Paragraph, "hello world")]);
         let id = first_id(&document);
-        document.block_mut(id).unwrap().toggle_mark(0..5, Mark::Bold);
+        document
+            .block_mut(id)
+            .unwrap()
+            .toggle_mark(0..5, Mark::Bold);
 
         let created = document.split(id, 5).unwrap();
 
@@ -572,7 +657,10 @@ mod tests {
         let (surviving, caret) = document.merge_with_previous(second).unwrap();
 
         assert_eq!(document.blocks().len(), 1);
-        assert_eq!(document.block(surviving).unwrap().plain_text(), "hello world");
+        assert_eq!(
+            document.block(surviving).unwrap().plain_text(),
+            "hello world"
+        );
         assert_eq!(caret, 5);
     }
 
@@ -655,5 +743,67 @@ mod tests {
         assert_eq!(utf16_to_char(text, 2), 1);
         assert_eq!(utf16_to_char(text, 3), 2);
         assert_eq!(utf16_to_char(text, 99), 3);
+    }
+
+    #[test]
+    fn inserting_text_keeps_the_marks_around_it() {
+        let id = BlockId(0);
+        let mut block = Block::with_text(id, BlockKind::Paragraph, "hello");
+        block.toggle_mark(0..5, Mark::Bold);
+
+        block.insert_text(2, "XY");
+
+        assert_eq!(block.plain_text(), "heXYllo");
+        assert_eq!(block.runs().len(), 1);
+        assert_eq!(block.runs()[0].marks, bold());
+    }
+
+    #[test]
+    fn removing_a_range_keeps_the_text_outside_it() {
+        let id = BlockId(0);
+        let mut block = Block::with_text(id, BlockKind::Paragraph, "hello world");
+
+        block.remove_range(5..11);
+
+        assert_eq!(block.plain_text(), "hello");
+    }
+
+    #[test]
+    fn text_ranges_clamp_to_the_block() {
+        let id = BlockId(0);
+        let block = Block::with_text(id, BlockKind::Paragraph, "hello");
+
+        assert_eq!(block.text_range(1..4), "ell");
+        assert_eq!(block.text_range(2..99), "llo");
+        assert_eq!(block.text_range(4..2), "");
+    }
+
+    #[test]
+    fn deleting_inside_a_block_keeps_the_blocks() {
+        let mut document = doc(&[(BlockKind::Paragraph, "hello")]);
+        let id = document.blocks()[0].id();
+
+        let caret = document.delete_range((id, 1), (id, 4));
+
+        assert_eq!(caret, Some((id, 1)));
+        assert_eq!(document.block(id).unwrap().plain_text(), "ho");
+        assert_eq!(document.blocks().len(), 1);
+    }
+
+    #[test]
+    fn deleting_across_blocks_merges_them() {
+        let mut document = doc(&[
+            (BlockKind::Paragraph, "one"),
+            (BlockKind::Paragraph, "two"),
+            (BlockKind::Paragraph, "three"),
+        ]);
+        let first = document.blocks()[0].id();
+        let last = document.blocks()[2].id();
+
+        let caret = document.delete_range((first, 1), (last, 2));
+
+        assert_eq!(caret, Some((first, 1)));
+        assert_eq!(document.blocks().len(), 1);
+        assert_eq!(document.block(first).unwrap().plain_text(), "oree");
     }
 }

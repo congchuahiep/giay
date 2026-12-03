@@ -15,15 +15,14 @@ strikethrough). The plain text of a block is just the concatenation of its runs,
 so the text the text editor edits and the text the view draws are always the same
 string.
 
-`src/editor.rs` renders that model. Each block gets its own Freya text editor
-(`use_editable`) over its own `paragraph()`, which is what makes it a block editor
-rather than one big text area: the caret, the selection and the undo history stay
-scoped to a block. Two pieces of glue connect the two sides:
-
-- When the text editor reports new text, `Block::replace_text` diffs it against
-the runs and applies the same edit to them, so marks survive typing and deleting.
-- When the model changes on its own (a merge, a toolbar action), the block pushes
-the model text back into the text editor.
+`src/editor.rs` renders that model. `use_editable` drives one paragraph at a
+ time, which is the wrong shape for a block editor: the caret, the selection and
+ the keys all belong to the whole document. `src/document_editor.rs` is a hook
+ that keeps them there (`use_document_editor`), and each block renders its slice
+ of that state — its runs, the caret when it is on that block, and the part of
+ the selection that falls inside it. Typing, splits, merges, marks and
+ arrow/selection movement are all model operations, so they are unit tested
+ without a GUI.
 
 The model never talks to the GUI, so every editing rule has a unit test:
 `cargo test -p freya-wysiwyg`.
@@ -39,9 +38,13 @@ and `utf16_to_char`.
 | `Enter` | splits the block at the caret; a heading becomes a paragraph, a list continues |
 | `Enter` on an empty heading or list item | turns it back into a paragraph instead of splitting |
 | `Backspace` at the start of a block | merges the block into the one above, caret at the join |
-| `Up` / `Down` at the start or end of a block | moves the caret into the previous or next block |
+| `Backspace` / `Delete` with a selection | deletes the selection, across blocks too |
+| `Up` / `Down` | moves the caret into the previous or next block |
+| `Shift` + arrows / `Home` / `End` | extends the selection, across blocks |
+| Mouse click and drag | places the caret, drags a selection across blocks |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+E` | toggles bold / italic / code over the selection |
-| Toolbar | changes the block kind and toggles marks on the block you edited last |
+| `Ctrl+A` | selects the whole document |
+| Toolbar | changes the block kind and toggles marks on the selected blocks |
 
 The theme follows the operating system preference, and the caret and selection
 colours come from the active theme so they stay visible on light and dark
@@ -61,11 +64,10 @@ Typing Vietnamese needs two separate things to work, and both needed a fix:
    instead of replacing it. Fixed upstream in
    [#2654](https://github.com/freya-rs/freya/pull/2654); this crate uses `freya`
    from git until a release carries it.
-2. **Compositions.** An input method can also compose (`preedit`), which Freya
-   keeps as a slice of the block text. Freya ends a composition by removing its
-   slice, so a key handled while it is open can delete the wrong text.
-   `commit_preedit` turns the composition into ordinary text before any key is
-   handled.
+2. **Compositions.** While an input method is composing, `use_document_editor`
+   keeps the composing text in its own state and renders it underlined instead of
+   inserting it into the document. Because the document never holds a half-typed
+   composition, a key handled mid-composition cannot delete the wrong text.
 
 When input misbehaves, run with `FREYA_WYSIWYG_TRACE=1` and reproduce it: every
 key, composition update and resulting block text is appended to
@@ -74,10 +76,12 @@ key, composition update and resulting block text is appended to
 ## Known limits
 
 - No nested lists, images, tables, code blocks or links yet.
-- Undo is per block, because it is Freya's text editor undo; there is no
-  document level history.
-- Selecting text across two blocks is not supported: each block owns its own
-  selection, so a drag stops at the block boundary.
-- Arrow keys cross block boundaries only when the caret is at the very start or
-  end of the text, not on the first or last wrapped visual line.
+- No undo yet. The editing layer owns every change, so the next step is a
+  document level undo stack rather than per-block text editor history.
+- Copy, cut and paste are not wired: the clipboard API in Freya 0.6 is async and
+  needs a `spawn` per operation.
+- `Up` / `Down` keep the character offset, not the visual column, and cross a
+  block only when the caret is at the start or end of its block's text.
+- No word-level movement (`Ctrl+arrows`), no double-click word selection and no
+  auto-scroll while dragging outside the viewport.
 - Nothing is persisted, the document lives in memory and starts from a sample.

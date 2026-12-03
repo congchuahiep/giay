@@ -1,4 +1,5 @@
 mod document;
+mod document_editor;
 mod editor;
 
 use freya::{
