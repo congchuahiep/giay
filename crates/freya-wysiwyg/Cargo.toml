@@ -1,0 +1,16 @@
+[package]
+name = "freya-wysiwyg"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+# 0.6 alpha from git: the released 0.5.4 drops the characters input methods insert
+# (fixed upstream in https://github.com/freya-rs/freya/pull/2654, not in a 0.5.x
+# release yet). Bump the rev when pulling in newer fixes.
+freya = { git = "https://github.com/freya-rs/freya", rev = "b80ba4f2d2f1983e8163a1930e274613a5ec9910" }
+
+[features]
+hotreload = ["freya/hotreload"]
+devtools = ["freya/devtools"]
+dev = ["devtools", "hotreload"]

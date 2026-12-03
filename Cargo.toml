@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/wysiwyg-app", "crates/wysiwyg-editor"]
+members = ["crates/wysiwyg-app", "crates/wysiwyg-editor", "crates/freya-wysiwyg"]
 # `cargo run` with no `-p` starts the desktop app, not the library.
 default-members = ["crates/wysiwyg-app"]
 
