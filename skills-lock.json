@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "freya": {
+      "source": "freya-rs/freya",
+      "commit": "5083eddf8e57547188e344d6b9a0a206742b2c5b",
+      "sourceType": "github",
+      "skillPath": "skills/freya/SKILL.md",
+      "computedHash": "86cf5282a9c04a24d4d087b9bccf9b9bdebbe6d2d933dfc2571467ed872642ff"
+    }
+  }
+}
