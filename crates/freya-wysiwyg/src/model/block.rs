@@ -1,7 +1,12 @@
 //! One paragraph, heading or list item, and the runs it is made of.
+//!
+//! Every public method here takes and returns grapheme offsets. Characters show
+//! up only in the `char_*` helpers, because a mark belongs to a code point, and
+//! bytes only where a `String` is cut; `model::text` owns the conversions.
 
 use std::ops::Range;
 
+use super::text::{GraphemeOffset, grapheme_to_byte, grapheme_to_char, len_graphemes};
 use super::{Mark, Marks};
 
 /// Identifies a block for the lifetime of a document.
@@ -52,14 +57,6 @@ impl Run {
     }
 }
 
-/// Byte offset of a character index, or the end of the string.
-fn byte_index(text: &str, char_index: usize) -> usize {
-    text.char_indices()
-        .nth(char_index)
-        .map(|(byte, _)| byte)
-        .unwrap_or(text.len())
-}
-
 /// One paragraph, heading or list item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -99,8 +96,20 @@ impl Block {
         self.runs.is_empty()
     }
 
-    pub fn len_chars(&self) -> usize {
-        self.runs.iter().map(|run| run.text.chars().count()).sum()
+    /// The offset just past the last grapheme, which is also the block length.
+    ///
+    /// Graphemes are counted over the concatenated text rather than per run: a
+    /// combining accent in its own run still belongs to the letter before it.
+    pub fn len_graphemes(&self) -> GraphemeOffset {
+        GraphemeOffset::new(len_graphemes(&self.plain_text()))
+    }
+
+    /// The characters covered by a grapheme range.
+    fn char_range(&self, range: Range<GraphemeOffset>) -> Range<usize> {
+        let text = self.plain_text();
+        let start = grapheme_to_char(&text, range.start);
+        let end = grapheme_to_char(&text, range.end).max(start);
+        start..end
     }
 
     /// The text handed to the text editor, and the text the view renders.
@@ -119,7 +128,7 @@ impl Block {
     /// tells us exactly which characters changed, and the replacement inherits
     /// the marks of the character before it, like a word processor does.
     pub fn replace_text(&mut self, text: &str) {
-        let old = self.cells();
+        let old = self.char_cells();
         let new: Vec<char> = text.chars().collect();
 
         if old.len() == new.len() && old.iter().zip(&new).all(|((old, _), new)| old == new) {
@@ -157,13 +166,14 @@ impl Block {
                 .iter()
                 .map(|char| (*char, inherited)),
         );
-        self.set_cells(cells);
+        self.set_char_cells(cells);
     }
 
-    /// Toggle a mark over a character range. The range turns fully on unless
+    /// Toggle a mark over a grapheme range. The range turns fully on unless
     /// every character in it already has the mark.
-    pub fn toggle_mark(&mut self, range: Range<usize>, mark: Mark) {
-        let mut cells = self.cells();
+    pub fn toggle_mark(&mut self, range: Range<GraphemeOffset>, mark: Mark) {
+        let range = self.char_range(range);
+        let mut cells = self.char_cells();
         let end = range.end.min(cells.len());
         let start = range.start.min(end);
         if start == end {
@@ -174,17 +184,18 @@ impl Block {
         for (_, marks) in &mut cells[start..end] {
             *marks = marks.with(mark, enabled);
         }
-        self.set_cells(cells);
+        self.set_char_cells(cells);
     }
 
-    /// Marks shared by every character in `range`, or the marks at `range.start`
-    /// when the range is empty.
-    pub fn common_marks(&self, range: Range<usize>) -> Marks {
-        let cells = self.cells();
+    /// Marks shared by every character in the grapheme `range`, or the marks at
+    /// the start of an empty range.
+    pub fn common_marks(&self, range: Range<GraphemeOffset>) -> Marks {
+        let range = self.char_range(range);
+        let cells = self.char_cells();
         let end = range.end.min(cells.len());
         let start = range.start.min(end);
         if start == end {
-            return self.marks_at(start);
+            return self.marks_at_char(start);
         }
         cells[start..end]
             .iter()
@@ -193,9 +204,9 @@ impl Block {
             .unwrap_or_default()
     }
 
-    /// Marks that typing at `index` would inherit.
-    pub fn marks_at(&self, index: usize) -> Marks {
-        let cells = self.cells();
+    /// Marks a caret landing at character offset `index` would inherit.
+    fn marks_at_char(&self, index: usize) -> Marks {
+        let cells = self.char_cells();
         if cells.is_empty() {
             return Marks::default();
         }
@@ -204,24 +215,26 @@ impl Block {
         cells[previous].1
     }
 
-    /// Insert text at a character offset. The inserted text inherits the marks of
-    /// the character before it, the way typing does.
-    pub fn insert_text(&mut self, index: usize, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-
+    /// Insert text at a grapheme offset, returning the offset just past it.
+    ///
+    /// The offset comes back from here because the block is the only place that
+    /// knows where the text landed: a combining mark typed after a letter joins
+    /// that letter's grapheme, so the text grows by one character but the caret
+    /// must not move by one grapheme.
+    pub fn insert_text(&mut self, index: GraphemeOffset, text: &str) -> GraphemeOffset {
         let mut plain = self.plain_text();
-        let byte = byte_index(&plain, index);
+        let byte = grapheme_to_byte(&plain, index);
         plain.insert_str(byte, text);
         self.replace_text(&plain);
+
+        GraphemeOffset::new(len_graphemes(&plain[..byte + text.len()]))
     }
 
-    /// Remove a character range.
-    pub fn remove_range(&mut self, range: Range<usize>) {
+    /// Remove a grapheme range.
+    pub fn remove_range(&mut self, range: Range<GraphemeOffset>) {
         let plain = self.plain_text();
-        let start = byte_index(&plain, range.start);
-        let end = byte_index(&plain, range.end);
+        let start = grapheme_to_byte(&plain, range.start);
+        let end = grapheme_to_byte(&plain, range.end);
         if start >= end {
             return;
         }
@@ -231,26 +244,30 @@ impl Block {
         self.replace_text(&rest);
     }
 
-    /// Text between two character offsets.
-    pub fn text_range(&self, range: Range<usize>) -> String {
-        self.plain_text()
-            .chars()
-            .skip(range.start)
-            .take(range.end.saturating_sub(range.start))
-            .collect()
+    /// Text between two grapheme offsets.
+    pub fn text_range(&self, range: Range<GraphemeOffset>) -> String {
+        let plain = self.plain_text();
+        let start = grapheme_to_byte(&plain, range.start);
+        let end = grapheme_to_byte(&plain, range.end);
+        plain[start.min(end)..end].to_string()
     }
 
-    /// Split the runs at `index`, returning the runs that move to the new block.
-    pub(crate) fn split_cells(&mut self, index: usize) -> Vec<(char, Marks)> {
-        let mut cells = self.cells();
-        let index = index.min(cells.len());
+    /// Split the runs at a grapheme offset, returning the characters that move
+    /// to the new block.
+    pub(crate) fn split_at_grapheme(&mut self, index: GraphemeOffset) -> Vec<(char, Marks)> {
+        let mut cells = self.char_cells();
+        let index = grapheme_to_char(&self.plain_text(), index).min(cells.len());
         let tail = cells.split_off(index);
-        self.set_cells(cells);
+        self.set_char_cells(cells);
         tail
     }
 
-    /// Characters paired with their marks, the form all edits work on.
-    pub(crate) fn cells(&self) -> Vec<(char, Marks)> {
+    /// The text as characters paired with their marks, the form the edits inside
+    /// this file work on.
+    ///
+    /// Marks attach to a code point, not to a grapheme, so the list is
+    /// character-based; the offsets callers pass in are converted on the way.
+    pub(crate) fn char_cells(&self) -> Vec<(char, Marks)> {
         self.runs
             .iter()
             .flat_map(|run| run.text.chars().map(|char| (char, run.marks)))
@@ -259,7 +276,7 @@ impl Block {
 
     /// Rebuild the runs from characters, merging neighbours that share marks so
     /// the run list never holds two adjacent runs with the same formatting.
-    pub(crate) fn set_cells(&mut self, cells: Vec<(char, Marks)>) {
+    pub(crate) fn set_char_cells(&mut self, cells: Vec<(char, Marks)>) {
         let mut runs: Vec<Run> = Vec::new();
         for (char, marks) in cells {
             match runs.last_mut() {
@@ -283,11 +300,15 @@ mod tests {
         Marks::default().with(Mark::Bold, true)
     }
 
+    fn at(index: usize) -> GraphemeOffset {
+        GraphemeOffset::new(index)
+    }
+
     #[test]
     fn typing_inherits_the_marks_before_the_caret() {
         let id = BlockId::new(0);
         let mut block = Block::with_text(id, BlockKind::Paragraph, "abc");
-        block.toggle_mark(0..3, Mark::Bold);
+        block.toggle_mark(at(0)..at(3), Mark::Bold);
 
         block.replace_text("abXc");
 
@@ -300,7 +321,7 @@ mod tests {
     fn typing_right_after_a_bold_run_stays_bold() {
         let id = BlockId::new(0);
         let mut block = Block::with_text(id, BlockKind::Paragraph, "bold plain");
-        block.toggle_mark(0..4, Mark::Bold);
+        block.toggle_mark(at(0)..at(4), Mark::Bold);
 
         block.replace_text("bold! plain");
 
@@ -315,7 +336,7 @@ mod tests {
     fn deleting_across_a_run_boundary_keeps_the_remaining_marks() {
         let id = BlockId::new(0);
         let mut block = Block::with_text(id, BlockKind::Paragraph, "boldplain");
-        block.toggle_mark(0..4, Mark::Bold);
+        block.toggle_mark(at(0)..at(4), Mark::Bold);
 
         block.replace_text("bolplain");
 
@@ -331,10 +352,10 @@ mod tests {
         let mut block = Block::with_text(id, BlockKind::Paragraph, "hello world");
         let original = block.clone();
 
-        block.toggle_mark(6..11, Mark::Italic);
+        block.toggle_mark(at(6)..at(11), Mark::Italic);
         assert_ne!(block, original);
 
-        block.toggle_mark(6..11, Mark::Italic);
+        block.toggle_mark(at(6)..at(11), Mark::Italic);
         assert_eq!(block, original);
     }
 
@@ -342,9 +363,9 @@ mod tests {
     fn toggling_over_a_partly_formatted_range_turns_the_mark_on_everywhere() {
         let id = BlockId::new(0);
         let mut block = Block::with_text(id, BlockKind::Paragraph, "abcdef");
-        block.toggle_mark(0..2, Mark::Bold);
+        block.toggle_mark(at(0)..at(2), Mark::Bold);
 
-        block.toggle_mark(1..4, Mark::Bold);
+        block.toggle_mark(at(1)..at(4), Mark::Bold);
 
         assert_eq!(block.runs().len(), 2);
         assert_eq!(block.runs()[0].text, "abcd");
@@ -355,12 +376,12 @@ mod tests {
     fn common_marks_only_reports_marks_shared_by_the_whole_range() {
         let id = BlockId::new(0);
         let mut block = Block::with_text(id, BlockKind::Paragraph, "abcdef");
-        block.toggle_mark(0..3, Mark::Bold);
+        block.toggle_mark(at(0)..at(3), Mark::Bold);
 
-        assert_eq!(block.common_marks(0..3), bold());
-        assert_eq!(block.common_marks(0..4), Marks::default());
-        assert_eq!(block.common_marks(5..5), Marks::default());
-        assert_eq!(block.common_marks(3..3), bold());
+        assert_eq!(block.common_marks(at(0)..at(3)), bold());
+        assert_eq!(block.common_marks(at(0)..at(4)), Marks::default());
+        assert_eq!(block.common_marks(at(5)..at(5)), Marks::default());
+        assert_eq!(block.common_marks(at(3)..at(3)), bold());
     }
 
     #[test]
@@ -368,8 +389,8 @@ mod tests {
         let id = BlockId::new(0);
         let mut block = Block::with_text(id, BlockKind::Paragraph, "abcdef");
 
-        block.toggle_mark(0..3, Mark::Bold);
-        block.toggle_mark(3..6, Mark::Bold);
+        block.toggle_mark(at(0)..at(3), Mark::Bold);
+        block.toggle_mark(at(3)..at(6), Mark::Bold);
 
         assert_eq!(block.runs().len(), 1);
         assert_eq!(block.runs()[0].text, "abcdef");
@@ -379,7 +400,7 @@ mod tests {
     fn replacing_the_whole_text_starts_unformatted() {
         let id = BlockId::new(0);
         let mut block = Block::with_text(id, BlockKind::Paragraph, "hello");
-        block.toggle_mark(0..5, Mark::Code);
+        block.toggle_mark(at(0)..at(5), Mark::Code);
 
         block.replace_text("brand new");
 
@@ -397,16 +418,16 @@ mod tests {
 
         assert!(block.is_empty());
         assert_eq!(block.plain_text(), "");
-        assert_eq!(block.len_chars(), 0);
+        assert_eq!(block.len_graphemes().get(), 0);
     }
 
     #[test]
     fn inserting_text_keeps_the_marks_around_it() {
         let id = BlockId::new(0);
         let mut block = Block::with_text(id, BlockKind::Paragraph, "hello");
-        block.toggle_mark(0..5, Mark::Bold);
+        block.toggle_mark(at(0)..at(5), Mark::Bold);
 
-        block.insert_text(2, "XY");
+        block.insert_text(at(2), "XY");
 
         assert_eq!(block.plain_text(), "heXYllo");
         assert_eq!(block.runs().len(), 1);
@@ -418,7 +439,7 @@ mod tests {
         let id = BlockId::new(0);
         let mut block = Block::with_text(id, BlockKind::Paragraph, "hello world");
 
-        block.remove_range(5..11);
+        block.remove_range(at(5)..at(11));
 
         assert_eq!(block.plain_text(), "hello");
     }
@@ -428,8 +449,50 @@ mod tests {
         let id = BlockId::new(0);
         let block = Block::with_text(id, BlockKind::Paragraph, "hello");
 
-        assert_eq!(block.text_range(1..4), "ell");
-        assert_eq!(block.text_range(2..99), "llo");
-        assert_eq!(block.text_range(4..2), "");
+        assert_eq!(block.text_range(at(1)..at(4)), "ell");
+        assert_eq!(block.text_range(at(2)..at(99)), "llo");
+        assert_eq!(block.text_range(at(4)..at(2)), "");
+    }
+
+    #[test]
+    fn offsets_count_graphemes_not_code_points() {
+        let family = "👨‍👩‍👧‍👦";
+        let mut block = Block::with_text(BlockId::new(0), BlockKind::Paragraph, "ab");
+
+        let caret = block.insert_text(at(1), family);
+
+        assert_eq!(caret, at(2));
+        assert_eq!(block.len_graphemes().get(), 3);
+        assert_eq!(block.text_range(at(1)..at(2)), family);
+    }
+
+    #[test]
+    fn a_toggled_mark_covers_the_whole_grapheme() {
+        let mut block = Block::with_text(BlockId::new(0), BlockKind::Paragraph, "e\u{0302}x");
+
+        block.toggle_mark(at(0)..at(1), Mark::Bold);
+
+        assert_eq!(block.char_cells()[0].1, bold());
+        assert_eq!(block.char_cells()[1].1, bold());
+        assert!(!block.char_cells()[2].1.has(Mark::Bold));
+    }
+
+    #[test]
+    fn removing_a_grapheme_takes_its_combining_marks_with_it() {
+        let mut block = Block::with_text(BlockId::new(0), BlockKind::Paragraph, "ae\u{0302}b");
+
+        block.remove_range(at(1)..at(2));
+
+        assert_eq!(block.plain_text(), "ab");
+    }
+
+    #[test]
+    fn a_combining_mark_typed_after_a_letter_joins_its_grapheme() {
+        let mut block = Block::with_text(BlockId::new(0), BlockKind::Paragraph, "e");
+
+        let caret = block.insert_text(at(1), "\u{0301}");
+
+        assert_eq!(caret, at(1));
+        assert_eq!(block.len_graphemes().get(), 1);
     }
 }

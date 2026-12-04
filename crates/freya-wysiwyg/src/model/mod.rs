@@ -5,7 +5,9 @@
 mod block;
 mod document;
 mod marks;
+mod text;
 
 pub use block::*;
 pub use document::*;
 pub use marks::*;
+pub use text::*;

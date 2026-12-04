@@ -5,7 +5,7 @@ use std::cell::Cell;
 use freya::prelude::*;
 
 use crate::editing::{DocumentEditor, Point};
-use crate::model::{Block, BlockId, BlockKind, char_to_utf16};
+use crate::model::{Block, BlockId, BlockKind, grapheme_to_utf16};
 
 use super::hit_test::hit_test;
 use super::span::run_span;
@@ -57,13 +57,18 @@ impl Component for BlockView {
                 .map(|index| doc.ordered_number(index))
                 .unwrap_or(1);
             let text = block.plain_text();
-            let caret = state.caret_in(id).map(|index| char_to_utf16(&text, index));
-            let highlights = state
-                .highlight_in(id)
-                .map(|(from, to)| (char_to_utf16(&text, from), char_to_utf16(&text, to)));
-            let preedit = state
-                .preedit_in(id)
-                .map(|(index, composing)| (char_to_utf16(&text, index), composing.to_string()));
+            let caret = state
+                .caret_offset_in(id)
+                .map(|offset| grapheme_to_utf16(&text, offset));
+            let highlights = state.selection_range_in(id).map(|range| {
+                (
+                    grapheme_to_utf16(&text, range.start),
+                    grapheme_to_utf16(&text, range.end),
+                )
+            });
+            let preedit = state.preedit_in(id).map(|(offset, composing)| {
+                (grapheme_to_utf16(&text, offset), composing.to_string())
+            });
 
             (block, number, caret, highlights, preedit)
         };

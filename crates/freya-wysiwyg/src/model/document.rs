@@ -1,29 +1,6 @@
 //! The whole document: an ordered list of blocks, and the edits that span them.
 
-use super::{Block, BlockId, BlockKind};
-
-/// Convert a character index into the UTF-16 code unit index Freya uses for
-/// carets and selections.
-///
-/// The model counts characters because that is what Rust strings are made of.
-/// Freya counts UTF-16 code units, which only differs for characters outside the
-/// Basic Multilingual Plane (emoji, some symbols). Every crossing between the
-/// text editor and the model goes through this pair of helpers.
-pub fn char_to_utf16(text: &str, char_index: usize) -> usize {
-    text.chars().take(char_index).map(char::len_utf16).sum()
-}
-
-/// Convert a UTF-16 code unit index from Freya into a character index.
-pub fn utf16_to_char(text: &str, utf16_index: usize) -> usize {
-    let mut utf16 = 0;
-    for (char_index, character) in text.chars().enumerate() {
-        if utf16 + character.len_utf16() > utf16_index {
-            return char_index;
-        }
-        utf16 += character.len_utf16();
-    }
-    text.chars().count()
-}
+use super::{Block, BlockId, BlockKind, GraphemeOffset};
 
 /// The whole document: an ordered list of blocks.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,36 +66,36 @@ impl Document {
         }
     }
 
-    /// Split a block at a character offset, returning the block created below.
-    pub fn split(&mut self, id: BlockId, at: usize) -> Option<BlockId> {
+    /// Split a block at a grapheme offset, returning the block created below.
+    pub fn split(&mut self, id: BlockId, at: GraphemeOffset) -> Option<BlockId> {
         let index = self.index_of(id)?;
         let tail;
         let kind;
         {
             let block = &mut self.blocks[index];
             kind = block.kind().on_split();
-            tail = block.split_cells(at);
+            tail = block.split_at_grapheme(at);
         }
 
         let new_id = self.allocate_id();
         let mut created = Block::new(new_id, kind);
-        created.set_cells(tail);
+        created.set_char_cells(tail);
         self.blocks.insert(index + 1, created);
         Some(new_id)
     }
 
     /// Merge a block into the one above it, returning the surviving block and
-    /// the character offset where the two texts joined.
-    pub fn merge_with_previous(&mut self, id: BlockId) -> Option<(BlockId, usize)> {
+    /// the grapheme offset where the two texts joined.
+    pub fn merge_with_previous(&mut self, id: BlockId) -> Option<(BlockId, GraphemeOffset)> {
         let index = self.index_of(id)?;
         let previous = index.checked_sub(1)?;
 
-        let caret = self.blocks[previous].len_chars();
+        let caret = self.blocks[previous].len_graphemes();
         let removed = self.blocks.remove(index);
 
-        let mut cells = self.blocks[previous].cells();
-        cells.extend(removed.cells());
-        self.blocks[previous].set_cells(cells);
+        let mut cells = self.blocks[previous].char_cells();
+        cells.extend(removed.char_cells());
+        self.blocks[previous].set_char_cells(cells);
 
         Some((self.blocks[previous].id(), caret))
     }
@@ -139,9 +116,9 @@ impl Document {
     /// the first one. Returns where the caret belongs afterwards.
     pub fn delete_range(
         &mut self,
-        start: (BlockId, usize),
-        end: (BlockId, usize),
-    ) -> Option<(BlockId, usize)> {
+        start: (BlockId, GraphemeOffset),
+        end: (BlockId, GraphemeOffset),
+    ) -> Option<(BlockId, GraphemeOffset)> {
         let (start, end) = self.sorted(start, end);
         let start_index = self.index_of(start.0)?;
         let end_index = self.index_of(end.0)?;
@@ -151,8 +128,8 @@ impl Document {
             return Some(start);
         }
 
-        let prefix = self.blocks[start_index].text_range(0..start.1);
-        let suffix = self.blocks[end_index].text_range(end.1..usize::MAX);
+        let prefix = self.blocks[start_index].text_range(GraphemeOffset::ZERO..start.1);
+        let suffix = self.blocks[end_index].text_range(end.1..GraphemeOffset::END);
         self.blocks[start_index].replace_text(&format!("{prefix}{suffix}"));
         self.blocks.drain(start_index + 1..=end_index);
 
@@ -162,9 +139,9 @@ impl Document {
     /// Put two points in document order.
     pub fn sorted(
         &self,
-        a: (BlockId, usize),
-        b: (BlockId, usize),
-    ) -> ((BlockId, usize), (BlockId, usize)) {
+        a: (BlockId, GraphemeOffset),
+        b: (BlockId, GraphemeOffset),
+    ) -> ((BlockId, GraphemeOffset), (BlockId, GraphemeOffset)) {
         let order = match (self.index_of(a.0), self.index_of(b.0)) {
             (Some(a_index), Some(b_index)) => a_index.cmp(&b_index),
             _ => std::cmp::Ordering::Equal,
@@ -197,6 +174,10 @@ mod tests {
         Marks::default().with(Mark::Bold, true)
     }
 
+    fn at(index: usize) -> GraphemeOffset {
+        GraphemeOffset::new(index)
+    }
+
     fn first_id(document: &Document) -> BlockId {
         document.blocks()[0].id()
     }
@@ -208,9 +189,9 @@ mod tests {
         document
             .block_mut(id)
             .unwrap()
-            .toggle_mark(0..5, Mark::Bold);
+            .toggle_mark(at(0)..at(5), Mark::Bold);
 
-        let created = document.split(id, 5).unwrap();
+        let created = document.split(id, at(5)).unwrap();
 
         assert_eq!(document.blocks().len(), 2);
         assert_eq!(document.block(id).unwrap().plain_text(), "hello");
@@ -227,7 +208,7 @@ mod tests {
         let mut document = doc(&[(BlockKind::Heading(1), "Title")]);
         let id = first_id(&document);
 
-        let created = document.split(id, 5).unwrap();
+        let created = document.split(id, at(5)).unwrap();
 
         assert_eq!(document.block(id).unwrap().kind(), BlockKind::Heading(1));
         assert_eq!(
@@ -241,7 +222,7 @@ mod tests {
         let mut document = doc(&[(BlockKind::Bulleted, "one")]);
         let id = first_id(&document);
 
-        let created = document.split(id, 3).unwrap();
+        let created = document.split(id, at(3)).unwrap();
 
         assert_eq!(document.block(created).unwrap().kind(), BlockKind::Bulleted);
     }
@@ -261,7 +242,7 @@ mod tests {
             document.block(surviving).unwrap().plain_text(),
             "hello world"
         );
-        assert_eq!(caret, 5);
+        assert_eq!(caret, at(5));
     }
 
     #[test]
@@ -292,9 +273,9 @@ mod tests {
         let mut document = doc(&[(BlockKind::Paragraph, "hello")]);
         let id = document.blocks()[0].id();
 
-        let caret = document.delete_range((id, 1), (id, 4));
+        let caret = document.delete_range((id, at(1)), (id, at(4)));
 
-        assert_eq!(caret, Some((id, 1)));
+        assert_eq!(caret, Some((id, at(1))));
         assert_eq!(document.block(id).unwrap().plain_text(), "ho");
         assert_eq!(document.blocks().len(), 1);
     }
@@ -309,31 +290,10 @@ mod tests {
         let first = document.blocks()[0].id();
         let last = document.blocks()[2].id();
 
-        let caret = document.delete_range((first, 1), (last, 2));
+        let caret = document.delete_range((first, at(1)), (last, at(2)));
 
-        assert_eq!(caret, Some((first, 1)));
+        assert_eq!(caret, Some((first, at(1))));
         assert_eq!(document.blocks().len(), 1);
         assert_eq!(document.block(first).unwrap().plain_text(), "oree");
-    }
-
-    #[test]
-    fn character_and_utf16_indices_round_trip() {
-        let text = "Tiếng Việt có dấu";
-
-        for char_index in 0..=text.chars().count() {
-            let utf16_index = char_to_utf16(text, char_index);
-            assert_eq!(utf16_to_char(text, utf16_index), char_index);
-        }
-    }
-
-    #[test]
-    fn characters_outside_the_basic_plane_take_two_utf16_units() {
-        let text = "a😀b";
-
-        assert_eq!(char_to_utf16(text, 1), 1);
-        assert_eq!(char_to_utf16(text, 2), 3);
-        assert_eq!(utf16_to_char(text, 2), 1);
-        assert_eq!(utf16_to_char(text, 3), 2);
-        assert_eq!(utf16_to_char(text, 99), 3);
     }
 }

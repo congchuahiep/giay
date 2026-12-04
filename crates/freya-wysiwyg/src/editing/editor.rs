@@ -5,11 +5,13 @@
 //! opposite, one caret and one selection over the whole document, so that state
 //! lives here instead, next to the document model.
 
+use std::ops::Range;
+
 use freya::prelude::*;
 
-use crate::model::{Block, BlockId, BlockKind, Document, Mark, Marks};
+use crate::model::{Block, BlockId, BlockKind, Document, GraphemeOffset, Mark, Marks};
 
-use super::{Motion, Point, Selection};
+use super::{CaretMove, Point, Selection};
 
 /// The document, the caret and the selection, edited as one unit.
 #[derive(Clone, PartialEq)]
@@ -34,7 +36,7 @@ impl DocumentEditor {
             doc,
             selection: Selection::caret(Point {
                 block: first,
-                index: 0,
+                index: GraphemeOffset::ZERO,
             }),
             preedit: None,
             dragging: false,
@@ -59,23 +61,35 @@ impl DocumentEditor {
         self.focus_request
     }
 
-    /// Caret position inside `block`, when the caret is there and nothing is
-    /// selected.
-    pub fn caret_in(&self, block: BlockId) -> Option<usize> {
+    /// Where to draw the caret inside `block`, as a grapheme offset.
+    ///
+    /// The view calls this while rendering one block, so it needs an answer
+    /// about that block only: `Some(offset)` when the caret is collapsed inside
+    /// it, `None` otherwise (the caret is in another block, or the selection is
+    /// not collapsed and the block should draw highlights instead). Returning
+    /// the whole `Point` would just repeat the block the caller already holds.
+    pub fn caret_offset_in(&self, block: BlockId) -> Option<GraphemeOffset> {
         match self.selection {
-            Selection { .. } if !self.selection.collapsed() => None,
+            Selection { .. } if !self.selection.is_collapsed() => None,
             selection if selection.focus.block == block => Some(selection.focus.index),
             _ => None,
         }
     }
 
-    /// The part of the selection that falls inside `block`.
-    pub fn highlight_in(&self, block: BlockId) -> Option<(usize, usize)> {
-        if self.selection.collapsed() {
+    /// The part of the selection that falls inside `block`, as grapheme
+    /// offsets.
+    ///
+    /// A selection can span several blocks, but a block can only paint offsets
+    /// of its own text, so the selection has to be intersected with it: a
+    /// non-empty range for a block the selection touches, `None` for a block it
+    /// does not. This is the per-block projection of the one selection, not a
+    /// second selection.
+    pub fn selection_range_in(&self, block: BlockId) -> Option<Range<GraphemeOffset>> {
+        if self.selection.is_collapsed() {
             return None;
         }
 
-        let (start, end) = self.ordered();
+        let (start, end) = self.get_selection_points();
         let index = self.doc.index_of(block)?;
         if index < self.doc.index_of(start.block)? || index > self.doc.index_of(end.block)? {
             return None;
@@ -83,8 +97,10 @@ impl DocumentEditor {
 
         self.local_range(block, start, end)
     }
-    /// The composition an input method is showing, when it belongs to `block`.
-    pub fn preedit_in(&self, block: BlockId) -> Option<(usize, &str)> {
+
+    /// The composition an input method is showing, as a grapheme offset, when
+    /// it belongs to `block`.
+    pub fn preedit_in(&self, block: BlockId) -> Option<(GraphemeOffset, &str)> {
         self.preedit.as_ref().and_then(|(point, text)| {
             (point.block == block).then_some((point.index, text.as_str()))
         })
@@ -92,7 +108,7 @@ impl DocumentEditor {
 
     /// Marks shared by the whole selection, for the toolbar buttons.
     pub fn marks_at_selection(&self) -> Marks {
-        let (start, end) = self.ordered();
+        let (start, end) = self.get_selection_points();
         if start == end {
             return Marks::default();
         }
@@ -101,8 +117,8 @@ impl DocumentEditor {
             .into_iter()
             .filter_map(|id| {
                 let block = self.doc.block(id)?;
-                let (from, to) = self.local_range(id, start, end)?;
-                Some(block.common_marks(from..to))
+                let range = self.local_range(id, start, end)?;
+                Some(block.common_marks(range))
             })
             .reduce(Marks::intersect)
             .unwrap_or_default()
@@ -114,7 +130,10 @@ impl DocumentEditor {
 
     /// Change the kind of every block the selection touches.
     pub fn set_kind(&mut self, kind: BlockKind) {
-        for id in self.block_ids_between(self.ordered().0.block, self.ordered().1.block) {
+        for id in self.block_ids_between(
+            self.get_selection_points().0.block,
+            self.get_selection_points().1.block,
+        ) {
             self.doc.set_kind(id, kind);
         }
     }
@@ -137,7 +156,16 @@ impl DocumentEditor {
         self.request_focus(block);
     }
 
-    /// Put the caret at `point`. Extending keeps the other end of the selection.
+    /// Put the caret at `point`, the only way a selection is created or moved.
+    ///
+    /// `point.index` may come from a click, a key handler or the view, so it is
+    /// clamped to the length of its block here. That is what keeps the
+    /// `Point::index <= block length` invariant true for the rest of the editor,
+    /// which slices text by those offsets and would panic without it.
+    ///
+    /// `extend` keeps the other end of the selection (Shift+arrow), otherwise
+    /// the selection collapses onto `point`. The composition is dropped because
+    /// it describes what the input method is writing at the previous caret.
     pub fn place_caret(&mut self, point: Point, extend: bool) {
         let point = self.clamped(point);
         if extend {
@@ -149,8 +177,8 @@ impl DocumentEditor {
     }
 
     /// Move the caret one step, optionally extending the selection.
-    pub fn move_caret(&mut self, motion: Motion, extend: bool) {
-        if let Some(target) = self.target_for(motion) {
+    pub fn move_caret(&mut self, step: CaretMove, extend: bool) {
+        if let Some(target) = self.target_for(step) {
             self.place_caret(target, extend);
         }
     }
@@ -166,11 +194,11 @@ impl DocumentEditor {
         self.selection = Selection {
             anchor: Point {
                 block: first.id(),
-                index: 0,
+                index: GraphemeOffset::ZERO,
             },
             focus: Point {
                 block: last.id(),
-                index: last.len_chars(),
+                index: last.len_graphemes(),
             },
         };
     }
@@ -183,11 +211,11 @@ impl DocumentEditor {
         let Some(block) = self.doc.block_mut(caret.block) else {
             return;
         };
-        block.insert_text(caret.index, text);
+        let index = block.insert_text(caret.index, text);
 
         self.selection = Selection::caret(Point {
             block: caret.block,
-            index: caret.index + text.chars().count(),
+            index,
         });
         self.preedit = None;
     }
@@ -210,13 +238,13 @@ impl DocumentEditor {
         if let Some(created) = self.doc.split(caret.block, caret.index) {
             self.selection = Selection::caret(Point {
                 block: created,
-                index: 0,
+                index: GraphemeOffset::ZERO,
             });
             self.request_focus(created);
         }
     }
 
-    /// Delete the selection, or the character before the caret, or merge the
+    /// Delete the selection, or the grapheme before the caret, or merge the
     /// caret block into the one above it.
     pub fn delete_backward(&mut self) {
         if self.delete_selection() {
@@ -224,7 +252,7 @@ impl DocumentEditor {
         }
 
         let caret = self.selection.focus;
-        if caret.index > 0 {
+        if !caret.index.is_zero() {
             if let Some(block) = self.doc.block_mut(caret.block) {
                 block.remove_range(caret.index - 1..caret.index);
             }
@@ -244,7 +272,7 @@ impl DocumentEditor {
         }
     }
 
-    /// Delete the selection, or the character after the caret, or merge the next
+    /// Delete the selection, or the grapheme after the caret, or merge the next
     /// block into this one.
     pub fn delete_forward(&mut self) {
         if self.delete_selection() {
@@ -255,7 +283,7 @@ impl DocumentEditor {
         let Some(block) = self.doc.block(caret.block) else {
             return;
         };
-        let length = block.len_chars();
+        let length = block.len_graphemes();
 
         if caret.index < length {
             if let Some(block) = self.doc.block_mut(caret.block) {
@@ -265,23 +293,24 @@ impl DocumentEditor {
         }
 
         if let Some(next) = self.doc.next_id(caret.block) {
-            self.doc.delete_range((caret.block, length), (next, 0));
+            self.doc
+                .delete_range((caret.block, length), (next, GraphemeOffset::ZERO));
         }
     }
 
     /// Toggle a mark over the selection.
     pub fn toggle_mark(&mut self, mark: Mark) {
-        let (start, end) = self.ordered();
+        let (start, end) = self.get_selection_points();
         if start == end {
             return;
         }
 
         for id in self.block_ids_between(start.block, end.block) {
-            let Some((from, to)) = self.local_range(id, start, end) else {
+            let Some(range) = self.local_range(id, start, end) else {
                 continue;
             };
             if let Some(block) = self.doc.block_mut(id) {
-                block.toggle_mark(from..to, mark);
+                block.toggle_mark(range, mark);
             }
         }
     }
@@ -295,12 +324,12 @@ impl DocumentEditor {
             Key::Named(NamedKey::Enter) if !shift => self.insert_newline(),
             Key::Named(NamedKey::Backspace) => self.delete_backward(),
             Key::Named(NamedKey::Delete) => self.delete_forward(),
-            Key::Named(NamedKey::ArrowLeft) => self.move_caret(Motion::Left, shift),
-            Key::Named(NamedKey::ArrowRight) => self.move_caret(Motion::Right, shift),
-            Key::Named(NamedKey::ArrowUp) => self.move_caret(Motion::Up, shift),
-            Key::Named(NamedKey::ArrowDown) => self.move_caret(Motion::Down, shift),
-            Key::Named(NamedKey::Home) => self.move_caret(Motion::Home, shift),
-            Key::Named(NamedKey::End) => self.move_caret(Motion::End, shift),
+            Key::Named(NamedKey::ArrowLeft) => self.move_caret(CaretMove::Left, shift),
+            Key::Named(NamedKey::ArrowRight) => self.move_caret(CaretMove::Right, shift),
+            Key::Named(NamedKey::ArrowUp) => self.move_caret(CaretMove::Up, shift),
+            Key::Named(NamedKey::ArrowDown) => self.move_caret(CaretMove::Down, shift),
+            Key::Named(NamedKey::Home) => self.move_caret(CaretMove::Home, shift),
+            Key::Named(NamedKey::End) => self.move_caret(CaretMove::End, shift),
             Key::Named(NamedKey::Escape) => self.selection = Selection::caret(self.selection.focus),
             Key::Character(character) if command => {
                 return self.handle_command(character);
@@ -326,11 +355,11 @@ impl DocumentEditor {
 
     /// Remove the selected text, if any.
     fn delete_selection(&mut self) -> bool {
-        if self.selection.collapsed() {
+        if self.selection.is_collapsed() {
             return false;
         }
 
-        let (start, end) = self.ordered();
+        let (start, end) = self.get_selection_points();
         let Some((block, index)) = self
             .doc
             .delete_range((start.block, start.index), (end.block, end.index))
@@ -342,7 +371,12 @@ impl DocumentEditor {
         true
     }
 
-    fn ordered(&self) -> (Point, Point) {
+    /// The selection as `start` and `end` [`Point`]s in document order.
+    ///
+    /// Drag up or left and `focus` comes before `anchor`; every range operation
+    /// wants the ordered pair, so it is computed here once instead of at each
+    /// call site.
+    fn get_selection_points(&self) -> (Point, Point) {
         let (start, end) = self.doc.sorted(
             (self.selection.anchor.block, self.selection.anchor.index),
             (self.selection.focus.block, self.selection.focus.index),
@@ -360,6 +394,7 @@ impl DocumentEditor {
         )
     }
 
+    /// Return all the block id in `start` and `end` blocks range
     fn block_ids_between(&self, start: BlockId, end: BlockId) -> Vec<BlockId> {
         let (Some(start_index), Some(end_index)) =
             (self.doc.index_of(start), self.doc.index_of(end))
@@ -373,69 +408,91 @@ impl DocumentEditor {
             .collect()
     }
 
-    fn local_range(&self, block: BlockId, start: Point, end: Point) -> Option<(usize, usize)> {
-        let length = self.doc.block(block)?.len_chars();
-        let from = if block == start.block { start.index } else { 0 };
+    /// Intersect an ordered selection with one block, described in that block's
+    /// own grapheme offsets.
+    fn local_range(
+        &self,
+        block: BlockId,
+        start: Point,
+        end: Point,
+    ) -> Option<Range<GraphemeOffset>> {
+        let length = self.doc.block(block)?.len_graphemes();
+        let from = if block == start.block {
+            start.index
+        } else {
+            GraphemeOffset::ZERO
+        };
         let to = if block == end.block {
             end.index
         } else {
             length
         };
-        (from < to).then_some((from, to))
+        (from < to).then_some(from..to)
     }
 
-    fn target_for(&self, motion: Motion) -> Option<Point> {
+    /// Return the next [`Point`] base on [`CaretMove`] and current selection state
+    fn target_for(&self, caret_move: CaretMove) -> Option<Point> {
         let caret = self.selection.focus;
-        let length = self.doc.block(caret.block)?.len_chars();
+        let length = self.doc.block(caret.block)?.len_graphemes();
         let index_in = |block: BlockId| {
             self.doc
                 .block(block)
-                .map(|block| caret.index.min(block.len_chars()))
-                .unwrap_or(0)
+                .map(|block| caret.index.min(block.len_graphemes()))
+                .unwrap_or(GraphemeOffset::ZERO)
         };
 
-        match motion {
-            Motion::Left if caret.index > 0 => Some(Point {
+        match caret_move {
+            CaretMove::Left if !caret.index.is_zero() => Some(Point {
                 block: caret.block,
                 index: caret.index - 1,
             }),
-            Motion::Left => self.doc.previous_id(caret.block).map(|block| Point {
+            CaretMove::Left => self.doc.previous_id(caret.block).map(|block| Point {
                 block,
-                index: self.doc.block(block).map(Block::len_chars).unwrap_or(0),
+                index: self
+                    .doc
+                    .block(block)
+                    .map(Block::len_graphemes)
+                    .unwrap_or(GraphemeOffset::ZERO),
             }),
-            Motion::Right if caret.index < length => Some(Point {
+            CaretMove::Right if caret.index < length => Some(Point {
                 block: caret.block,
                 index: caret.index + 1,
             }),
-            Motion::Right => self
-                .doc
-                .next_id(caret.block)
-                .map(|block| Point { block, index: 0 }),
-            Motion::Up => self.doc.previous_id(caret.block).map(|block| Point {
+            CaretMove::Right => self.doc.next_id(caret.block).map(|block| Point {
+                block,
+                index: GraphemeOffset::ZERO,
+            }),
+            CaretMove::Up => self.doc.previous_id(caret.block).map(|block| Point {
                 block,
                 index: index_in(block),
             }),
-            Motion::Down => self.doc.next_id(caret.block).map(|block| Point {
+            CaretMove::Down => self.doc.next_id(caret.block).map(|block| Point {
                 block,
                 index: index_in(block),
             }),
-            Motion::Home => Some(Point {
+            CaretMove::Home => Some(Point {
                 block: caret.block,
-                index: 0,
+                index: GraphemeOffset::ZERO,
             }),
-            Motion::End => Some(Point {
+            CaretMove::End => Some(Point {
                 block: caret.block,
                 index: length,
             }),
         }
     }
 
+    /// Clamp `point.index` to the length of the block it names.
+    ///
+    /// A point can arrive longer than its block: the caret sits at the end of a
+    /// long line and the user presses Up into a shorter one, or the block shrank
+    /// because text was deleted. Without clamping, the next slice of the block
+    /// by that offset would be out of bounds.
     fn clamped(&self, point: Point) -> Point {
         let index = self
             .doc
             .block(point.block)
-            .map(|block| point.index.min(block.len_chars()))
-            .unwrap_or(0);
+            .map(|block| point.index.min(block.len_graphemes()))
+            .unwrap_or(GraphemeOffset::ZERO);
 
         Point {
             block: point.block,
@@ -452,7 +509,7 @@ impl DocumentEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editing::{Motion, Point};
+    use crate::editing::{CaretMove, Point};
     use crate::model::{Block, BlockKind, Document};
 
     fn editor(blocks: &[(BlockKind, &str)]) -> DocumentEditor {
@@ -476,7 +533,7 @@ mod tests {
         editor.place_caret(
             Point {
                 block: id,
-                index: 2,
+                index: GraphemeOffset::new(2),
             },
             false,
         );
@@ -488,7 +545,7 @@ mod tests {
             editor.caret(),
             Point {
                 block: id,
-                index: 4
+                index: GraphemeOffset::new(4)
             }
         );
     }
@@ -500,15 +557,21 @@ mod tests {
         editor.place_caret(
             Point {
                 block: ids[0],
-                index: 1,
+                index: GraphemeOffset::new(1),
             },
             false,
         );
 
-        editor.move_caret(Motion::Down, true);
+        editor.move_caret(CaretMove::Down, true);
 
-        assert_eq!(editor.highlight_in(ids[0]), Some((1, 3)));
-        assert_eq!(editor.highlight_in(ids[1]), Some((0, 1)));
+        assert_eq!(
+            editor.selection_range_in(ids[0]),
+            Some(GraphemeOffset::new(1)..GraphemeOffset::new(3))
+        );
+        assert_eq!(
+            editor.selection_range_in(ids[1]),
+            Some(GraphemeOffset::ZERO..GraphemeOffset::new(1))
+        );
     }
 
     #[test]
@@ -518,7 +581,7 @@ mod tests {
         editor.place_caret(
             Point {
                 block: ids[1],
-                index: 0,
+                index: GraphemeOffset::ZERO,
             },
             false,
         );
@@ -531,7 +594,7 @@ mod tests {
             editor.caret(),
             Point {
                 block: ids[0],
-                index: 3
+                index: GraphemeOffset::new(3)
             }
         );
     }
@@ -547,14 +610,14 @@ mod tests {
         editor.place_caret(
             Point {
                 block: ids[0],
-                index: 1,
+                index: GraphemeOffset::new(1),
             },
             false,
         );
         editor.place_caret(
             Point {
                 block: ids[2],
-                index: 2,
+                index: GraphemeOffset::new(2),
             },
             true,
         );
@@ -563,7 +626,7 @@ mod tests {
 
         assert_eq!(editor.doc().blocks().len(), 1);
         assert_eq!(text_of(&editor, ids[0]), "oree");
-        assert_eq!(editor.caret().index, 1);
+        assert_eq!(editor.caret().index, GraphemeOffset::new(1));
     }
 
     #[test]
@@ -573,7 +636,7 @@ mod tests {
         editor.place_caret(
             Point {
                 block: id,
-                index: 2,
+                index: GraphemeOffset::new(2),
             },
             false,
         );
@@ -592,7 +655,7 @@ mod tests {
             editor.caret(),
             Point {
                 block: ids[1],
-                index: 0
+                index: GraphemeOffset::ZERO
             }
         );
         assert!(editor.focus_request().is_some());
@@ -616,14 +679,14 @@ mod tests {
         editor.place_caret(
             Point {
                 block: id,
-                index: 2,
+                index: GraphemeOffset::new(2),
             },
             false,
         );
         editor.place_caret(
             Point {
                 block: id,
-                index: 4,
+                index: GraphemeOffset::new(4),
             },
             true,
         );
@@ -645,14 +708,14 @@ mod tests {
         editor.place_caret(
             Point {
                 block: id,
-                index: 6,
+                index: GraphemeOffset::new(6),
             },
             false,
         );
         editor.place_caret(
             Point {
                 block: id,
-                index: 11,
+                index: GraphemeOffset::new(11),
             },
             true,
         );
@@ -660,5 +723,61 @@ mod tests {
         editor.insert_text("there");
 
         assert_eq!(text_of(&editor, id), "hello there");
+    }
+
+    #[test]
+    fn the_caret_steps_over_whole_graphemes() {
+        let mut editor = editor(&[(BlockKind::Paragraph, "👨‍👩‍👧‍👦b")]);
+        let id = ids(&editor)[0];
+        editor.place_caret(
+            Point {
+                block: id,
+                index: GraphemeOffset::ZERO,
+            },
+            false,
+        );
+
+        editor.move_caret(CaretMove::Right, false);
+        assert_eq!(editor.caret().index, GraphemeOffset::new(1));
+
+        editor.move_caret(CaretMove::Right, false);
+        editor.move_caret(CaretMove::Right, false);
+        assert_eq!(editor.caret().index, GraphemeOffset::new(2));
+    }
+
+    #[test]
+    fn backspace_removes_a_whole_grapheme() {
+        let mut editor = editor(&[(BlockKind::Paragraph, "a👨‍👩‍👧‍👦")]);
+        let id = ids(&editor)[0];
+        editor.place_caret(
+            Point {
+                block: id,
+                index: GraphemeOffset::new(2),
+            },
+            false,
+        );
+
+        editor.delete_backward();
+
+        assert_eq!(text_of(&editor, id), "a");
+        assert_eq!(editor.caret().index, GraphemeOffset::new(1));
+    }
+
+    #[test]
+    fn typing_a_combining_mark_leaves_the_caret_inside_its_grapheme() {
+        let mut editor = editor(&[(BlockKind::Paragraph, "e")]);
+        let id = ids(&editor)[0];
+        editor.place_caret(
+            Point {
+                block: id,
+                index: GraphemeOffset::new(1),
+            },
+            false,
+        );
+
+        editor.insert_text("\u{0302}");
+
+        assert_eq!(text_of(&editor, id), "e\u{0302}");
+        assert_eq!(editor.caret().index, GraphemeOffset::new(1));
     }
 }

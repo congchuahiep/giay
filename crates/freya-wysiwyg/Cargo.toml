@@ -9,6 +9,9 @@ publish = false
 # (fixed upstream in https://github.com/freya-rs/freya/pull/2654, not in a 0.5.x
 # release yet). Bump the rev when pulling in newer fixes.
 freya = { git = "https://github.com/freya-rs/freya", rev = "b80ba4f2d2f1983e8163a1930e274613a5ec9910" }
+# Offsets in the editor are graphemes, so that a caret stops between what a
+# reader sees as one character, not between a letter and its accent.
+unicode-segmentation = "1"
 
 [features]
 hotreload = ["freya/hotreload"]

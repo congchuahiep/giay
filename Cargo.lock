@@ -2414,6 +2414,7 @@ name = "freya-wysiwyg"
 version = "0.1.0"
 dependencies = [
  "freya",
+ "unicode-segmentation",
 ]
 
 [[package]]
