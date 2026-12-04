@@ -127,7 +127,13 @@ impl Component for BlockView {
                 {
                     let mut state = editor.write();
                     state.set_dragging(true);
-                    state.place_caret(Point { block: id, index }, false);
+                    state.place_caret(
+                        Point {
+                            block_id: id,
+                            index,
+                        },
+                        false,
+                    );
                 }
                 a11y_id.request_focus();
             }
@@ -147,7 +153,13 @@ impl Component for BlockView {
                     event.element_location.y,
                     &text,
                 );
-                editor.write().place_caret(Point { block: id, index }, true);
+                editor.write().place_caret(
+                    Point {
+                        block_id: id,
+                        index,
+                    },
+                    true,
+                );
             }
         };
 

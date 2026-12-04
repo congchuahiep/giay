@@ -14,7 +14,7 @@ use super::{Mark, Marks};
 pub struct BlockId(u64);
 
 impl BlockId {
-    pub(crate) fn new(index: u64) -> Self {
+    pub fn new(index: u64) -> Self {
         Self(index)
     }
 }
@@ -33,7 +33,7 @@ impl BlockKind {
     ///
     /// Pressing Enter at the end of a heading starts a paragraph, and pressing
     /// Enter in a list keeps the list going.
-    pub(crate) fn on_split(self) -> Self {
+    pub fn on_split(self) -> Self {
         match self {
             BlockKind::Heading(_) => BlockKind::Paragraph,
             kind => kind,
@@ -79,21 +79,63 @@ impl Block {
         block.replace_text(text);
         block
     }
+}
+
+impl Block {
+    /// The text as characters paired with their marks, the form the edits inside
+    /// this file work on.
+    ///
+    /// Marks attach to a code point, not to a grapheme, so the list is
+    /// character-based; the offsets callers pass in are converted on the way.
+    pub fn char_cells(&self) -> Vec<(char, Marks)> {
+        self.runs
+            .iter()
+            .flat_map(|run| run.text.chars().map(|char| (char, run.marks)))
+            .collect()
+    }
+
+    /// Marks shared by every character in the grapheme `range`, or the marks at
+    /// the start of an empty range.
+    pub fn common_marks(&self, range: Range<GraphemeOffset>) -> Marks {
+        let range = self.char_range(range);
+        let cells = self.char_cells();
+        let end = range.end.min(cells.len());
+        let start = range.start.min(end);
+        if start == end {
+            return self.marks_at_char(start);
+        }
+        cells[start..end]
+            .iter()
+            .map(|(_, marks)| *marks)
+            .reduce(Marks::intersect)
+            .unwrap_or_default()
+    }
 
     pub fn id(&self) -> BlockId {
         self.id
     }
 
-    pub fn kind(&self) -> BlockKind {
-        self.kind
-    }
+    /// Insert text at a grapheme offset, returning the offset just past it.
+    ///
+    /// The offset comes back from here because the block is the only place that
+    /// knows where the text landed: a combining mark typed after a letter joins
+    /// that letter's grapheme, so the text grows by one character but the caret
+    /// must not move by one grapheme.
+    pub fn insert_text(&mut self, index: GraphemeOffset, text: &str) -> GraphemeOffset {
+        let mut plain = self.plain_text();
+        let byte = grapheme_to_byte(&plain, index);
+        plain.insert_str(byte, text);
+        self.replace_text(&plain);
 
-    pub fn runs(&self) -> &[Run] {
-        &self.runs
+        GraphemeOffset::new(len_graphemes(&plain[..byte + text.len()]))
     }
 
     pub fn is_empty(&self) -> bool {
         self.runs.is_empty()
+    }
+
+    pub fn kind(&self) -> BlockKind {
+        self.kind
     }
 
     /// The offset just past the last grapheme, which is also the block length.
@@ -104,21 +146,23 @@ impl Block {
         GraphemeOffset::new(len_graphemes(&self.plain_text()))
     }
 
-    /// The characters covered by a grapheme range.
-    fn char_range(&self, range: Range<GraphemeOffset>) -> Range<usize> {
-        let text = self.plain_text();
-        let start = grapheme_to_char(&text, range.start);
-        let end = grapheme_to_char(&text, range.end).max(start);
-        start..end
-    }
-
     /// The text handed to the text editor, and the text the view renders.
     pub fn plain_text(&self) -> String {
         self.runs.iter().map(|run| run.text.as_str()).collect()
     }
 
-    pub fn set_kind(&mut self, kind: BlockKind) {
-        self.kind = kind;
+    /// Remove a grapheme range.
+    pub fn remove_range(&mut self, range: Range<GraphemeOffset>) {
+        let plain = self.plain_text();
+        let start = grapheme_to_byte(&plain, range.start);
+        let end = grapheme_to_byte(&plain, range.end);
+        if start >= end {
+            return;
+        }
+
+        let mut rest = plain;
+        rest.replace_range(start..end, "");
+        self.replace_text(&rest);
     }
 
     /// Reconcile the runs with the text the text editor now holds.
@@ -169,6 +213,49 @@ impl Block {
         self.set_char_cells(cells);
     }
 
+    pub fn runs(&self) -> &[Run] {
+        &self.runs
+    }
+
+    /// Rebuild the runs from characters, merging neighbours that share marks so
+    /// the run list never holds two adjacent runs with the same formatting.
+    pub fn set_char_cells(&mut self, cells: Vec<(char, Marks)>) {
+        let mut runs: Vec<Run> = Vec::new();
+        for (char, marks) in cells {
+            match runs.last_mut() {
+                Some(run) if run.marks == marks => run.text.push(char),
+                _ => {
+                    let mut text = String::new();
+                    text.push(char);
+                    runs.push(Run::new(text, marks));
+                }
+            }
+        }
+        self.runs = runs;
+    }
+
+    pub fn set_kind(&mut self, kind: BlockKind) {
+        self.kind = kind;
+    }
+
+    /// Split the runs at a grapheme offset, returning the characters that move
+    /// to the new block.
+    pub fn split_at_grapheme(&mut self, index: GraphemeOffset) -> Vec<(char, Marks)> {
+        let mut cells = self.char_cells();
+        let index = grapheme_to_char(&self.plain_text(), index).min(cells.len());
+        let tail = cells.split_off(index);
+        self.set_char_cells(cells);
+        tail
+    }
+
+    /// Text between two grapheme offsets.
+    pub fn text_range(&self, range: Range<GraphemeOffset>) -> String {
+        let plain = self.plain_text();
+        let start = grapheme_to_byte(&plain, range.start);
+        let end = grapheme_to_byte(&plain, range.end);
+        plain[start.min(end)..end].to_string()
+    }
+
     /// Toggle a mark over a grapheme range. The range turns fully on unless
     /// every character in it already has the mark.
     pub fn toggle_mark(&mut self, range: Range<GraphemeOffset>, mark: Mark) {
@@ -186,22 +273,15 @@ impl Block {
         }
         self.set_char_cells(cells);
     }
+}
 
-    /// Marks shared by every character in the grapheme `range`, or the marks at
-    /// the start of an empty range.
-    pub fn common_marks(&self, range: Range<GraphemeOffset>) -> Marks {
-        let range = self.char_range(range);
-        let cells = self.char_cells();
-        let end = range.end.min(cells.len());
-        let start = range.start.min(end);
-        if start == end {
-            return self.marks_at_char(start);
-        }
-        cells[start..end]
-            .iter()
-            .map(|(_, marks)| *marks)
-            .reduce(Marks::intersect)
-            .unwrap_or_default()
+impl Block {
+    /// The characters covered by a grapheme range.
+    fn char_range(&self, range: Range<GraphemeOffset>) -> Range<usize> {
+        let text = self.plain_text();
+        let start = grapheme_to_char(&text, range.start);
+        let end = grapheme_to_char(&text, range.end).max(start);
+        start..end
     }
 
     /// Marks a caret landing at character offset `index` would inherit.
@@ -213,82 +293,6 @@ impl Block {
         let index = index.min(cells.len());
         let previous = index.saturating_sub(1);
         cells[previous].1
-    }
-
-    /// Insert text at a grapheme offset, returning the offset just past it.
-    ///
-    /// The offset comes back from here because the block is the only place that
-    /// knows where the text landed: a combining mark typed after a letter joins
-    /// that letter's grapheme, so the text grows by one character but the caret
-    /// must not move by one grapheme.
-    pub fn insert_text(&mut self, index: GraphemeOffset, text: &str) -> GraphemeOffset {
-        let mut plain = self.plain_text();
-        let byte = grapheme_to_byte(&plain, index);
-        plain.insert_str(byte, text);
-        self.replace_text(&plain);
-
-        GraphemeOffset::new(len_graphemes(&plain[..byte + text.len()]))
-    }
-
-    /// Remove a grapheme range.
-    pub fn remove_range(&mut self, range: Range<GraphemeOffset>) {
-        let plain = self.plain_text();
-        let start = grapheme_to_byte(&plain, range.start);
-        let end = grapheme_to_byte(&plain, range.end);
-        if start >= end {
-            return;
-        }
-
-        let mut rest = plain;
-        rest.replace_range(start..end, "");
-        self.replace_text(&rest);
-    }
-
-    /// Text between two grapheme offsets.
-    pub fn text_range(&self, range: Range<GraphemeOffset>) -> String {
-        let plain = self.plain_text();
-        let start = grapheme_to_byte(&plain, range.start);
-        let end = grapheme_to_byte(&plain, range.end);
-        plain[start.min(end)..end].to_string()
-    }
-
-    /// Split the runs at a grapheme offset, returning the characters that move
-    /// to the new block.
-    pub(crate) fn split_at_grapheme(&mut self, index: GraphemeOffset) -> Vec<(char, Marks)> {
-        let mut cells = self.char_cells();
-        let index = grapheme_to_char(&self.plain_text(), index).min(cells.len());
-        let tail = cells.split_off(index);
-        self.set_char_cells(cells);
-        tail
-    }
-
-    /// The text as characters paired with their marks, the form the edits inside
-    /// this file work on.
-    ///
-    /// Marks attach to a code point, not to a grapheme, so the list is
-    /// character-based; the offsets callers pass in are converted on the way.
-    pub(crate) fn char_cells(&self) -> Vec<(char, Marks)> {
-        self.runs
-            .iter()
-            .flat_map(|run| run.text.chars().map(|char| (char, run.marks)))
-            .collect()
-    }
-
-    /// Rebuild the runs from characters, merging neighbours that share marks so
-    /// the run list never holds two adjacent runs with the same formatting.
-    pub(crate) fn set_char_cells(&mut self, cells: Vec<(char, Marks)>) {
-        let mut runs: Vec<Run> = Vec::new();
-        for (char, marks) in cells {
-            match runs.last_mut() {
-                Some(run) if run.marks == marks => run.text.push(char),
-                _ => {
-                    let mut text = String::new();
-                    text.push(char);
-                    runs.push(Run::new(text, marks));
-                }
-            }
-        }
-        self.runs = runs;
     }
 }
 

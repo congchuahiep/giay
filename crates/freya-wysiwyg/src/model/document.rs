@@ -16,11 +16,6 @@ impl Default for Document {
 }
 
 impl Document {
-    /// A document holding a single empty paragraph.
-    pub fn new() -> Self {
-        Self::from_blocks([(BlockKind::Paragraph, String::new())])
-    }
-
     pub fn from_blocks(blocks: impl IntoIterator<Item = (BlockKind, String)>) -> Self {
         let mut next_id = 0;
         let blocks = blocks
@@ -34,10 +29,13 @@ impl Document {
         Self { blocks, next_id }
     }
 
-    pub fn blocks(&self) -> &[Block] {
-        &self.blocks
+    /// A document holding a single empty paragraph.
+    pub fn new() -> Self {
+        Self::from_blocks([(BlockKind::Paragraph, String::new())])
     }
+}
 
+impl Document {
     pub fn block(&self, id: BlockId) -> Option<&Block> {
         self.blocks.iter().find(|block| block.id() == id)
     }
@@ -46,70 +44,8 @@ impl Document {
         self.blocks.iter_mut().find(|block| block.id() == id)
     }
 
-    pub fn index_of(&self, id: BlockId) -> Option<usize> {
-        self.blocks.iter().position(|block| block.id() == id)
-    }
-
-    pub fn previous_id(&self, id: BlockId) -> Option<BlockId> {
-        let index = self.index_of(id)?;
-        self.blocks.get(index.checked_sub(1)?).map(Block::id)
-    }
-
-    pub fn next_id(&self, id: BlockId) -> Option<BlockId> {
-        let index = self.index_of(id)?;
-        self.blocks.get(index + 1).map(Block::id)
-    }
-
-    pub fn set_kind(&mut self, id: BlockId, kind: BlockKind) {
-        if let Some(block) = self.block_mut(id) {
-            block.set_kind(kind);
-        }
-    }
-
-    /// Split a block at a grapheme offset, returning the block created below.
-    pub fn split(&mut self, id: BlockId, at: GraphemeOffset) -> Option<BlockId> {
-        let index = self.index_of(id)?;
-        let tail;
-        let kind;
-        {
-            let block = &mut self.blocks[index];
-            kind = block.kind().on_split();
-            tail = block.split_at_grapheme(at);
-        }
-
-        let new_id = self.allocate_id();
-        let mut created = Block::new(new_id, kind);
-        created.set_char_cells(tail);
-        self.blocks.insert(index + 1, created);
-        Some(new_id)
-    }
-
-    /// Merge a block into the one above it, returning the surviving block and
-    /// the grapheme offset where the two texts joined.
-    pub fn merge_with_previous(&mut self, id: BlockId) -> Option<(BlockId, GraphemeOffset)> {
-        let index = self.index_of(id)?;
-        let previous = index.checked_sub(1)?;
-
-        let caret = self.blocks[previous].len_graphemes();
-        let removed = self.blocks.remove(index);
-
-        let mut cells = self.blocks[previous].char_cells();
-        cells.extend(removed.char_cells());
-        self.blocks[previous].set_char_cells(cells);
-
-        Some((self.blocks[previous].id(), caret))
-    }
-
-    /// The number shown next to an ordered list item.
-    pub fn ordered_number(&self, index: usize) -> usize {
-        let mut number = 0;
-        for block in self.blocks[..=index].iter().rev() {
-            if block.kind() != BlockKind::Numbered {
-                break;
-            }
-            number += 1;
-        }
-        number
+    pub fn blocks(&self) -> &[Block] {
+        &self.blocks
     }
 
     /// Delete everything between two points, merging the two boundary blocks into
@@ -136,6 +72,54 @@ impl Document {
         Some(start)
     }
 
+    pub fn index_of(&self, id: BlockId) -> Option<usize> {
+        self.blocks.iter().position(|block| block.id() == id)
+    }
+
+    /// Merge a block into the one above it, returning the surviving block and
+    /// the grapheme offset where the two texts joined.
+    pub fn merge_with_previous(&mut self, id: BlockId) -> Option<(BlockId, GraphemeOffset)> {
+        let index = self.index_of(id)?;
+        let previous = index.checked_sub(1)?;
+
+        let caret = self.blocks[previous].len_graphemes();
+        let removed = self.blocks.remove(index);
+
+        let mut cells = self.blocks[previous].char_cells();
+        cells.extend(removed.char_cells());
+        self.blocks[previous].set_char_cells(cells);
+
+        Some((self.blocks[previous].id(), caret))
+    }
+
+    pub fn next_id(&self, id: BlockId) -> Option<BlockId> {
+        let index = self.index_of(id)?;
+        self.blocks.get(index + 1).map(Block::id)
+    }
+
+    /// The number shown next to an ordered list item.
+    pub fn ordered_number(&self, index: usize) -> usize {
+        let mut number = 0;
+        for block in self.blocks[..=index].iter().rev() {
+            if block.kind() != BlockKind::Numbered {
+                break;
+            }
+            number += 1;
+        }
+        number
+    }
+
+    pub fn previous_id(&self, id: BlockId) -> Option<BlockId> {
+        let index = self.index_of(id)?;
+        self.blocks.get(index.checked_sub(1)?).map(Block::id)
+    }
+
+    pub fn set_kind(&mut self, id: BlockId, kind: BlockKind) {
+        if let Some(block) = self.block_mut(id) {
+            block.set_kind(kind);
+        }
+    }
+
     /// Put two points in document order.
     pub fn sorted(
         &self,
@@ -154,6 +138,26 @@ impl Document {
         }
     }
 
+    /// Split a block at a grapheme offset, returning the block created below.
+    pub fn split(&mut self, id: BlockId, at: GraphemeOffset) -> Option<BlockId> {
+        let index = self.index_of(id)?;
+        let tail;
+        let kind;
+        {
+            let block = &mut self.blocks[index];
+            kind = block.kind().on_split();
+            tail = block.split_at_grapheme(at);
+        }
+
+        let new_id = self.allocate_id();
+        let mut created = Block::new(new_id, kind);
+        created.set_char_cells(tail);
+        self.blocks.insert(index + 1, created);
+        Some(new_id)
+    }
+}
+
+impl Document {
     fn allocate_id(&mut self) -> BlockId {
         let id = BlockId::new(self.next_id);
         self.next_id += 1;

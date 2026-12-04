@@ -12,7 +12,7 @@ use crate::model::{BlockId, GraphemeOffset};
 /// holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Point {
-    pub block: BlockId,
+    pub block_id: BlockId,
     pub index: GraphemeOffset,
 }
 
@@ -29,7 +29,7 @@ pub struct Selection {
 
 impl Selection {
     /// A selection holding only the caret at `point`.
-    pub(crate) fn caret(point: Point) -> Self {
+    pub fn caret(point: Point) -> Self {
         Self {
             anchor: point,
             focus: point,

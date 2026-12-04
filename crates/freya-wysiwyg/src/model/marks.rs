@@ -37,6 +37,15 @@ impl Marks {
         }
     }
 
+    pub fn intersect(self, other: Self) -> Self {
+        Marks {
+            bold: self.bold && other.bold,
+            italic: self.italic && other.italic,
+            code: self.code && other.code,
+            strikethrough: self.strikethrough && other.strikethrough,
+        }
+    }
+
     pub fn with(self, mark: Mark, enabled: bool) -> Self {
         let mut marks = self;
         match mark {
@@ -46,14 +55,5 @@ impl Marks {
             Mark::Strikethrough => marks.strikethrough = enabled,
         }
         marks
-    }
-
-    pub fn intersect(self, other: Self) -> Self {
-        Marks {
-            bold: self.bold && other.bold,
-            italic: self.italic && other.italic,
-            code: self.code && other.code,
-            strikethrough: self.strikethrough && other.strikethrough,
-        }
     }
 }

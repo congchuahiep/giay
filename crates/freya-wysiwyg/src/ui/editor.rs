@@ -63,44 +63,44 @@ impl Component for Editor {
                     .map(Block::id)
                     .collect::<Vec<_>>(),
                 state.marks_at_selection(),
-                state.active_kind(),
+                state.block_kind_at_caret(),
             )
         };
 
         let on_paragraph = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
-            state.set_kind(BlockKind::Paragraph);
+            state.set_block_kind_at_selection(BlockKind::Paragraph);
             state.refocus();
         };
         let on_heading_1 = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
-            state.set_kind(BlockKind::Heading(1));
+            state.set_block_kind_at_selection(BlockKind::Heading(1));
             state.refocus();
         };
         let on_heading_2 = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
-            state.set_kind(BlockKind::Heading(2));
+            state.set_block_kind_at_selection(BlockKind::Heading(2));
             state.refocus();
         };
         let on_heading_3 = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
-            state.set_kind(BlockKind::Heading(3));
+            state.set_block_kind_at_selection(BlockKind::Heading(3));
             state.refocus();
         };
         let on_bulleted = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
-            state.set_kind(BlockKind::Bulleted);
+            state.set_block_kind_at_selection(BlockKind::Bulleted);
             state.refocus();
         };
         let on_numbered = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
-            state.set_kind(BlockKind::Numbered);
+            state.set_block_kind_at_selection(BlockKind::Numbered);
             state.refocus();
         };
         let on_bold = move |_: Event<PressEventData>| {

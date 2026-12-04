@@ -31,15 +31,17 @@ use unicode_segmentation::UnicodeSegmentation;
 pub struct GraphemeOffset(usize);
 
 impl GraphemeOffset {
-    /// The start of any text.
-    pub const ZERO: Self = Self(0);
-
-    /// Past the last grapheme of any text, for ranges that run to the end.
-    pub const END: Self = Self(usize::MAX);
-
     pub const fn new(index: usize) -> Self {
         Self(index)
     }
+}
+
+impl GraphemeOffset {
+    /// Past the last grapheme of any text, for ranges that run to the end.
+    pub const END: Self = Self(usize::MAX);
+
+    /// The start of any text.
+    pub const ZERO: Self = Self(0);
 
     pub const fn get(self) -> usize {
         self.0
