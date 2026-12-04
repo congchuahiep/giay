@@ -2,18 +2,22 @@ mod editing;
 mod model;
 mod ui;
 
+#[cfg(test)]
+mod layering;
+
 use freya::{
     prelude::*,
     winit::platform::windows::{BackdropType, WindowExtWindows},
 };
 
+use crate::editing::DocumentEditor;
 use crate::model::{BlockKind, Document};
 use crate::ui::Editor;
 
 fn main() {
     launch(
         LaunchConfig::new().with_window(
-            WindowConfig::new(|| Editor::new(sample_document()))
+            WindowConfig::new(|| Editor::new(DocumentEditor::new(sample_document())))
                 .with_title("Freya WYSIWYG")
                 .with_transparency(true)
                 .with_background(Color::TRANSPARENT)
@@ -40,6 +44,10 @@ fn sample_document() -> Document {
         (
             BlockKind::Bulleted,
             "Enter splits a block, Backspace at the start merges it back".to_string(),
+        ),
+        (
+            BlockKind::Bulleted,
+            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
         ),
         (
             BlockKind::Numbered,

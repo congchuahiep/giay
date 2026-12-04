@@ -1,25 +1,25 @@
 //! The app root: a toolbar above the block list.
 
-use std::rc::Rc;
-
 use freya::prelude::*;
 
 use crate::editing::DocumentEditor;
-use crate::model::{Block, BlockKind, Document, Mark};
+use crate::model::{Block, BlockKind, Mark};
 
 use super::BlockView;
 
 /// The app root: a toolbar above the block list.
 #[derive(PartialEq)]
 pub struct Editor {
-    document: Document,
+    editor: DocumentEditor,
     key: DiffKey,
 }
 
 impl Editor {
-    pub fn new(document: Document) -> Self {
+    /// The view receives the editor, not the document: everything the document
+    /// needs doing goes through `DocumentEditor`, which owns it.
+    pub fn new(editor: DocumentEditor) -> Self {
         Self {
-            document,
+            editor,
             key: DiffKey::None,
         }
     }
@@ -41,10 +41,9 @@ impl Component for Editor {
             theme.set(preferred_theme.read().to_theme());
         });
 
-        // The document is only read once, when the editing state is created, so
-        // keep one copy for the component and hand out cheap handles to it.
-        let document = use_hook(|| Rc::new(self.document.clone()));
-        let editor = use_state(move || DocumentEditor::new(Document::clone(&document)));
+        // The editing state is built once, when the component mounts; the
+        // component keeps its own copy so renders stay cheap.
+        let editor = use_state(|| self.editor.clone());
 
         let (text_color, muted_color) = {
             let theme = theme.read();
