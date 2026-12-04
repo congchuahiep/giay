@@ -1,0 +1,7 @@
+{
+  "name": "test-gpui-wysiwyg",
+  "private": true,
+  "scripts": {
+    "check": "bun scripts/check-source.ts"
+  }
+}

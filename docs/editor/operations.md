@@ -49,6 +49,7 @@ Khác primitive ở ba điểm, và đây là câu trả lời cho câu "nó có
 - **Phụ thuộc ẩn**: nó đọc `self.selection` và `self.preedit`, thứ không có trong tham số.
 - **Hiệu ứng ẩn**: nó có thể xoá preedit, gọi `request_focus` (tăng `seq`), đổi `dragging`, và chạm nhiều block cùng lúc.
 - **Chỉ ghép primitive**: command không tự cắt chuỗi hay tự gộp run. Nếu một command phải làm việc đó, tức là thiếu primitive.
+- **Chỉ `pub` khi `ui` gọi thẳng**: toolbar gọi `toggle_mark`, `set_kind`, `refocus` nên ba hàm đó `pub`; các command còn lại là private vì chỉ `handle_key` gọi. Nhờ vậy không có đường nào sửa document mà bỏ qua bảng phím.
 
 Ví dụ `delete_backward`: đọc selection, nếu selection không thu gọn thì xoá vùng chọn, nếu caret đứng giữa block thì gọi `Block::remove_range`, nếu caret đứng đầu block thì gọi `Document::merge_with_previous` và xin focus cho block trên.
 

@@ -6,7 +6,7 @@
 | `editing/` | `model` | Không import gì từ `ui/` |
 | `ui/` | `editing`, và `model` để đọc dữ liệu (`Block`, `Run`, `Marks`) | Không nhận `Document`, chỉ đổi đơn vị grapheme sang UTF-16 |
 
-Ba luật này được giữ bằng test ở `src/layering.rs`, không phải bằng lời hứa:
+Ba luật này được kiểm bằng `bun run check` (`scripts/check-source.ts`), không phải bằng lời hứa:
 
 - `model` không được nêu `crate::editing` hay `crate::ui`.
 - `editing` không được nêu `crate::ui`.

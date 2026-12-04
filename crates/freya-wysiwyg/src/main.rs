@@ -2,9 +2,6 @@ mod editing;
 mod model;
 mod ui;
 
-#[cfg(test)]
-mod layering;
-
 use freya::{
     prelude::*,
     winit::platform::windows::{BackdropType, WindowExtWindows},
