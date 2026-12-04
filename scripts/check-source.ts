@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const repo = join(import.meta.dir, "..");
-const src = join(repo, "crates/freya-wysiwyg/src");
+const src = join(repo, "crates/editor/src");
 
 const problems: string[] = [];
 
@@ -42,7 +42,7 @@ const forbidden: Record<string, string[]> = {
 
 for (const file of files) {
   for (const [layer, needles] of Object.entries(forbidden)) {
-    if (!file.name.includes(`freya-wysiwyg/src/${layer}`)) continue;
+    if (!file.name.includes(`editor/src/${layer}`)) continue;
     for (const needle of needles) {
       if (file.text.includes(needle)) {
         problems.push(`${file.name}: \`${layer.slice(0, -1)}\` must not name \`${needle}\``);
@@ -50,7 +50,7 @@ for (const file of files) {
     }
   }
 
-  if (file.name.includes("freya-wysiwyg/src/ui/")) {
+  if (file.name.includes("editor/src/ui/")) {
     const words = file.text.split(/[^A-Za-z0-9_]/);
     if (words.includes("Document")) {
       problems.push(`${file.name}: ui goes through DocumentEditor, never through Document`);

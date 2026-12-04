@@ -1,15 +1,9 @@
-mod editing;
-mod model;
-mod ui;
-
 use freya::{
     prelude::*,
     winit::platform::windows::{BackdropType, WindowExtWindows},
 };
 
-use crate::editing::DocumentEditor;
-use crate::model::{BlockKind, Document};
-use crate::ui::Editor;
+use editor::{BlockKind, Document, DocumentEditor, Editor};
 
 fn main() {
     launch(

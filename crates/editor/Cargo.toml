@@ -1,0 +1,14 @@
+[package]
+name = "editor"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+freya.workspace = true
+unicode-segmentation.workspace = true
+
+[features]
+hotreload = ["freya/hotreload"]
+devtools = ["freya/devtools"]
+dev = ["devtools", "hotreload"]

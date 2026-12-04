@@ -1,35 +1,33 @@
-# freya-wysiwyg
+# editor
 
 A small block based WYSIWYG editor built with [Freya](https://docs.rs/freya).
+This crate is the library; the demo window lives in `crates/app`.
 
 ```sh
-cargo run -p freya-wysiwyg
+cargo run -p app
 ```
 
 ## How it is put together
 
-The editor keeps one source of truth: the document model in `src/document.rs`.
-A document is an ordered list of blocks, and a block owns a list of runs. A run is
-a piece of text plus the inline marks that apply to it (bold, italic, code,
-strikethrough). The plain text of a block is just the concatenation of its runs,
-so the text the text editor edits and the text the view draws are always the same
-string.
+Three layers, and the dependencies only point one way:
 
-`src/editor.rs` renders that model. `use_editable` drives one paragraph at a
- time, which is the wrong shape for a block editor: the caret, the selection and
- the keys all belong to the whole document. `src/document_editor.rs` is a hook
- that keeps them there (`use_document_editor`), and each block renders its slice
- of that state — its runs, the caret when it is on that block, and the part of
- the selection that falls inside it. Typing, splits, merges, marks and
- arrow/selection movement are all model operations, so they are unit tested
- without a GUI.
+- `model`: what the text is. A document is an ordered list of blocks, a block
+ows a list of runs, and a run is a piece of text plus the marks that apply to
+it. Every edit goes through the block, which keeps the invariant that two
+neighbouring runs never carry the same marks.
+- `editing`: what the user means. `DocumentEditor` owns the document, one
+selection and the input method composition, and turns keys into commands that
+compose the model primitives.
+- `ui`: how to draw. Each block renders its own runs, the caret when it is on
+that block, and the part of the shared selection that falls inside it.
 
 The model never talks to the GUI, so every editing rule has a unit test:
-`cargo test -p freya-wysiwyg`.
+`cargo test -p editor`.
 
-Freya counts caret and selection offsets in UTF-16 code units while the model
-counts characters, so indexes crossing that boundary go through `char_to_utf16`
-and `utf16_to_char`.
+Carets and selections count graphemes, because a caret only stops between what
+a reader sees as one character. Freya measures text in UTF-16 code units, so
+`ui` converts at that boundary; `src/model/text.rs` is the only place that knows
+all four units: byte, char, grapheme and UTF-16.
 
 ## What the editor does
 
@@ -64,14 +62,12 @@ Typing Vietnamese needs two separate things to work, and both needed a fix:
    instead of replacing it. Fixed upstream in
    [#2654](https://github.com/freya-rs/freya/pull/2654); this crate uses `freya`
    from git until a release carries it.
-2. **Compositions.** While an input method is composing, `use_document_editor`
-   keeps the composing text in its own state and renders it underlined instead of
-   inserting it into the document. Because the document never holds a half-typed
-   composition, a key handled mid-composition cannot delete the wrong text.
+2. **Compositions.** While an input method is composing, `DocumentEditor` keeps
+the composing text in its own `preedit` field instead of inserting it into the
+document, and the view renders it underlined. Because the document never holds a
+half-typed composition, a key handled mid-composition cannot delete the wrong
+text.
 
-When input misbehaves, run with `FREYA_WYSIWYG_TRACE=1` and reproduce it: every
-key, composition update and resulting block text is appended to
-`%TEMP%/freya-wysiwyg-trace.log`. Run without the variable in normal use.
 
 ## Known limits
 

@@ -1,0 +1,12 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+editor = { path = "../editor" }
+freya.workspace = true
+
+[features]
+dev = ["editor/dev"]
