@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 // Source checks that rustc, clippy and rustfmt cannot express:
 //
-// 1. The layer direction: `model` never names `editing` or `ui`, `editing`
-//    never names `ui`, and `ui` goes through `DocumentEditor` instead of
-//    naming `Document`.
+// 1. The layer direction inside the editor crate, bottom to top:
+//    `model`, `editing`, `input`, `plugin`, `view`. `view` goes through
+//    `DocumentEditor` instead of naming `Document`.
 // 2. Every inherent `impl` holds one visibility group, in the order
 //    constructor, pub, pub(crate), pub(super), private, alphabetical inside.
 //
@@ -13,7 +13,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const repo = join(import.meta.dir, "..");
-const src = join(repo, "crates/editor/src");
+// Every crate: the editor, the block plugins and the app.
+const src = join(repo, "crates");
 
 const problems: string[] = [];
 
@@ -34,15 +35,42 @@ const files = sources(src).map((path) => ({
   text: readFileSync(path, "utf8"),
 }));
 
-// 1. Layer direction.
-type Layer = "model" | "editing" | "input" | "view";
+// The layer rules apply to the code that ships. A test module has to build the
+// fixtures of the layer it tests, so it may name anything.
+function withoutTests(text: string): string {
+  const kept: string[] = [];
+  let skipping = false;
+  let depth = 0;
 
-const layerPattern = /(?:^|\/)editor\/src\/(model|editing|input|view)(?:\/|\.rs$)/;
+  for (const line of text.split("\n")) {
+    if (!skipping) {
+      if (line.trim().startsWith("#[cfg(test)]")) {
+        skipping = true;
+        depth = 0;
+        continue;
+      }
+      kept.push(line);
+      continue;
+    }
+
+    depth += [...line].filter((character) => character === "{").length;
+    depth -= [...line].filter((character) => character === "}").length;
+    if (depth <= 0 && line.includes("}")) skipping = false;
+  }
+
+  return kept.join("\n");
+}
+
+// 1. Layer direction.
+type Layer = "model" | "editing" | "input" | "plugin" | "view";
+
+const layerPattern = /(?:^|\/)editor\/src\/(model|editing|input|plugin|view)(?:\/|\.rs$)/;
 
 const forbidden: Record<Layer, string[]> = {
-  model: ["crate::editing", "crate::input", "crate::view"],
-  editing: ["crate::input", "crate::view"],
-  input: ["crate::view"],
+  model: ["crate::editing", "crate::input", "crate::plugin", "crate::view"],
+  editing: ["crate::input", "crate::plugin", "crate::view"],
+  input: ["crate::plugin", "crate::view"],
+  plugin: ["crate::view"],
   view: [],
 };
 
@@ -50,14 +78,16 @@ for (const file of files) {
   const layer = layerPattern.exec(file.name)?.[1] as Layer | undefined;
   if (!layer) continue;
 
+  const production = withoutTests(file.text);
+
   for (const needle of forbidden[layer]) {
-    if (file.text.includes(needle)) {
+    if (production.includes(needle)) {
       problems.push(`${file.name}: ${layer} must not name \`${needle}\``);
     }
   }
 
   if (layer === "view") {
-    const words = file.text.split(/[^A-Za-z0-9_]/);
+    const words = production.split(/[^A-Za-z0-9_]/);
     if (words.includes("Document")) {
       problems.push(`${file.name}: view goes through DocumentEditor, never through Document`);
     }

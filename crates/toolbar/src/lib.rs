@@ -1,0 +1,150 @@
+//! The formatting toolbar: the block kinds it offers and the marks it toggles.
+
+use block_heading::LEVEL as HEADING_LEVEL;
+use block_list::ORDERED as LIST_ORDERED;
+use editor::{BlockAttrs, DocumentEditor, Mark};
+use freya::prelude::*;
+use ui::{Button, PressScaleExt};
+
+/// The formatting toolbar above the block list.
+#[derive(PartialEq)]
+pub struct Toolbar {
+    editor: State<DocumentEditor>,
+    key: DiffKey,
+}
+
+impl Toolbar {
+    /// The toolbar acting on `editor`, the same state the block list edits.
+    pub fn new(editor: State<DocumentEditor>) -> Self {
+        Self {
+            editor,
+            key: DiffKey::None,
+        }
+    }
+}
+
+impl KeyExt for Toolbar {
+    fn key_mut(&mut self) -> &mut DiffKey {
+        &mut self.key
+    }
+}
+
+impl Component for Toolbar {
+    fn render(&self) -> impl IntoElement {
+        let editor = self.editor;
+        let theme = use_theme();
+        let marks = editor.read().marks_at_selection();
+        let (text_color, muted_color) = {
+            let theme = theme.read();
+            (
+                theme.color(ColorRole::TextPrimary),
+                theme.color(ColorRole::TextSecondary),
+            )
+        };
+
+        let block_buttons = [
+            ("¶", block_paragraph::KIND, BlockAttrs::default()),
+            ("H1", block_heading::KIND, heading(1)),
+            ("H2", block_heading::KIND, heading(2)),
+            ("H3", block_heading::KIND, heading(3)),
+            ("•", block_list::KIND, BlockAttrs::default()),
+            (
+                "1.",
+                block_list::KIND,
+                BlockAttrs::default().with_flag(LIST_ORDERED, true),
+            ),
+        ];
+
+        rect()
+            .horizontal()
+            .width(Size::fill())
+            .spacing(6.)
+            .children(block_buttons.into_iter().map(|(label, kind, attrs)| {
+                let mut editor = editor;
+                Button::new()
+                    .rounded_lg()
+                    .on_press(move |_: Event<PressEventData>| {
+                        let mut state = editor.write();
+                        state.set_block_kind_at_selection(kind, attrs.clone());
+                        state.refocus();
+                    })
+                    .child(label)
+                    .press_scale()
+            }))
+            .child(
+                Button::new()
+                    .rounded_lg()
+                    .on_press(toggles(editor, Mark::Bold))
+                    .child(
+                        label()
+                            .font_weight(if marks.bold {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text("B"),
+                    )
+                    .press_scale(),
+            )
+            .child(
+                Button::new()
+                    .rounded_lg()
+                    .on_press(toggles(editor, Mark::Italic))
+                    .child(
+                        label()
+                            .font_slant(if marks.italic {
+                                FontSlant::Italic
+                            } else {
+                                FontSlant::Upright
+                            })
+                            .text("I"),
+                    )
+                    .press_scale(),
+            )
+            .child(
+                Button::new()
+                    .rounded_lg()
+                    .on_press(toggles(editor, Mark::Code))
+                    .child(
+                        label()
+                            .color(if marks.code { muted_color } else { text_color })
+                            .text("</>"),
+                    )
+                    .press_scale(),
+            )
+            .child(
+                Button::new()
+                    .rounded_lg()
+                    .on_press(toggles(editor, Mark::Strikethrough))
+                    .child(
+                        label()
+                            .text_decoration(if marks.strikethrough {
+                                TextDecoration::LineThrough
+                            } else {
+                                TextDecoration::None
+                            })
+                            .text("S"),
+                    )
+                    .press_scale(),
+            )
+    }
+
+    fn render_key(&self) -> DiffKey {
+        self.key.clone().or(self.default_key())
+    }
+}
+
+/// The press handler that toggles `mark` over the selection.
+fn toggles(editor: State<DocumentEditor>, mark: Mark) -> impl Fn(Event<PressEventData>) {
+    move |_: Event<PressEventData>| {
+        let mut editor = editor;
+        let mut state = editor.write();
+        state.toggle_mark_at_selection(mark);
+        state.refocus();
+    }
+}
+
+/// The attributes a heading of `level` carries.
+fn heading(level: i64) -> BlockAttrs {
+    BlockAttrs::default().with_number(HEADING_LEVEL, level)
+}

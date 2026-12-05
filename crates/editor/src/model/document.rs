@@ -1,18 +1,12 @@
 //! The whole document: an ordered list of blocks, and the edits that span them.
 
-use super::{Block, BlockAttrs, BlockId, BlockType, GraphemeOffset, LIST_ORDERED};
+use super::{Block, BlockAttrs, BlockId, BlockType, GraphemeOffset};
 
 /// The whole document: an ordered list of blocks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Document {
     blocks: Vec<Block>,
     next_id: u64,
-}
-
-impl Default for Document {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl Document {
@@ -32,9 +26,9 @@ impl Document {
         Self { blocks, next_id }
     }
 
-    /// A document holding a single empty paragraph.
-    pub fn new() -> Self {
-        Self::from_blocks([(BlockType::paragraph(), BlockAttrs::default(), String::new())])
+    /// A document holding one empty block of `kind`.
+    pub fn new(kind: BlockType) -> Self {
+        Self::from_blocks([(kind, BlockAttrs::default(), String::new())])
     }
 }
 
@@ -101,17 +95,6 @@ impl Document {
     }
 
     /// The number shown next to an ordered list item.
-    pub fn ordered_number(&self, index: usize) -> usize {
-        let mut number = 0;
-        for block in self.blocks[..=index].iter().rev() {
-            if !is_ordered(block) {
-                break;
-            }
-            number += 1;
-        }
-        number
-    }
-
     pub fn previous_id(&self, id: BlockId) -> Option<BlockId> {
         let index = self.index_of(id)?;
         self.blocks.get(index.checked_sub(1)?).map(Block::id)
@@ -177,20 +160,13 @@ impl Document {
     }
 }
 
-/// Whether `block` is an item of an ordered list.
-fn is_ordered(block: &Block) -> bool {
-    block.kind() == BlockType::list() && block.attrs().flag(LIST_ORDERED).unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{Mark, Marks};
 
-    /// The attributes of an ordered list item.
-    fn ordered_attrs() -> BlockAttrs {
-        BlockAttrs::default().with_flag(LIST_ORDERED, true)
-    }
+    /// A kind the core knows nothing about.
+    const TEXT: BlockType = BlockType::new("text");
 
     /// A block with no attributes of its own.
     fn plain(kind: BlockType, text: &str) -> (BlockType, BlockAttrs, String) {
@@ -215,7 +191,7 @@ mod tests {
 
     #[test]
     fn splitting_keeps_the_text_and_marks_on_both_sides() {
-        let mut document = doc(&[(BlockType::paragraph(), "hello world")]);
+        let mut document = doc(&[(TEXT, "hello world")]);
         let id = first_id(&document);
         document
             .block_mut(id)
@@ -223,7 +199,7 @@ mod tests {
             .toggle_mark(at(0)..at(5), Mark::Bold);
 
         let created = document
-            .split(id, at(5), BlockType::paragraph(), BlockAttrs::default())
+            .split(id, at(5), TEXT, BlockAttrs::default())
             .unwrap();
 
         assert_eq!(document.blocks().len(), 2);
@@ -238,24 +214,24 @@ mod tests {
 
     #[test]
     fn splitting_gives_the_new_block_the_kind_and_attributes_it_is_handed() {
-        let mut document = doc(&[(BlockType::list(), "one")]);
+        let mut document = doc(&[(BlockType::new("code"), "fn main")]);
         let id = first_id(&document);
-        let attrs = ordered_attrs();
+        let attrs = BlockAttrs::default().with_text("language", "rust");
 
         let created = document
-            .split(id, at(3), BlockType::list(), attrs.clone())
+            .split(id, at(7), BlockType::new("code"), attrs.clone())
             .unwrap();
 
-        assert_eq!(document.block(created).unwrap().kind(), BlockType::list());
+        assert_eq!(
+            document.block(created).unwrap().kind(),
+            BlockType::new("code")
+        );
         assert_eq!(document.block(created).unwrap().attrs(), &attrs);
     }
 
     #[test]
     fn merging_reports_where_the_textes_join() {
-        let mut document = doc(&[
-            (BlockType::paragraph(), "hello"),
-            (BlockType::paragraph(), " world"),
-        ]);
+        let mut document = doc(&[(TEXT, "hello"), (TEXT, " world")]);
         let second = document.blocks()[1].id();
 
         let (surviving, caret) = document.merge_with_previous(second).unwrap();
@@ -270,7 +246,7 @@ mod tests {
 
     #[test]
     fn merging_the_first_block_does_nothing() {
-        let mut document = doc(&[(BlockType::paragraph(), "only")]);
+        let mut document = doc(&[(TEXT, "only")]);
         let id = first_id(&document);
 
         assert_eq!(document.merge_with_previous(id), None);
@@ -278,22 +254,8 @@ mod tests {
     }
 
     #[test]
-    fn ordered_list_numbering_restarts_after_a_paragraph() {
-        let document = Document::from_blocks([
-            (BlockType::list(), ordered_attrs(), "one".to_string()),
-            (BlockType::list(), ordered_attrs(), "two".to_string()),
-            plain(BlockType::paragraph(), "break"),
-            (BlockType::list(), ordered_attrs(), "one again".to_string()),
-        ]);
-
-        assert_eq!(document.ordered_number(0), 1);
-        assert_eq!(document.ordered_number(1), 2);
-        assert_eq!(document.ordered_number(3), 1);
-    }
-
-    #[test]
     fn deleting_inside_a_block_keeps_the_blocks() {
-        let mut document = doc(&[(BlockType::paragraph(), "hello")]);
+        let mut document = doc(&[(TEXT, "hello")]);
         let id = document.blocks()[0].id();
 
         let caret = document.delete_range((id, at(1)), (id, at(4)));
@@ -305,11 +267,7 @@ mod tests {
 
     #[test]
     fn deleting_across_blocks_merges_them() {
-        let mut document = doc(&[
-            (BlockType::paragraph(), "one"),
-            (BlockType::paragraph(), "two"),
-            (BlockType::paragraph(), "three"),
-        ]);
+        let mut document = doc(&[(TEXT, "one"), (TEXT, "two"), (TEXT, "three")]);
         let first = document.blocks()[0].id();
         let last = document.blocks()[2].id();
 

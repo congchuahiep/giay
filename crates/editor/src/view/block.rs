@@ -7,61 +7,13 @@ use freya::prelude::*;
 use super::editor::BlockLayouts;
 use crate::editing::{DocumentEditor, Point};
 use crate::input::{self, GoalColumn};
-use crate::model::{
-    Block, BlockId, BlockType, HEADING_LEVEL, LIST_ORDERED, grapheme_to_utf16, split_at_grapheme,
-};
+use crate::model::{Block, BlockId, BlockType, grapheme_to_utf16, split_at_grapheme};
+use crate::plugin::Registry;
 
 use super::span::run_span;
 
 /// The horizontal space one indent level takes. A list marker is drawn inside it.
 const INDENT_WIDTH: f32 = 28.0;
-
-/// The font size, the weight and the marker a block is drawn with.
-struct BlockStyle {
-    font_size: f32,
-    is_heading: bool,
-    marker: Option<String>,
-}
-
-/// The style a block is drawn with; `number` is its place in an ordered list.
-fn block_style(block: &Block, number: usize) -> BlockStyle {
-    let kind = block.kind();
-    let attrs = block.attrs();
-
-    if kind == BlockType::heading() {
-        let font_size = match attrs.number(HEADING_LEVEL).unwrap_or(1) {
-            1 => 30.0,
-            2 => 24.0,
-            3 => 19.0,
-            _ => 16.0,
-        };
-        return BlockStyle {
-            font_size,
-            is_heading: true,
-            marker: None,
-        };
-    }
-
-    if kind == BlockType::list() {
-        let ordered = attrs.flag(LIST_ORDERED).unwrap_or(false);
-        let marker = if ordered {
-            format!("{number}.")
-        } else {
-            "•".to_string()
-        };
-        return BlockStyle {
-            font_size: 16.0,
-            is_heading: false,
-            marker: Some(marker),
-        };
-    }
-
-    BlockStyle {
-        font_size: 16.0,
-        is_heading: false,
-        marker: None,
-    }
-}
 
 /// A block's measured paragraph, and the width its text was laid out with.
 #[derive(Clone)]
@@ -82,24 +34,30 @@ pub(super) struct BlockLayout {
 #[derive(PartialEq)]
 pub struct BlockView {
     id: BlockId,
+    kind: BlockType,
     editor: State<DocumentEditor>,
     layouts: BlockLayouts,
     goal_column: GoalColumn,
+    plugins: Registry,
     key: DiffKey,
 }
 
 impl BlockView {
     pub(super) fn new(
         id: BlockId,
+        kind: BlockType,
         editor: State<DocumentEditor>,
         layouts: BlockLayouts,
         goal_column: GoalColumn,
+        plugins: Registry,
     ) -> Self {
         Self {
             id,
+            kind,
             editor,
             layouts,
             goal_column,
+            plugins,
             key: DiffKey::None,
         }
     }
@@ -122,17 +80,14 @@ impl Component for BlockView {
         let holder = use_state(ParagraphHolder::default);
         let applied_focus = use_hook(|| Cell::new(0u64));
 
-        let (block, number, caret, highlights, preedit) = {
+        let (block, style, caret, highlights, preedit) = {
             let state = editor.read();
             let doc = state.doc();
             let block = doc
                 .block(id)
                 .cloned()
-                .unwrap_or_else(|| Block::new(id, BlockType::paragraph()));
-            let number = doc
-                .index_of(id)
-                .map(|index| doc.ordered_number(index))
-                .unwrap_or(1);
+                .unwrap_or_else(|| Block::new(id, self.kind));
+            let style = self.plugins.style(&state, &block);
             let text = block.plain_text();
             let caret = state
                 .caret_offset_in(id)
@@ -147,7 +102,7 @@ impl Component for BlockView {
                 .preedit_in(id)
                 .map(|(offset, composing)| (offset, composing.to_string()));
 
-            (block, number, caret, highlights, preedit)
+            (block, style, caret, highlights, preedit)
         };
 
         use_side_effect(move || {
@@ -175,7 +130,6 @@ impl Component for BlockView {
         };
 
         let model_text = block.plain_text();
-        let style = block_style(&block, number);
         let font_size = style.font_size;
         let is_heading = style.is_heading;
         let marker = style.marker;
@@ -258,6 +212,7 @@ impl Component for BlockView {
         let on_key_down = {
             let layouts = self.layouts.clone();
             let goal = self.goal_column.clone();
+            let plugins = self.plugins.clone();
             move |event: Event<KeyboardEventData>| {
                 event.stop_propagation();
                 event.prevent_default();
@@ -282,6 +237,7 @@ impl Component for BlockView {
                         holder: &holder,
                         neighbour: &neighbour,
                         goal: &goal,
+                        plugin: Some(&plugins),
                     }),
                 );
             }

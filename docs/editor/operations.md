@@ -84,7 +84,33 @@ Cột được đo từ **mép trái của editor**, không phải từ chữ. M
 
 Một arm chỉ được gọi đúng một command. Nếu một arm dài hơn một dòng, logic đang bị đặt sai tầng.
 
-Đây cũng là chỗ cắm rule về sau (markdown input rule, Tab indent, phím tắt của plugin): danh sách `fn(&mut DocumentEditor, &Key, Modifiers) -> bool` ở mức module, thử trước rồi mới tới bảng mặc định. Chưa dựng vì chưa có rule thứ hai.
+### Plugin bắt phím
+
+Mỗi loại block có một plugin, và plugin của block đang giữ caret được hỏi trước toàn bộ bảng mặc định:
+
+```rust
+// input/keyboard.rs
+pub(crate) trait KeyPlugin {
+    /// Whether the plugin handled the key. `false` lets the key reach the default table.
+    fn on_key(&self, editor: &mut DocumentEditor, key: &Key, modifiers: Modifiers) -> bool;
+}
+```
+
+`CaretLayout` mang thêm `plugin: Option<&dyn KeyPlugin>`, và `handle_key` hỏi nó trước mọi arm:
+
+```rust
+let plugin = layout.as_ref().and_then(|layout| layout.plugin);
+if plugin.is_some_and(|plugin| plugin.on_key(editor, key, modifiers)) {
+    return true;
+}
+```
+
+Bốn tính chất của cơ chế này:
+
+- **Thứ tự cố định**: plugin trước, bảng mặc định sau. Phím plugin đã xử lý thì không arm nào chạy, nên không có chuyện Tab vừa indent vừa di chuyển caret.
+- **Trait nằm ở `input`, không ở `plugin`**: `input` phải gọi được nó, mà `input` không được import tầng trên. `plugin` cầm `Registry`, và `Registry` implement `KeyPlugin` bằng cách tra plugin của `block_kind_at_caret()`.
+- **Không có layout thì không có plugin**: `layout = None` (test, hoặc block chưa được đo) thì bảng mặc định chạy như cũ.
+- **Plugin dựng sẵn trả `false`**: ba plugin `paragraph`, `heading`, `list` chưa bắt phím nào, nên hành vi hiện tại không đổi. Hai nhánh của cơ chế có test riêng ở `input/keyboard.rs`.
 
 ## Chọn tầng khi thêm hành vi
 
@@ -93,7 +119,9 @@ Một arm chỉ được gọi đúng một command. Nếu một arm dài hơn m
 | Tổ hợp của primitive đã có (Enter, Backspace, Ctrl+B, chọn tất cả) | command mới trong `DocumentEditor` |
 | Phép biến đổi text mà primitive chưa có (paste có định dạng, chèn atom) | primitive mới trong `Block`, có test ở tầng model, rồi command gọi nó |
 | Phím mới cho hành vi đã có | thêm một arm vào `handle_key` |
-| Loại block mới (quote, code, table) | `BlockType` mới cộng các khóa attrs của nó; thêm một dòng vào `Schema` nếu Enter khác mặc định; thêm một nhánh style trong `view/block.rs` |
+| Phím riêng của một loại block (Tab trong table, Enter trong code block) | `on_key` của plugin loại đó, trong crate của nó ở `crates/blocks` |
+| Loại block mới (quote, code, table) | một crate trong `crates/blocks`: `BlockType` mới cộng các khóa attrs, `BlockPlugin` (style, `rule`, `on_key`), rồi đăng ký nó trong `Registry` của `app` |
+| Nút mới trên toolbar | `crates/toolbar`, thanh nút biết các loại cụ thể còn `editor` thì không |
 
 ## Cặp trùng tên: `toggle_mark` hai tầng
 

@@ -1,0 +1,8 @@
+[package]
+name = "block-heading"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+editor = { path = "../../editor" }

@@ -19,6 +19,12 @@ Các khái niệm của dự án
 
 - **Schema** - Bảng luật của từng loại block, hiện chỉ có một luật: Enter giữ nguyên loại hay mở loại mặc định. Là dữ liệu trong `model`, `DocumentEditor` giữ nó, nên `editing` không phải `match` trên tên loại.
 
+- **Block plugin** - Phần của một loại block nằm ngoài `editor`: style để vẽ (`BlockPlugin::style`), luật `Schema` của loại đó (`BlockPlugin::rule`) và phím riêng (`BlockPlugin::on_key`). Mỗi loại một crate trong `crates/blocks`; `Registry` ở tầng `plugin` giữ chúng và tra theo `BlockType`, loại không có plugin được vẽ như paragraph.
+
+- **Toolbar** - Crate `crates/toolbar`, thanh nút đặt trên block list. Nó biết các loại block cụ thể để đặt nút, còn tầng `editor` thì không biết loại nào.
+
+- **Key plugin** - Trait `KeyPlugin` ở `input` cho phép plugin của block đang giữ caret xử lý phím trước bảng mặc định; plugin trả `false` thì phím rơi xuống bảng. Trait nằm ở `input` vì `input` không được import tầng trên, còn tầng `plugin` thì implement được nó.
+
 - **Run** - Một Run là một đoạn văn bản trong model kèm các Mark, block gồm nhiều run, và không bao giờ có hai run cạnh nhau cùng marks.
     - **Span** - Một đoạn text có style cố định (weight, slant, màu, gạch chân) mà `paragraph()` vẽ. Đổi `Run` thành `Span` bằng `run_span`.
 
@@ -32,7 +38,7 @@ Các khái niệm của dự án
 
 - **Byte / char / grapheme / UTF-16 code unit** - Bốn cách đếm chuỗi ký tự, tham khảo thêm tại [editor/char-unit.md](editor/char-unit.md)
 
-- **Kiến trúc 4 tầng** - `model` / `editing` / `input` / `view` và các luồng dữ liệu giữa chúng, xem [editor/architecture.md](editor/architecture.md)
+- **Kiến trúc 5 tầng** - `model` / `editing` / `input` / `plugin` / `view` và các luồng dữ liệu giữa chúng, xem [editor/architecture.md](editor/architecture.md)
 
 - **Primitive** - Hàm sửa dữ liệu với đủ tham số, không đọc selection hay phím, mutation chỉ trên chính đối tượng đó và trả về kết quả có nghĩa; ví dụ `Block::toggle_mark(range, mark)` và `Block::insert_text(offset, text) -> GraphemeOffset`. Tương đương Slate: không tách riêng, vì `Transforms` của Slate vừa đọc selection vừa sửa node.
 

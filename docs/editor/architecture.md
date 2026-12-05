@@ -1,20 +1,26 @@
-# Kiến trúc 4 tầng
+# Năm tầng
 
 | Tầng | Được dùng | Trách nhiệm | Không được biết |
 | --- | --- | --- | --- |
 | `model/` | không tầng nào (tầng đáy) | văn bản là gì, loại block và attrs của nó, và bất biến của dữ liệu | không biết caret, không biết Freya |
-| `editing/` | `model` | ý định người dùng: selection, preedit, schema của loại block | không import `input` hay `view` |
-| `input/` | `editing`, `model` | biến input thành lệnh: bảng phím và click | không import `view` |
-| `view/` | `editing`, `input`, `model` | dựng element Freya và vẽ, giữ sổ paragraph đã đo | không nhận `Document`, không đổi đơn vị ngoài chỗ vẽ |
+| `editing/` | `model` | ý định người dùng: selection, preedit, schema của loại block | không import `input`, `plugin` hay `view` |
+| `input/` | `editing`, `model` | biến input thành lệnh: bảng phím và click | không import `plugin` hay `view` |
+| `plugin/` | `input`, `editing`, `model` | hợp đồng plugin: style, luật schema, phím riêng của từng loại block | không import `view` |
+| `view/` | `plugin`, `input`, `editing`, `model` | dựng element Freya và vẽ, giữ sổ paragraph đã đo | không nhận `Document`, không đổi đơn vị ngoài chỗ vẽ |
 
-Bốn luật này được kiểm bằng `bun run check` (`scripts/check-source.ts`), không phải bằng lời hứa:
+Năm luật này được kiểm bằng `bun run check` (`scripts/check-source.ts`), không phải bằng lời hứa:
 
-- `model` không được nêu `crate::editing`, `crate::input` hay `crate::view`.
-- `editing` không được nêu `crate::input` hay `crate::view`.
-- `input` không được nêu `crate::view`.
-- `view` không được nêu `Document`; nó nhận `DocumentEditor` từ `main`, và mọi thay đổi document phải đi qua đó.
+- `model` không được nêu `crate::editing`, `crate::input`, `crate::plugin` hay `crate::view`.
+- `editing` không được nêu `crate::input`, `crate::plugin` hay `crate::view`.
+- `input` không được nêu `crate::plugin` hay `crate::view`.
+- `plugin` không được nêu `crate::view`.
+- `view` không được nêu `Document`; nó nhận `DocumentEditor` từ app, và mọi thay đổi document phải đi qua đó.
 
-Ba luồng đi xuyên bốn tầng, vẽ theo dạng sequence cho dễ đọc.
+Bốn luật này chỉ áp cho code thật, không áp cho module `#[cfg(test)]`: test của `view` phải dựng được document để có fixture.
+
+Workspace chia theo loại block: `crates/editor` giữ năm tầng và trait `BlockPlugin`, mỗi loại block là một crate trong `crates/blocks` implement trait đó, `crates/toolbar` là thanh nút, còn `crates/app` lắp registry, khởi tạo theme rồi mở cửa sổ. Plugin chỉ đi qua API công khai của `editor`, nên một loại block mới không phải sửa tầng nào.
+
+Ba luồng đi xuyên năm tầng, vẽ theo dạng sequence cho dễ đọc.
 
 ## 1. Một lần gõ phím
 

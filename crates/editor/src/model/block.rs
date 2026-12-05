@@ -26,38 +26,17 @@ impl BlockId {
 pub struct BlockType(&'static str);
 
 impl BlockType {
-    pub fn new(name: &'static str) -> Self {
+    pub const fn new(name: &'static str) -> Self {
         Self(name)
     }
 }
 
 impl BlockType {
-    /// A heading: text at the size [`HEADING_LEVEL`] picks, in bold.
-    pub fn heading() -> Self {
-        Self("heading")
-    }
-
-    /// A list item: text with a marker, numbered when [`LIST_ORDERED`] is on.
-    pub fn list() -> Self {
-        Self("list")
-    }
-
     /// The name a document stores the kind as.
     pub fn name(self) -> &'static str {
         self.0
     }
-
-    /// A paragraph: text with no marker and no attributes of its own.
-    pub fn paragraph() -> Self {
-        Self("paragraph")
-    }
 }
-
-/// The attribute key a heading stores its level as a number in.
-pub const HEADING_LEVEL: &str = "level";
-
-/// The attribute key a list item stores whether it is ordered as a flag in.
-pub const LIST_ORDERED: &str = "ordered";
 
 /// One attribute value, in a shape a saved document holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -388,6 +367,9 @@ impl Block {
 mod tests {
     use super::*;
 
+    /// A kind the core knows nothing about.
+    const TEXT: BlockType = BlockType::new("text");
+
     fn bold() -> Marks {
         Marks::default().with(Mark::Bold, true)
     }
@@ -399,7 +381,7 @@ mod tests {
     #[test]
     fn typing_inherits_the_marks_before_the_caret() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "abc");
+        let mut block = Block::with_text(id, TEXT, "abc");
         block.toggle_mark(at(0)..at(3), Mark::Bold);
 
         block.replace_text("abXc");
@@ -412,7 +394,7 @@ mod tests {
     #[test]
     fn typing_right_after_a_bold_run_stays_bold() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "bold plain");
+        let mut block = Block::with_text(id, TEXT, "bold plain");
         block.toggle_mark(at(0)..at(4), Mark::Bold);
 
         block.replace_text("bold! plain");
@@ -427,7 +409,7 @@ mod tests {
     #[test]
     fn deleting_across_a_run_boundary_keeps_the_remaining_marks() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "boldplain");
+        let mut block = Block::with_text(id, TEXT, "boldplain");
         block.toggle_mark(at(0)..at(4), Mark::Bold);
 
         block.replace_text("bolplain");
@@ -441,7 +423,7 @@ mod tests {
     #[test]
     fn toggling_a_mark_twice_restores_the_original_runs() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "hello world");
+        let mut block = Block::with_text(id, TEXT, "hello world");
         let original = block.clone();
 
         block.toggle_mark(at(6)..at(11), Mark::Italic);
@@ -454,7 +436,7 @@ mod tests {
     #[test]
     fn toggling_over_a_partly_formatted_range_turns_the_mark_on_everywhere() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "abcdef");
+        let mut block = Block::with_text(id, TEXT, "abcdef");
         block.toggle_mark(at(0)..at(2), Mark::Bold);
 
         block.toggle_mark(at(1)..at(4), Mark::Bold);
@@ -467,7 +449,7 @@ mod tests {
     #[test]
     fn common_marks_only_reports_marks_shared_by_the_whole_range() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "abcdef");
+        let mut block = Block::with_text(id, TEXT, "abcdef");
         block.toggle_mark(at(0)..at(3), Mark::Bold);
 
         assert_eq!(block.common_marks(at(0)..at(3)), bold());
@@ -479,7 +461,7 @@ mod tests {
     #[test]
     fn runs_never_end_up_adjacent_with_the_same_marks() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "abcdef");
+        let mut block = Block::with_text(id, TEXT, "abcdef");
 
         block.toggle_mark(at(0)..at(3), Mark::Bold);
         block.toggle_mark(at(3)..at(6), Mark::Bold);
@@ -491,7 +473,7 @@ mod tests {
     #[test]
     fn replacing_the_whole_text_starts_unformatted() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "hello");
+        let mut block = Block::with_text(id, TEXT, "hello");
         block.toggle_mark(at(0)..at(5), Mark::Code);
 
         block.replace_text("brand new");
@@ -504,7 +486,7 @@ mod tests {
     #[test]
     fn deleting_everything_leaves_an_empty_block() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "hello");
+        let mut block = Block::with_text(id, TEXT, "hello");
 
         block.replace_text("");
 
@@ -516,7 +498,7 @@ mod tests {
     #[test]
     fn inserting_text_keeps_the_marks_around_it() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "hello");
+        let mut block = Block::with_text(id, TEXT, "hello");
         block.toggle_mark(at(0)..at(5), Mark::Bold);
 
         block.insert_text(at(2), "XY");
@@ -529,7 +511,7 @@ mod tests {
     #[test]
     fn removing_a_range_keeps_the_text_outside_it() {
         let id = BlockId::new(0);
-        let mut block = Block::with_text(id, BlockType::paragraph(), "hello world");
+        let mut block = Block::with_text(id, TEXT, "hello world");
 
         block.remove_range(at(5)..at(11));
 
@@ -539,7 +521,7 @@ mod tests {
     #[test]
     fn text_ranges_clamp_to_the_block() {
         let id = BlockId::new(0);
-        let block = Block::with_text(id, BlockType::paragraph(), "hello");
+        let block = Block::with_text(id, TEXT, "hello");
 
         assert_eq!(block.text_range(at(1)..at(4)), "ell");
         assert_eq!(block.text_range(at(2)..at(99)), "llo");
@@ -549,7 +531,7 @@ mod tests {
     #[test]
     fn offsets_count_graphemes_not_code_points() {
         let family = "👨‍👩‍👧‍👦";
-        let mut block = Block::with_text(BlockId::new(0), BlockType::paragraph(), "ab");
+        let mut block = Block::with_text(BlockId::new(0), TEXT, "ab");
 
         let caret = block.insert_text(at(1), family);
 
@@ -560,7 +542,7 @@ mod tests {
 
     #[test]
     fn a_toggled_mark_covers_the_whole_grapheme() {
-        let mut block = Block::with_text(BlockId::new(0), BlockType::paragraph(), "e\u{0302}x");
+        let mut block = Block::with_text(BlockId::new(0), TEXT, "e\u{0302}x");
 
         block.toggle_mark(at(0)..at(1), Mark::Bold);
 
@@ -571,7 +553,7 @@ mod tests {
 
     #[test]
     fn removing_a_grapheme_takes_its_combining_marks_with_it() {
-        let mut block = Block::with_text(BlockId::new(0), BlockType::paragraph(), "ae\u{0302}b");
+        let mut block = Block::with_text(BlockId::new(0), TEXT, "ae\u{0302}b");
 
         block.remove_range(at(1)..at(2));
 
@@ -580,7 +562,7 @@ mod tests {
 
     #[test]
     fn a_combining_mark_typed_after_a_letter_joins_its_grapheme() {
-        let mut block = Block::with_text(BlockId::new(0), BlockType::paragraph(), "e");
+        let mut block = Block::with_text(BlockId::new(0), TEXT, "e");
 
         let caret = block.insert_text(at(1), "\u{0301}");
 

@@ -5,8 +5,13 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+block-heading = { path = "../blocks/heading" }
+block-list = { path = "../blocks/list" }
+block-paragraph = { path = "../blocks/paragraph" }
 editor = { path = "../editor" }
 freya.workspace = true
+toolbar = { path = "../toolbar" }
+ui = { path = "../ui" }
 
 [features]
 dev = ["editor/dev"]

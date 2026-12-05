@@ -205,8 +205,13 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 name = "app"
 version = "0.1.0"
 dependencies = [
+ "block-heading",
+ "block-list",
+ "block-paragraph",
  "editor",
  "freya",
+ "toolbar",
+ "ui",
 ]
 
 [[package]]
@@ -604,6 +609,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
 dependencies = [
  "generic-array",
+]
+
+[[package]]
+name = "block-heading"
+version = "0.1.0"
+dependencies = [
+ "editor",
+]
+
+[[package]]
+name = "block-list"
+version = "0.1.0"
+dependencies = [
+ "editor",
+]
+
+[[package]]
+name = "block-paragraph"
+version = "0.1.0"
+dependencies = [
+ "editor",
 ]
 
 [[package]]
@@ -4183,6 +4209,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
+name = "toolbar"
+version = "0.1.0"
+dependencies = [
+ "block-heading",
+ "block-list",
+ "block-paragraph",
+ "editor",
+ "freya",
+ "ui",
+]
+
+[[package]]
 name = "torin"
 version = "0.6.0-alpha.3"
 source = "git+https://github.com/freya-rs/freya?rev=b80ba4f2d2f1983e8163a1930e274613a5ec9910#b80ba4f2d2f1983e8163a1930e274613a5ec9910"
@@ -4283,6 +4321,13 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ui"
+version = "0.1.0"
+dependencies = [
+ "freya",
 ]
 
 [[package]]

@@ -1,7 +1,8 @@
 # editor
 
 A small block based WYSIWYG editor built with [Freya](https://docs.rs/freya).
-This crate is the library; the demo window lives in `crates/app`.
+This crate is the library; the demo window lives in `crates/app`, the formatting
+toolbar in `crates/toolbar`, and one crate per block kind in `crates/blocks`.
 
 ```sh
 cargo run -p app
@@ -9,7 +10,7 @@ cargo run -p app
 
 ## How it is put together
 
-Four layers, and the dependencies only point one way:
+Five layers, and the dependencies only point one way:
 
 - `model`: what the text is. A document is an ordered list of blocks, a block
 owns a list of runs, and a run is a piece of text plus the marks that apply to
@@ -22,6 +23,9 @@ selection, the input method composition and the schema, and turns keys into
 commands that compose the model primitives.
 - `input`: how input becomes a command. The key map lives here, a click becomes
 a grapheme offset, and the arrow keys become a visual line.
+- `plugin`: what a block kind adds to the default text block. A `BlockPlugin`
+gives the kind's style, its schema rule and the keys it claims before the
+default key table; `Registry` maps a kind to its plugin.
 - `view`: how to draw. Each block renders its own runs, the caret when it is on
 that block, and the part of the shared selection that falls inside it; the
 measured paragraph of every block is kept here, because only this layer measures
@@ -39,10 +43,16 @@ knows all four units: byte, char, grapheme and UTF-16.
 
 A kind is a name rather than an enum, so a kind can be added without touching
 `model`. Everything a kind needs from the editor is data: `BlockAttrs` carries
-what the kind reads, `Schema` carries what the editor must do for it, and
-`view/block.rs` maps the pair to a font size and a marker. The one rule in
-`Schema` today is whether Enter continues the kind, which is why a list keeps
-going and a heading starts a paragraph.
+what the kind reads, `Schema` carries what the editor must do for it. The one
+rule in `Schema` today is whether Enter continues the kind, which is why a list
+keeps going and a heading starts a paragraph.
+
+The plugin contract lives in `plugin`: `BlockPlugin` gives the kind's style, its
+schema rule and the keys it claims before the default key table. Each kind
+implements it in its own crate under `crates/blocks`, and `Registry` maps a
+`BlockType` to its plugin; a kind no plugin claims is drawn as a paragraph. The
+default kind is the caller's choice, because `Registry::schema` and
+`Document::new` both take it.
 
 ## What the editor does
 
@@ -58,7 +68,7 @@ going and a heading starts a paragraph.
 | Mouse click and drag | places the caret, drags a selection across blocks |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+E` | toggles bold / italic / code over the selection |
 | `Ctrl+A` | selects the whole document |
-| Toolbar | changes the block kind and toggles marks on the selected blocks |
+| Toolbar (`crates/toolbar`) | changes the block kind and toggles marks on the selected blocks |
 
 The theme follows the operating system preference, and the caret and selection
 colours come from the active theme so they stay visible on light and dark

@@ -25,6 +25,13 @@ use crate::model::{
 /// this is the shape it hands to the keyboard instead of the registry itself.
 pub(crate) type Neighbour<'a> = dyn Fn(BlockId) -> Option<(ParagraphHolder, f32)> + 'a;
 
+/// What a block kind does with a key before the default table sees it.
+pub(crate) trait KeyPlugin {
+    /// Whether the plugin handled the key. `false` lets the key reach the
+    /// default table.
+    fn on_key(&self, editor: &mut DocumentEditor, key: &Key, modifiers: Modifiers) -> bool;
+}
+
 /// Where the caret is, as far as the layout dependent keys need to know.
 pub(crate) struct CaretLayout<'a> {
     pub block: BlockId,
@@ -32,18 +39,25 @@ pub(crate) struct CaretLayout<'a> {
     pub holder: &'a ParagraphHolder,
     pub neighbour: &'a Neighbour<'a>,
     pub goal: &'a GoalColumn,
+    pub plugin: Option<&'a dyn KeyPlugin>,
 }
 
 /// Run the command a key means, if the editor has one for it.
 ///
-/// Every binding lives in this one match, so this is the whole key map: the row
-/// names the key, the arm names the command.
+/// The plugin of the block holding the caret sees the key first; a key it
+/// handles stops there. Everything else reaches the table below, which is the
+/// whole default key map: the row names the key, the arm names the command.
 pub(crate) fn handle_key(
     editor: &mut DocumentEditor,
     key: &Key,
     modifiers: Modifiers,
     layout: Option<CaretLayout<'_>>,
 ) -> bool {
+    let plugin = layout.as_ref().and_then(|layout| layout.plugin);
+    if plugin.is_some_and(|plugin| plugin.on_key(editor, key, modifiers)) {
+        return true;
+    }
+
     let is_shift = modifiers.contains(Modifiers::SHIFT);
     let is_ctrl = modifiers.contains(Modifiers::CONTROL) || modifiers.contains(Modifiers::META);
 
@@ -408,14 +422,20 @@ struct LineBox {
 mod tests {
     use super::*;
     use crate::editing::Point;
-    use crate::model::{Block, BlockAttrs, BlockType, Document, GraphemeOffset};
+    use crate::model::{Block, BlockAttrs, BlockType, Document, GraphemeOffset, Schema};
+
+    /// A kind the core knows nothing about.
+    const TEXT: BlockType = BlockType::new("text");
 
     fn editor(blocks: &[(BlockType, &str)]) -> DocumentEditor {
-        DocumentEditor::new(Document::from_blocks(
-            blocks
-                .iter()
-                .map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
-        ))
+        DocumentEditor::new(
+            Document::from_blocks(
+                blocks
+                    .iter()
+                    .map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
+            ),
+            Schema::new(TEXT),
+        )
     }
 
     fn ids(editor: &DocumentEditor) -> Vec<BlockId> {
@@ -426,9 +446,78 @@ mod tests {
         handle_key(editor, &key, modifiers, None);
     }
 
+    /// The key sent to `plugin` as the plugin of `block`.
+    fn press_with_plugin(
+        editor: &mut DocumentEditor,
+        block: BlockId,
+        plugin: &dyn KeyPlugin,
+        key: Key,
+    ) -> bool {
+        let holder = ParagraphHolder::default();
+        let goal = GoalColumn::default();
+        let neighbour = |_: BlockId| None;
+
+        handle_key(
+            editor,
+            &key,
+            Modifiers::empty(),
+            Some(CaretLayout {
+                block,
+                width: 0.0,
+                holder: &holder,
+                neighbour: &neighbour,
+                goal: &goal,
+                plugin: Some(plugin),
+            }),
+        )
+    }
+
+    /// A plugin that handles Tab and leaves every other key alone.
+    struct SwallowsTab;
+
+    impl KeyPlugin for SwallowsTab {
+        fn on_key(&self, _editor: &mut DocumentEditor, key: &Key, _modifiers: Modifiers) -> bool {
+            matches!(key, Key::Named(NamedKey::Tab))
+        }
+    }
+
+    #[test]
+    fn a_key_the_plugin_handles_never_reaches_the_default_table() {
+        let mut editor = editor(&[(TEXT, "hello")]);
+        let id = ids(&editor)[0];
+
+        let handled = press_with_plugin(&mut editor, id, &SwallowsTab, Key::Named(NamedKey::Tab));
+
+        assert!(handled);
+        assert_eq!(editor.doc().block(id).unwrap().plain_text(), "hello");
+    }
+
+    #[test]
+    fn a_key_the_plugin_declines_reaches_the_default_table() {
+        let mut editor = editor(&[(TEXT, "hello")]);
+        let id = ids(&editor)[0];
+        editor.place_caret(
+            Point {
+                block_id: id,
+                index: GraphemeOffset::new(5),
+            },
+            false,
+        );
+
+        let handled = press_with_plugin(
+            &mut editor,
+            id,
+            &SwallowsTab,
+            Key::Named(NamedKey::Backspace),
+        );
+
+        assert!(handled);
+        assert_eq!(editor.doc().block(id).unwrap().plain_text(), "hell");
+    }
+
     #[test]
     fn control_right_moves_to_the_end_of_the_next_word() {
-        let mut editor = editor(&[(BlockType::paragraph(), "xin chào bạn")]);
+        let mut editor = editor(&[(TEXT, "xin chào bạn")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -455,7 +544,7 @@ mod tests {
 
     #[test]
     fn control_left_walks_back_over_words_and_spaces() {
-        let mut editor = editor(&[(BlockType::paragraph(), "xin chào bạn")]);
+        let mut editor = editor(&[(TEXT, "xin chào bạn")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -482,10 +571,7 @@ mod tests {
 
     #[test]
     fn control_left_at_the_start_of_a_block_lands_at_the_end_of_the_previous_one() {
-        let mut editor = editor(&[
-            (BlockType::paragraph(), "one"),
-            (BlockType::paragraph(), "two"),
-        ]);
+        let mut editor = editor(&[(TEXT, "one"), (TEXT, "two")]);
         let ids = ids(&editor);
         editor.place_caret(
             Point {
@@ -512,7 +598,7 @@ mod tests {
 
     #[test]
     fn the_caret_steps_over_a_whole_grapheme() {
-        let mut editor = editor(&[(BlockType::paragraph(), "👨‍👩‍👧‍👦b")]);
+        let mut editor = editor(&[(TEXT, "👨‍👩‍👧‍👦b")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -544,10 +630,7 @@ mod tests {
 
     #[test]
     fn moving_the_caret_into_another_block_asks_for_focus_there() {
-        let mut editor = editor(&[
-            (BlockType::paragraph(), "one"),
-            (BlockType::paragraph(), "two"),
-        ]);
+        let mut editor = editor(&[(TEXT, "one"), (TEXT, "two")]);
         let ids = ids(&editor);
         editor.place_caret(
             Point {
