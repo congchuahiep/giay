@@ -51,6 +51,18 @@ pub enum AttrValue {
 pub struct BlockAttrs(BTreeMap<String, AttrValue>);
 
 impl BlockAttrs {
+    pub fn from_flag(key: impl Into<String>, value: bool) -> Self {
+        Self::default().with_flag(key, value)
+    }
+
+    pub fn from_number(key: impl Into<String>, value: i64) -> Self {
+        Self::default().with_number(key, value)
+    }
+
+    pub fn from_text(key: impl Into<String>, value: impl Into<String>) -> Self {
+        Self::default().with_text(key, value)
+    }
+
     pub fn with_flag(self, key: impl Into<String>, value: bool) -> Self {
         self.with(key, AttrValue::Flag(value))
     }

@@ -24,8 +24,8 @@ commands that compose the model primitives.
 - `input`: how input becomes a command. The key map lives here, a click becomes
 a grapheme offset, and the arrow keys become a visual line.
 - `plugin`: what a block kind adds to the default text block. A `BlockPlugin`
-gives the kind's style, its schema rule and the keys it claims before the
-default key table; `Registry` maps a kind to its plugin.
+gives the element the block is drawn as, its schema rule and the keys it claims
+before the default key table; `Registry` maps a kind to its plugin.
 - `view`: how to draw. Each block renders its own runs, the caret when it is on
 that block, and the part of the shared selection that falls inside it; the
 measured paragraph of every block is kept here, because only this layer measures
@@ -47,19 +47,21 @@ what the kind reads, `Schema` carries what the editor must do for it. The one
 rule in `Schema` today is whether Enter continues the kind, which is why a list
 keeps going and a heading starts a paragraph.
 
-The plugin contract lives in `plugin`: `BlockPlugin` gives the kind's style, its
-schema rule and the keys it claims before the default key table. Each kind
-implements it in its own crate under `crates/blocks`, and `Registry` maps a
-`BlockType` to its plugin; a kind no plugin claims is drawn as a paragraph. The
-default kind is the caller's choice, because `Registry::schema` and
-`Document::new` both take it.
+The plugin contract lives in `plugin`: `BlockPlugin` draws the element a block
+is, around the text element the editor builds with the caret, the selection and
+the input handlers already on it. It also gives the kind's schema rule and the
+keys it claims before the default key table. Each kind implements it in its own
+crate under `crates/blocks`, and `Registry` maps a `BlockType` to its plugin; a
+kind no plugin claims is drawn as plain text. The default kind is the caller's
+choice, because `Registry::schema` and `Document::new` both take it.
 
 ## What the editor does
 
 | Input | Result |
 | --- | --- |
-| `Enter` | splits the block at the caret; a heading becomes a paragraph, a list continues |
+| `Enter` | splits the block at the caret; a heading becomes a paragraph, a list continues, a code block keeps the newline inside |
 | `Enter` on an empty heading or list item | turns it back into a paragraph instead of splitting |
+| `Tab` in a code block | writes one indent instead of moving focus |
 | `Backspace` at the start of a block | merges the block into the one above, caret at the join |
 | `Backspace` / `Delete` with a selection | deletes the selection, across blocks too |
 | `Up` / `Down` | moves by one visual line, inside the block or into the neighbour, keeping the column |
@@ -97,7 +99,8 @@ text.
 
 ## Known limits
 
-- No nested lists, images, tables, code blocks or links yet.
+- No nested lists, images, tables or links yet.
+- No syntax highlighting in a code block: it is monospace text, and `attrs` does not carry a language yet.
 - No undo yet. The editing layer owns every change, so the next step is a
   document level undo stack rather than per-block text editor history.
 - Copy, cut and paste are not wired: the clipboard API in Freya 0.6 is async and

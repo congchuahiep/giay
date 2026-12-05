@@ -1,3 +1,4 @@
+use block_code::Code;
 use block_heading::{Heading, LEVEL as HEADING_LEVEL};
 use block_list::{List, ORDERED as LIST_ORDERED};
 use block_paragraph::Paragraph;
@@ -76,14 +77,19 @@ impl Component for App {
 
 /// The plugins the editor runs with.
 fn registry() -> Registry {
-    Registry::new(vec![Box::new(Paragraph), Box::new(Heading), Box::new(List)])
+    Registry::new(vec![
+        Box::new(Paragraph),
+        Box::new(Heading),
+        Box::new(List),
+        Box::new(Code),
+    ])
 }
 
 fn sample_document() -> Document {
     Document::from_blocks([
         (
             block_heading::KIND,
-            heading(1),
+            BlockAttrs::from_number(HEADING_LEVEL, 1),
             "Freya WYSIWYG".to_string(),
         ),
         (
@@ -93,8 +99,13 @@ fn sample_document() -> Document {
         ),
         (
             block_heading::KIND,
-            heading(2),
+            BlockAttrs::from_number(HEADING_LEVEL, 2),
             "Try it".to_string(),
+        ),
+        (
+            block_code::KIND,
+            BlockAttrs::default(),
+            "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
         ),
         (
             block_list::KIND,
@@ -113,23 +124,13 @@ fn sample_document() -> Document {
         ),
         (
             block_list::KIND,
-            ordered(),
+            BlockAttrs::from_flag(LIST_ORDERED, true),
             "Headings and lists are block kinds".to_string(),
         ),
         (
             block_list::KIND,
-            ordered(),
+            BlockAttrs::from_flag(LIST_ORDERED, true),
             "The toolbar acts on the block you edited last".to_string(),
         ),
     ])
-}
-
-/// The attributes a heading of `level` carries.
-fn heading(level: i64) -> BlockAttrs {
-    BlockAttrs::default().with_number(HEADING_LEVEL, level)
-}
-
-/// The attributes of an ordered list item.
-fn ordered() -> BlockAttrs {
-    BlockAttrs::default().with_flag(LIST_ORDERED, true)
 }

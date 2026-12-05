@@ -1,0 +1,9 @@
+[package]
+name = "block-code"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+editor = { path = "../../editor" }
+freya.workspace = true

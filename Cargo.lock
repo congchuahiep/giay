@@ -205,6 +205,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 name = "app"
 version = "0.1.0"
 dependencies = [
+ "block-code",
  "block-heading",
  "block-list",
  "block-paragraph",
@@ -612,10 +613,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "block-code"
+version = "0.1.0"
+dependencies = [
+ "editor",
+ "freya",
+]
+
+[[package]]
 name = "block-heading"
 version = "0.1.0"
 dependencies = [
  "editor",
+ "freya",
 ]
 
 [[package]]
@@ -623,6 +633,7 @@ name = "block-list"
 version = "0.1.0"
 dependencies = [
  "editor",
+ "freya",
 ]
 
 [[package]]
@@ -1948,6 +1959,13 @@ name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
+
+[[package]]
+name = "icons"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+]
 
 [[package]]
 name = "icu_collections"
@@ -4212,6 +4230,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 name = "toolbar"
 version = "0.1.0"
 dependencies = [
+ "block-code",
  "block-heading",
  "block-list",
  "block-paragraph",

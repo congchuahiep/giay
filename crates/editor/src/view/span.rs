@@ -2,21 +2,21 @@
 
 use freya::prelude::*;
 
-use crate::model::Run;
+use crate::model::Marks;
 
 /// Style one run of text with the marks it carries.
-pub(super) fn run_span(run: &Run, code_color: Color) -> Span<'static> {
-    let mut span = Span::new(run.text.clone());
-    if run.marks.bold {
+pub(super) fn run_span(text: &str, marks: Marks, code_color: Color) -> Span<'static> {
+    let mut span = Span::new(text.to_string());
+    if marks.bold {
         span = span.font_weight(FontWeight::BOLD);
     }
-    if run.marks.italic {
+    if marks.italic {
         span = span.font_slant(FontSlant::Italic);
     }
-    if run.marks.code {
+    if marks.code {
         span = span.color(code_color);
     }
-    if run.marks.strikethrough {
+    if marks.strikethrough {
         span = span.text_decoration(TextDecoration::LineThrough);
     }
     span

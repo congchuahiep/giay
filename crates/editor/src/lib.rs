@@ -12,6 +12,7 @@ mod plugin;
 mod view;
 
 pub use editing::DocumentEditor;
+pub use freya::prelude::{Key, Modifiers, NamedKey};
 pub use model::{Block, BlockAttrs, BlockId, BlockRule, BlockType, Document, Mark, Marks, Schema};
-pub use plugin::{BlockPlugin, BlockStyle, Registry};
+pub use plugin::{BlockChrome, BlockPlugin, Registry};
 pub use view::Editor;

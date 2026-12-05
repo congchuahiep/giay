@@ -49,7 +49,7 @@ Khác primitive ở ba điểm, và đây là câu trả lời cho câu "nó có
 - **Phụ thuộc ẩn**: nó đọc `self.selection` và `self.preedit`, thứ không có trong tham số.
 - **Hiệu ứng ẩn**: nó có thể xoá preedit, gọi `request_focus` (tăng `seq`), đổi `dragging`, và chạm nhiều block cùng lúc.
 - **Chỉ ghép primitive**: command không tự cắt chuỗi hay tự gộp run. Nếu một command phải làm việc đó, tức là thiếu primitive.
-- **Chỉ mở visibility khi cần**: command là `pub` khi `view` gọi thẳng (toolbar gọi `toggle_mark_at_selection`, `set_block_kind_at_selection`, `refocus`), là `pub(crate)` khi chỉ `input` gọi (`insert_text`, `insert_newline`, `delete_backward`, `delete_forward`, `select_all`), còn lại private. Nhờ vậy không có đường nào sửa document mà bỏ qua bảng phím.
+- **Chỉ mở visibility khi cần**: command là `pub` khi ngoài crate gọi (toolbar gọi `toggle_mark_at_selection`, `set_block_kind_at_selection`, `refocus`; plugin gọi `insert_text` qua `on_key`), là `pub(crate)` khi chỉ `input` gọi (`insert_newline`, `delete_backward`, `delete_forward`, `select_all`), còn lại private. Nhờ vậy không có đường nào sửa document mà bỏ qua bảng phím.
 
 Ví dụ `delete_backward`: đọc selection, nếu selection không thu gọn thì xoá vùng chọn, nếu caret đứng giữa block thì gọi `Block::remove_range`, nếu caret đứng đầu block thì gọi `Document::merge_with_previous` và xin focus cho block trên.
 
@@ -120,7 +120,7 @@ Bốn tính chất của cơ chế này:
 | Phép biến đổi text mà primitive chưa có (paste có định dạng, chèn atom) | primitive mới trong `Block`, có test ở tầng model, rồi command gọi nó |
 | Phím mới cho hành vi đã có | thêm một arm vào `handle_key` |
 | Phím riêng của một loại block (Tab trong table, Enter trong code block) | `on_key` của plugin loại đó, trong crate của nó ở `crates/blocks` |
-| Loại block mới (quote, code, table) | một crate trong `crates/blocks`: `BlockType` mới cộng các khóa attrs, `BlockPlugin` (style, `rule`, `on_key`), rồi đăng ký nó trong `Registry` của `app` |
+| Loại block mới (quote, code, table) | một crate trong `crates/blocks`: `BlockType` mới cộng các khóa attrs, `BlockPlugin` (`render`, `rule`, `on_key`), rồi đăng ký nó trong `Registry` của `app` |
 | Nút mới trên toolbar | `crates/toolbar`, thanh nút biết các loại cụ thể còn `editor` thì không |
 
 ## Cặp trùng tên: `toggle_mark` hai tầng

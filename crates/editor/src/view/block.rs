@@ -1,19 +1,15 @@
-//! One block: its marker, its styled runs, and the caret or selection inside it.
+//! One block: its text, its caret or selection, and the element its plugin draws.
 
 use std::cell::Cell;
 
 use freya::prelude::*;
 
 use super::editor::BlockLayouts;
+use super::span::run_span;
 use crate::editing::{DocumentEditor, Point};
 use crate::input::{self, GoalColumn};
 use crate::model::{Block, BlockId, BlockType, grapheme_to_utf16, split_at_grapheme};
-use crate::plugin::Registry;
-
-use super::span::run_span;
-
-/// The horizontal space one indent level takes. A list marker is drawn inside it.
-const INDENT_WIDTH: f32 = 28.0;
+use crate::plugin::{BlockChrome, Registry};
 
 /// A block's measured paragraph, and the width its text was laid out with.
 #[derive(Clone)]
@@ -30,7 +26,7 @@ pub(super) struct BlockLayout {
     pub width: f32,
 }
 
-/// One block: its marker, its styled runs, and the caret or selection inside it.
+/// One block: its text, its caret or selection, and the element its plugin draws.
 #[derive(PartialEq)]
 pub struct BlockView {
     id: BlockId,
@@ -80,29 +76,28 @@ impl Component for BlockView {
         let holder = use_state(ParagraphHolder::default);
         let applied_focus = use_hook(|| Cell::new(0u64));
 
-        let (block, style, caret, highlights, preedit) = {
+        let (block, model_text, caret, highlights, preedit) = {
             let state = editor.read();
             let doc = state.doc();
             let block = doc
                 .block(id)
                 .cloned()
                 .unwrap_or_else(|| Block::new(id, self.kind));
-            let style = self.plugins.style(&state, &block);
-            let text = block.plain_text();
+            let model_text = block.plain_text();
             let caret = state
                 .caret_offset_in(id)
-                .map(|offset| grapheme_to_utf16(&text, offset));
+                .map(|offset| grapheme_to_utf16(&model_text, offset));
             let highlights = state.selection_range_in(id).map(|range| {
                 (
-                    grapheme_to_utf16(&text, range.start),
-                    grapheme_to_utf16(&text, range.end),
+                    grapheme_to_utf16(&model_text, range.start),
+                    grapheme_to_utf16(&model_text, range.end),
                 )
             });
             let preedit = state
                 .preedit_in(id)
                 .map(|(offset, composing)| (offset, composing.to_string()));
 
-            (block, style, caret, highlights, preedit)
+            (block, model_text, caret, highlights, preedit)
         };
 
         use_side_effect(move || {
@@ -117,22 +112,12 @@ impl Component for BlockView {
             a11y_id.request_focus();
         });
 
-        let (text_color, muted_color, code_color, highlight_color) = {
-            let theme = theme.read();
-            let accent = theme.color(ColorRole::Primary);
-            (
-                theme.color(ColorRole::TextPrimary),
-                theme.color(ColorRole::TextSecondary),
-                accent,
-                // A translucent selection so the text under it stays readable.
-                (accent.r(), accent.g(), accent.b(), 96),
-            )
-        };
+        let theme = theme.read();
+        let code_color = theme.color(ColorRole::SurfacePrimary);
+        let text_color = theme.color(ColorRole::TextPrimary);
+        // A translucent selection so the text under it stays readable.
+        let highlight_color = (code_color.r(), code_color.g(), code_color.b(), 96);
 
-        let model_text = block.plain_text();
-        let font_size = style.font_size;
-        let is_heading = style.is_heading;
-        let marker = style.marker;
         let width = holder
             .read()
             .0
@@ -249,54 +234,48 @@ impl Component for BlockView {
             editor.write().set_preedit(text);
         };
 
-        let element = rect()
-            .horizontal()
+        let text = paragraph()
+            .holder(holder.read().clone())
+            .a11y_id(a11y_id)
+            .a11y_focusable(true)
+            .a11y_role(AccessibilityRole::MultilineTextInput)
+            .a11y_alt(model_text.clone())
             .width(Size::fill())
-            .content(Content::Flex)
-            .cross_align(Alignment::Start)
-            .padding(Gaps::new(2., 0., 2., 0.))
-            .maybe_child(marker.map(|marker| {
-                rect()
-                    .width(Size::px(INDENT_WIDTH))
-                    .main_align(Alignment::End)
-                    .child(label().color(muted_color).font_size(font_size).text(marker))
-            }))
-            .child(
-                paragraph()
-                    .holder(holder.read().clone())
-                    .a11y_id(a11y_id)
-                    .a11y_focusable(true)
-                    .a11y_role(AccessibilityRole::MultilineTextInput)
-                    .a11y_alt(model_text.clone())
-                    .width(Size::flex(1.))
-                    .min_height(Size::px(font_size * 1.4))
-                    .font_size(font_size)
-                    .color(text_color)
-                    .cursor(CursorIcon::Text)
-                    .cursor_color(text_color)
-                    .highlight_color(highlight_color)
-                    .maybe(is_heading, |element| element.font_weight(FontWeight::BOLD))
-                    .cursor_index(caret)
-                    .highlights(highlights.map(|range| vec![range]))
-                    .maybe(has_preedit, |element| {
-                        let (offset, composing) = preedit.unwrap();
-                        let (before, after) = split_at_grapheme(&model_text, offset);
-                        element
-                            .span(before.to_string())
-                            .span(Span::new(composing).text_decoration(TextDecoration::Underline))
-                            .span(after.to_string())
-                    })
-                    .maybe(!has_preedit, |element| {
-                        element.spans_iter(block.runs().iter().map(|run| run_span(run, code_color)))
-                    })
-                    .on_key_down(on_key_down)
-                    .on_ime_preedit(on_ime_preedit)
-                    .on_mouse_down(on_mouse_down)
-                    .on_mouse_move(on_mouse_move)
-                    .on_global_pointer_up(on_global_pointer_up),
-            );
+            .color(text_color)
+            .cursor(CursorIcon::Text)
+            .cursor_color(text_color)
+            .highlight_color(highlight_color)
+            .cursor_index(caret)
+            .highlights(highlights.map(|range| vec![range]))
+            .maybe(has_preedit, |element| {
+                let (offset, composing) = preedit.unwrap();
+                let (before, after) = split_at_grapheme(&model_text, offset);
+                element
+                    .span(before.to_string())
+                    .span(Span::new(composing).text_decoration(TextDecoration::Underline))
+                    .span(after.to_string())
+            })
+            .maybe(!has_preedit, |element| {
+                element.spans_iter(
+                    block
+                        .runs()
+                        .iter()
+                        .map(|run| run_span(&run.text, run.marks, code_color)),
+                )
+            })
+            .on_key_down(on_key_down)
+            .on_ime_preedit(on_ime_preedit)
+            .on_mouse_down(on_mouse_down)
+            .on_mouse_move(on_mouse_move)
+            .on_global_pointer_up(on_global_pointer_up);
 
-        element
+        let state = editor.read();
+        self.plugins.render(BlockChrome {
+            block: &block,
+            editor: &state,
+            theme: &theme,
+            text,
+        })
     }
 
     fn render_key(&self) -> DiffKey {

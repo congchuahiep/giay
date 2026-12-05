@@ -3,28 +3,23 @@
 
 use std::rc::Rc;
 
+use freya::elements::paragraph::Paragraph;
 use freya::prelude::*;
 
 use crate::editing::DocumentEditor;
 use crate::input::KeyPlugin;
 use crate::model::{Block, BlockRule, BlockType, Schema};
 
-/// The font size, the weight and the marker a block is drawn with.
-#[derive(Clone, PartialEq)]
-pub struct BlockStyle {
-    pub font_size: f32,
-    pub is_heading: bool,
-    pub marker: Option<String>,
-}
-
-impl Default for BlockStyle {
-    fn default() -> Self {
-        Self {
-            font_size: 16.0,
-            is_heading: false,
-            marker: None,
-        }
-    }
+/// The text element the editor built for a block, and where it is drawn.
+pub struct BlockChrome<'a> {
+    /// The block being drawn.
+    pub block: &'a Block,
+    /// The editor the block belongs to.
+    pub editor: &'a DocumentEditor,
+    /// The theme the block is drawn with.
+    pub theme: &'a Theme,
+    /// The paragraph, with the caret, the selection and the input handlers already set.
+    pub text: Paragraph,
 }
 
 /// What a block kind adds to the default text block.
@@ -38,14 +33,14 @@ pub trait BlockPlugin {
         false
     }
 
+    /// The element a block is drawn as, around the text the editor built.
+    fn render(&self, chrome: BlockChrome<'_>) -> Element {
+        Element::from(chrome.text)
+    }
+
     /// The rule the editor keeps for this kind.
     fn rule(&self) -> BlockRule {
         BlockRule::default()
-    }
-
-    /// The style a block of this kind is drawn with.
-    fn style(&self, _editor: &DocumentEditor, _block: &Block) -> BlockStyle {
-        BlockStyle::default()
     }
 }
 
@@ -60,6 +55,15 @@ impl Registry {
 }
 
 impl Registry {
+    /// The element a block is drawn as, and the text alone for a kind no plugin
+    /// claims.
+    pub fn render(&self, chrome: BlockChrome<'_>) -> Element {
+        match self.plugin(chrome.block.kind()) {
+            Some(plugin) => plugin.render(chrome),
+            None => Element::from(chrome.text),
+        }
+    }
+
     /// The schema the plugins in this registry ask for, with `default_kind` as
     /// the kind a kind without a rule falls back to.
     pub fn schema(&self, default_kind: BlockType) -> Schema {
@@ -70,15 +74,6 @@ impl Registry {
         }
 
         schema
-    }
-
-    /// The style a block is drawn with, and the default style for a kind no
-    /// plugin claims.
-    pub fn style(&self, editor: &DocumentEditor, block: &Block) -> BlockStyle {
-        match self.plugin(block.kind()) {
-            Some(plugin) => plugin.style(editor, block),
-            None => BlockStyle::default(),
-        }
     }
 }
 
@@ -113,7 +108,6 @@ impl PartialEq for Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{BlockId, Document, Schema};
 
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
@@ -143,19 +137,6 @@ mod tests {
             schema.continuation(BlockType::new("list")),
             BlockType::new("list")
         );
-    }
-
-    #[test]
-    fn a_kind_no_plugin_claims_is_drawn_as_a_paragraph() {
-        let registry = Registry::new(Vec::new());
-        let editor = DocumentEditor::new(Document::new(TEXT), Schema::new(TEXT));
-        let block = Block::new(BlockId::new(0), BlockType::new("quote"));
-
-        let style = registry.style(&editor, &block);
-
-        assert_eq!(style.font_size, 16.0);
-        assert!(!style.is_heading);
-        assert!(style.marker.is_none());
     }
 
     #[test]

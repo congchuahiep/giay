@@ -1,12 +1,16 @@
 //! The list block kind.
 
-use editor::{Block, BlockPlugin, BlockRule, BlockStyle, BlockType, DocumentEditor};
+use editor::{Block, BlockChrome, BlockPlugin, BlockRule, BlockType, DocumentEditor};
+use freya::prelude::*;
 
 /// The kind of a list item.
 pub const KIND: BlockType = BlockType::new("list");
 
 /// The attribute a list item stores whether it is ordered in.
 pub const ORDERED: &str = "ordered";
+
+/// The width one indent level takes. The marker is drawn inside it.
+const INDENT_WIDTH: f32 = 28.0;
 
 /// A list item: text with a marker, numbered when it is ordered.
 pub struct List;
@@ -16,24 +20,42 @@ impl BlockPlugin for List {
         KIND
     }
 
+    fn render(&self, chrome: BlockChrome<'_>) -> Element {
+        Element::from(
+            rect()
+                .horizontal()
+                .width(Size::fill())
+                .content(Content::Flex)
+                .cross_align(Alignment::Start)
+                .padding(Gaps::new(2., 0., 2., 0.))
+                .child(
+                    rect()
+                        .width(Size::px(INDENT_WIDTH))
+                        .main_align(Alignment::End)
+                        .child(
+                            label()
+                                .color(chrome.theme.color(ColorRole::TextSecondary))
+                                .font_size(16.)
+                                .text(marker(chrome.editor, chrome.block)),
+                        ),
+                )
+                .child(chrome.text),
+        )
+    }
+
     fn rule(&self) -> BlockRule {
         BlockRule {
             is_continuation: true,
         }
     }
+}
 
-    fn style(&self, editor: &DocumentEditor, block: &Block) -> BlockStyle {
-        let marker = if is_ordered(block) {
-            format!("{}.", number(editor, block))
-        } else {
-            "•".to_string()
-        };
-
-        BlockStyle {
-            font_size: 16.0,
-            is_heading: false,
-            marker: Some(marker),
-        }
+/// The text drawn in the marker column: a bullet, or the item's number.
+fn marker(editor: &DocumentEditor, block: &Block) -> String {
+    if is_ordered(block) {
+        format!("{}.", number(editor, block))
+    } else {
+        "•".to_string()
     }
 }
 
@@ -81,7 +103,7 @@ mod tests {
         let editor = editor(&[(KIND, ordered(false), "one")]);
         let block = editor.doc().blocks()[0].clone();
 
-        assert_eq!(List.style(&editor, &block).marker.as_deref(), Some("•"));
+        assert_eq!(marker(&editor, &block), "•");
     }
 
     #[test]
@@ -93,13 +115,10 @@ mod tests {
             (KIND, ordered(true), "one again"),
         ]);
 
-        let marker = |index: usize| {
-            let block = editor.doc().blocks()[index].clone();
-            List.style(&editor, &block).marker
-        };
+        let marker = |index: usize| marker(&editor, &editor.doc().blocks()[index]);
 
-        assert_eq!(marker(0).as_deref(), Some("1."));
-        assert_eq!(marker(1).as_deref(), Some("2."));
-        assert_eq!(marker(3).as_deref(), Some("1."));
+        assert_eq!(marker(0), "1.");
+        assert_eq!(marker(1), "2.");
+        assert_eq!(marker(3), "1.");
     }
 }

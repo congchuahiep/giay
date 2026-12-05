@@ -19,7 +19,7 @@ Các khái niệm của dự án
 
 - **Schema** - Bảng luật của từng loại block, hiện chỉ có một luật: Enter giữ nguyên loại hay mở loại mặc định. Là dữ liệu trong `model`, `DocumentEditor` giữ nó, nên `editing` không phải `match` trên tên loại.
 
-- **Block plugin** - Phần của một loại block nằm ngoài `editor`: style để vẽ (`BlockPlugin::style`), luật `Schema` của loại đó (`BlockPlugin::rule`) và phím riêng (`BlockPlugin::on_key`). Mỗi loại một crate trong `crates/blocks`; `Registry` ở tầng `plugin` giữ chúng và tra theo `BlockType`, loại không có plugin được vẽ như paragraph.
+- **Block plugin** - Phần của một loại block nằm ngoài `editor`: element mà block được vẽ thành (`BlockPlugin::render`, bọc lấy paragraph mà editor đã gắn caret, selection và handler), luật `Schema` của loại đó (`BlockPlugin::rule`) và phím riêng (`BlockPlugin::on_key`). Mỗi loại một crate trong `crates/blocks`; `Registry` ở tầng `plugin` giữ chúng và tra theo `BlockType`, loại không có plugin được vẽ như text trơn.
 
 - **Toolbar** - Crate `crates/toolbar`, thanh nút đặt trên block list. Nó biết các loại block cụ thể để đặt nút, còn tầng `editor` thì không biết loại nào.
 

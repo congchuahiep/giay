@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/blocks/*", "crates/editor", "crates/toolbar", "crates/ui"]
+members = ["crates/app", "crates/blocks/*", "crates/editor", "crates/icons", "crates/toolbar", "crates/ui"]
 default-members = ["crates/app"]
 
 [workspace.package]
@@ -10,3 +10,4 @@ edition = "2024"
 [workspace.dependencies]
 freya = { git = "https://github.com/freya-rs/freya", rev = "b80ba4f2d2f1983e8163a1930e274613a5ec9910" }
 unicode-segmentation = "1"
+bytes = "1"

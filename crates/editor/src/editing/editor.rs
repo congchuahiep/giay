@@ -95,6 +95,64 @@ impl DocumentEditor {
         self.focus_request
     }
 
+    /// Split the caret block, or leave the heading or list the caret is in when
+    /// the block is empty.
+    pub fn insert_newline(&mut self) {
+        self.delete_selection();
+
+        let caret = self.selection.focus;
+        let Some(block) = self.doc.block(caret.block_id) else {
+            return;
+        };
+        let kind = block.kind();
+        let is_empty = block.is_empty();
+        let inherited = block.attrs().clone();
+
+        if is_empty && kind != self.schema.default_kind() {
+            self.doc.set_kind(
+                caret.block_id,
+                self.schema.default_kind(),
+                BlockAttrs::default(),
+            );
+            return;
+        }
+
+        let continuation = self.schema.continuation(kind);
+        let attrs = if continuation == kind {
+            inherited
+        } else {
+            BlockAttrs::default()
+        };
+
+        if let Some(created) = self
+            .doc
+            .split(caret.block_id, caret.index, continuation, attrs)
+        {
+            self.selection = Selection::caret(Point {
+                block_id: created,
+                index: GraphemeOffset::ZERO,
+            });
+            self.request_focus(created);
+        }
+    }
+
+    /// Insert text at the caret, replacing the selection.
+    pub fn insert_text(&mut self, text: &str) {
+        self.delete_selection();
+
+        let caret = self.selection.focus;
+        let Some(block) = self.doc.block_mut(caret.block_id) else {
+            return;
+        };
+        let index = block.insert_text(caret.index, text);
+
+        self.selection = Selection::caret(Point {
+            block_id: caret.block_id,
+            index,
+        });
+        self.preedit = None;
+    }
+
     /// Returns the marks that cover the entire selection, for the toolbar to
     /// show which formats are active.
     ///
@@ -280,64 +338,7 @@ impl DocumentEditor {
         }
     }
 
-    /// Split the caret block, or leave the heading or list the caret is in when
-    /// the block is empty.
-    pub(crate) fn insert_newline(&mut self) {
-        self.delete_selection();
-
-        let caret = self.selection.focus;
-        let Some(block) = self.doc.block(caret.block_id) else {
-            return;
-        };
-        let kind = block.kind();
-        let is_empty = block.is_empty();
-        let inherited = block.attrs().clone();
-
-        if is_empty && kind != self.schema.default_kind() {
-            self.doc.set_kind(
-                caret.block_id,
-                self.schema.default_kind(),
-                BlockAttrs::default(),
-            );
-            return;
-        }
-
-        let continuation = self.schema.continuation(kind);
-        let attrs = if continuation == kind {
-            inherited
-        } else {
-            BlockAttrs::default()
-        };
-
-        if let Some(created) = self
-            .doc
-            .split(caret.block_id, caret.index, continuation, attrs)
-        {
-            self.selection = Selection::caret(Point {
-                block_id: created,
-                index: GraphemeOffset::ZERO,
-            });
-            self.request_focus(created);
-        }
-    }
-
-    /// Insert text at the caret, replacing the selection.
-    pub(crate) fn insert_text(&mut self, text: &str) {
-        self.delete_selection();
-
-        let caret = self.selection.focus;
-        let Some(block) = self.doc.block_mut(caret.block_id) else {
-            return;
-        };
-        let index = block.insert_text(caret.index, text);
-
-        self.selection = Selection::caret(Point {
-            block_id: caret.block_id,
-            index,
-        });
-        self.preedit = None;
-    }
-
+    /// Select the whole document.
     pub(crate) fn select_all(&mut self) {
         let Some(first) = self.doc.blocks().first() else {
             return;

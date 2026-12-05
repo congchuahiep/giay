@@ -53,6 +53,7 @@ impl Component for Toolbar {
                 block_list::KIND,
                 BlockAttrs::default().with_flag(LIST_ORDERED, true),
             ),
+            ("{}", block_code::KIND, BlockAttrs::default()),
         ];
 
         rect()

@@ -1,6 +1,7 @@
 //! The heading block kind.
 
-use editor::{Block, BlockPlugin, BlockStyle, BlockType, DocumentEditor};
+use editor::{BlockChrome, BlockPlugin, BlockType};
+use freya::prelude::*;
 
 /// The kind of a heading.
 pub const KIND: BlockType = BlockType::new("heading");
@@ -16,51 +17,37 @@ impl BlockPlugin for Heading {
         KIND
     }
 
-    fn style(&self, _editor: &DocumentEditor, block: &Block) -> BlockStyle {
-        let font_size = match block.attrs().number(LEVEL).unwrap_or(1) {
-            1 => 30.0,
-            2 => 24.0,
-            3 => 19.0,
-            _ => 16.0,
-        };
+    fn render(&self, chrome: BlockChrome<'_>) -> Element {
+        let level = chrome.block.attrs().number(LEVEL).unwrap_or(1);
 
-        BlockStyle {
-            font_size,
-            is_heading: true,
-            marker: None,
-        }
+        Element::from(
+            chrome
+                .text
+                .font_size(font_size(level))
+                .font_weight(FontWeight::BOLD),
+        )
+    }
+}
+
+/// The font size a heading of `level` is drawn at.
+fn font_size(level: i64) -> f32 {
+    match level {
+        1 => 30.0,
+        2 => 24.0,
+        3 => 19.0,
+        _ => 16.0,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor::{BlockAttrs, BlockId, Document, Schema};
-
-    fn editor() -> DocumentEditor {
-        DocumentEditor::new(Document::new(KIND), Schema::new(KIND))
-    }
-
-    fn block(level: i64) -> Block {
-        let mut block = Block::new(BlockId::new(0), KIND);
-        block.set_attrs(BlockAttrs::default().with_number(LEVEL, level));
-        block
-    }
 
     #[test]
     fn the_level_picks_the_font_size() {
-        let editor = editor();
-
-        assert_eq!(Heading.style(&editor, &block(1)).font_size, 30.0);
-        assert_eq!(Heading.style(&editor, &block(2)).font_size, 24.0);
-        assert_eq!(Heading.style(&editor, &block(9)).font_size, 16.0);
-    }
-
-    #[test]
-    fn a_heading_without_a_level_is_a_first_level_one() {
-        let editor = editor();
-        let block = Block::new(BlockId::new(0), KIND);
-
-        assert_eq!(Heading.style(&editor, &block).font_size, 30.0);
+        assert_eq!(font_size(1), 30.0);
+        assert_eq!(font_size(2), 24.0);
+        assert_eq!(font_size(3), 19.0);
+        assert_eq!(font_size(9), 16.0);
     }
 }
