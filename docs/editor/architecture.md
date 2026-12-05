@@ -1,18 +1,20 @@
-# Kiến trúc 3 tầng
+# Kiến trúc 4 tầng
 
-| Tầng | Được dùng | Không được biết |
-| --- | --- | --- |
-| `model/` | không tầng nào (tầng đáy) | Không biết caret, không biết Freya |
-| `editing/` | `model` | Không import gì từ `ui/` |
-| `ui/` | `editing`, và `model` để đọc dữ liệu (`Block`, `Run`, `Marks`) | Không nhận `Document`, chỉ đổi đơn vị grapheme sang UTF-16 |
+| Tầng | Được dùng | Trách nhiệm | Không được biết |
+| --- | --- | --- | --- |
+| `model/` | không tầng nào (tầng đáy) | văn bản là gì, và bất biến của dữ liệu | không biết caret, không biết Freya |
+| `editing/` | `model` | ý định người dùng: selection, preedit, bảng phím | không import `input` hay `view` |
+| `input/` | `editing`, `model` | biến input thành lệnh: bảng phím và click | không import `view` |
+| `view/` | `editing`, `input`, `model` | dựng element Freya và vẽ, giữ sổ paragraph đã đo | không nhận `Document`, không đổi đơn vị ngoài chỗ vẽ |
 
-Ba luật này được kiểm bằng `bun run check` (`scripts/check-source.ts`), không phải bằng lời hứa:
+Bốn luật này được kiểm bằng `bun run check` (`scripts/check-source.ts`), không phải bằng lời hứa:
 
-- `model` không được nêu `crate::editing` hay `crate::ui`.
-- `editing` không được nêu `crate::ui`.
-- `ui` không được nêu `Document`; nó nhận `DocumentEditor` từ `main`, và mọi thay đổi document phải đi qua đó.
+- `model` không được nêu `crate::editing`, `crate::input` hay `crate::view`.
+- `editing` không được nêu `crate::input` hay `crate::view`.
+- `input` không được nêu `crate::view`.
+- `view` không được nêu `Document`; nó nhận `DocumentEditor` từ `main`, và mọi thay đổi document phải đi qua đó.
 
-Ba luồng đi xuyên ba tầng, vẽ theo dạng sequence cho dễ đọc.
+Ba luồng đi xuyên bốn tầng, vẽ theo dạng sequence cho dễ đọc.
 
 ## 1. Một lần gõ phím
 
@@ -70,15 +72,18 @@ sequenceDiagram
     participant Skia as Freya / Skia
     participant Text as model/text.rs
     participant Ed as DocumentEditor
+    participant In as input
 
     User->>View: nhấn chuột trong một block
-    View->>Skia: holder.read() rồi cursor_index_at_point(x, y)
-    Skia-->>View: offset UTF-16
-    View->>Text: utf16_to_grapheme
-    Text-->>View: offset grapheme
+    View->>In: input::hit_test(holder, x, y)
+    In->>Skia: cursor_index_at_point(x, y)
+    Skia-->>In: offset UTF-16
+    In->>Text: utf16_to_grapheme
+    Text-->>In: offset grapheme
+    In-->>View: offset grapheme
     View->>Ed: write() rồi place_caret(Point, extend)
     Ed->>Ed: clamped: kẹp index theo len_graphemes
     Ed-->>View: selection mới, preedit bị xoá
 ```
 
-Mũi tên nào cũng mang đúng một đơn vị, và chỉ `ui/` được đổi đơn vị: xem [char-unit.md](char-unit.md). Ba tầng thao tác bên trong các luồng đó (primitive, command, routing): xem [operations.md](operations.md).
+Mũi tên nào cũng mang đúng một đơn vị, và chỉ `view` với `input` được đổi đơn vị: xem [char-unit.md](char-unit.md). Ba tầng thao tác bên trong các luồng đó (primitive, command, routing): xem [operations.md](operations.md).

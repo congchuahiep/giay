@@ -6,7 +6,7 @@ Mọi thao tác trong editor thuộc đúng một trong ba tầng dưới đây.
 | --- | --- | --- | --- | --- |
 | Primitive | `model` (`Block`, `Document`) | chỉ tham số truyền vào | đúng một đối tượng | `Block::insert_text` |
 | Command | `editing` (`DocumentEditor`) | selection, preedit | document qua primitive, và trạng thái phiên | `DocumentEditor::insert_text` |
-| Routing | `editing` (`handle_key`) | phím | không sửa gì, chỉ gọi command | `Key::Named(Enter)` |
+| Routing | `input` (`keyboard.rs`) | phím, và layout khi phím cần | không sửa gì, chỉ gọi command | `Key::Named(Enter)` |
 
 ## 1. Primitive
 
@@ -49,25 +49,38 @@ Khác primitive ở ba điểm, và đây là câu trả lời cho câu "nó có
 - **Phụ thuộc ẩn**: nó đọc `self.selection` và `self.preedit`, thứ không có trong tham số.
 - **Hiệu ứng ẩn**: nó có thể xoá preedit, gọi `request_focus` (tăng `seq`), đổi `dragging`, và chạm nhiều block cùng lúc.
 - **Chỉ ghép primitive**: command không tự cắt chuỗi hay tự gộp run. Nếu một command phải làm việc đó, tức là thiếu primitive.
-- **Chỉ `pub` khi `ui` gọi thẳng**: toolbar gọi `toggle_mark`, `set_kind`, `refocus` nên ba hàm đó `pub`; các command còn lại là private vì chỉ `handle_key` gọi. Nhờ vậy không có đường nào sửa document mà bỏ qua bảng phím.
+- **Chỉ mở visibility khi cần**: command là `pub` khi `view` gọi thẳng (toolbar gọi `toggle_mark_at_selection`, `set_block_kind_at_selection`, `refocus`), là `pub(crate)` khi chỉ `input` gọi (`insert_text`, `insert_newline`, `delete_backward`, `delete_forward`, `select_all`), còn lại private. Nhờ vậy không có đường nào sửa document mà bỏ qua bảng phím.
 
 Ví dụ `delete_backward`: đọc selection, nếu selection không thu gọn thì xoá vùng chọn, nếu caret đứng giữa block thì gọi `Block::remove_range`, nếu caret đứng đầu block thì gọi `Document::merge_with_previous` và xin focus cho block trên.
 
 ## 3. Routing
 
-Routing chỉ là bảng ánh xạ, không có logic:
+Routing chỉ là bảng ánh xạ, không có logic, và nó sống ở `input` vì chỉ ở đó có cả bảng phím lẫn layout:
 
 ```rust
-// editing/editor.rs
-pub fn handle_key(&mut self, key: &Key, modifiers: Modifiers) -> bool {
+// input/keyboard.rs
+pub(crate) fn handle_key(
+    editor: &mut DocumentEditor,
+    key: &Key,
+    modifiers: Modifiers,
+    layout: Option<CaretLayout<'_>>,
+) -> bool {
     match key {
-        Key::Named(NamedKey::Enter) if !shift => self.insert_newline(),
-        Key::Named(NamedKey::Backspace) => self.delete_backward(),
-        Key::Character(character) => self.insert_text(character),
+        Key::Named(NamedKey::Enter) if !shift => editor.insert_newline(),
+        Key::Named(NamedKey::Backspace) => editor.delete_backward(),
+        Key::Character(character) => editor.insert_text(character),
         // ...
     }
 }
 ```
+
+`ArrowUp` và `ArrowDown` là hai arm trong cùng match đó, không phải một đường riêng: chúng dùng `CaretLayout` để tính dòng, các phím khác bỏ qua nó. Nhờ vậy một phím chỉ có một chỗ khai báo, và `view` không phải tách riêng hai phím để chuyển cho tầng khác.
+
+`CaretLayout` là `Some` khi phím đến từ một block đã đo layout; trong test hoặc khi layout chưa xong thì là `None`, và hai phím dọc không làm gì. Nó mang paragraph đã đo của block hiện tại, cùng một hàm tra paragraph của block khác do `view` truyền vào, nên `input` không cần biết sổ layout nằm ở đâu.
+
+Cột của caret được nhớ giữa các lần nhấn `Up`/`Down` liên tiếp (goal column, như CodeMirror và các trình duyệt làm), và chỉ bị xoá khi caret đổi cột bằng cách khác: một phím khác, click chuột, hoặc kéo chuột. Nếu không nhớ cột thì mỗi lần nhảy lại tính lại từ caret vừa đáp, và caret trôi ngang dần.
+
+Cột được đo từ **mép trái của editor**, không phải từ chữ. Mỗi block ghi lại bề rộng mà paragraph của nó được layout; block nào thụt text vào (list marker, hay checkbox sau này) thì paragraph hẹp hơn đúng phần thụt đó. Vì vậy cột lưu dưới dạng `x − width` và được đổi lại thành `column + width` ở block đích: hiệu bề rộng đo được chính là hiệu indent, không có hằng số nào được đoán.
 
 Một arm chỉ được gọi đúng một command. Nếu một arm dài hơn một dòng, logic đang bị đặt sai tầng.
 

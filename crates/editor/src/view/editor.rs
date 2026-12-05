@@ -1,11 +1,16 @@
 //! The app root: a toolbar above the block list.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use freya::prelude::*;
 
 use crate::editing::DocumentEditor;
-use crate::model::{Block, BlockKind, Mark};
+use crate::input::GoalColumn;
+use crate::model::{Block, BlockId, BlockKind, Mark};
 
-use super::BlockView;
+use super::block::{BlockLayout, BlockView};
 
 /// The app root: a toolbar above the block list.
 #[derive(PartialEq)]
@@ -44,6 +49,8 @@ impl Component for Editor {
         // The editing state is built once, when the component mounts; the
         // component keeps its own copy so renders stay cheap.
         let editor = use_state(|| self.editor.clone());
+        let layouts = use_hook(BlockLayouts::default);
+        let goal = use_hook(GoalColumn::default);
 
         let (text_color, muted_color) = {
             let theme = theme.read();
@@ -106,25 +113,25 @@ impl Component for Editor {
         let on_bold = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
-            state.toggle_mark(Mark::Bold);
+            state.toggle_mark_at_selection(Mark::Bold);
             state.refocus();
         };
         let on_italic = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
-            state.toggle_mark(Mark::Italic);
+            state.toggle_mark_at_selection(Mark::Italic);
             state.refocus();
         };
         let on_code = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
-            state.toggle_mark(Mark::Code);
+            state.toggle_mark_at_selection(Mark::Code);
             state.refocus();
         };
         let on_strikethrough = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
-            state.toggle_mark(Mark::Strikethrough);
+            state.toggle_mark_at_selection(Mark::Strikethrough);
             state.refocus();
         };
 
@@ -192,10 +199,11 @@ impl Component for Editor {
                     .width(Size::fill())
                     .height(Size::flex(1.))
                     .child(
-                        rect()
-                            .width(Size::fill())
-                            .spacing(2.)
-                            .children(block_ids.into_iter().map(|id| BlockView::new(id, editor))),
+                        rect().width(Size::fill()).spacing(2.).children(
+                            block_ids.into_iter().map(|id| {
+                                BlockView::new(id, editor, layouts.clone(), goal.clone())
+                            }),
+                        ),
                     ),
             )
             .child(
@@ -226,4 +234,24 @@ fn hint(active_kind: Option<BlockKind>) -> String {
     format!(
         "{kind} · Shift+arrows select across blocks · Ctrl+B/I/E marks · Ctrl+A all · Enter splits · Backspace at the start merges"
     )
+}
+
+/// Every block's layout, keyed by block.
+#[derive(Clone, Default)]
+pub(super) struct BlockLayouts(Rc<RefCell<HashMap<BlockId, BlockLayout>>>);
+
+impl BlockLayouts {
+    pub(super) fn get(&self, id: BlockId) -> Option<BlockLayout> {
+        self.0.borrow().get(&id).cloned()
+    }
+
+    pub(super) fn set(&self, id: BlockId, layout: BlockLayout) {
+        self.0.borrow_mut().insert(id, layout);
+    }
+}
+
+impl PartialEq for BlockLayouts {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }

@@ -9,25 +9,29 @@ cargo run -p app
 
 ## How it is put together
 
-Three layers, and the dependencies only point one way:
+Four layers, and the dependencies only point one way:
 
 - `model`: what the text is. A document is an ordered list of blocks, a block
-ows a list of runs, and a run is a piece of text plus the marks that apply to
+owns a list of runs, and a run is a piece of text plus the marks that apply to
 it. Every edit goes through the block, which keeps the invariant that two
 neighbouring runs never carry the same marks.
 - `editing`: what the user means. `DocumentEditor` owns the document, one
 selection and the input method composition, and turns keys into commands that
 compose the model primitives.
-- `ui`: how to draw. Each block renders its own runs, the caret when it is on
-that block, and the part of the shared selection that falls inside it.
+- `input`: how input becomes a command. The key map lives here, a click becomes
+a grapheme offset, and the arrow keys become a visual line.
+- `view`: how to draw. Each block renders its own runs, the caret when it is on
+that block, and the part of the shared selection that falls inside it; the
+measured paragraph of every block is kept here, because only this layer measures
+it.
 
 The model never talks to the GUI, so every editing rule has a unit test:
 `cargo test -p editor`.
 
 Carets and selections count graphemes, because a caret only stops between what
 a reader sees as one character. Freya measures text in UTF-16 code units, so
-`ui` converts at that boundary; `src/model/text.rs` is the only place that knows
-all four units: byte, char, grapheme and UTF-16.
+`view` converts at that boundary; `src/model/text.rs` is the only place that
+knows all four units: byte, char, grapheme and UTF-16.
 
 ## What the editor does
 
@@ -37,7 +41,7 @@ all four units: byte, char, grapheme and UTF-16.
 | `Enter` on an empty heading or list item | turns it back into a paragraph instead of splitting |
 | `Backspace` at the start of a block | merges the block into the one above, caret at the join |
 | `Backspace` / `Delete` with a selection | deletes the selection, across blocks too |
-| `Up` / `Down` | moves the caret into the previous or next block |
+| `Up` / `Down` | moves by one visual line, inside the block or into the neighbour, keeping the column |
 | `Ctrl` + `Left` / `Right` | moves to the start or the end of the previous or next word, across blocks |
 | `Shift` + arrows / `Home` / `End` | extends the selection, across blocks |
 | Mouse click and drag | places the caret, drags a selection across blocks |
@@ -77,8 +81,6 @@ text.
   document level undo stack rather than per-block text editor history.
 - Copy, cut and paste are not wired: the clipboard API in Freya 0.6 is async and
   needs a `spawn` per operation.
-- `Up` / `Down` keep the character offset, not the visual column, and cross a
-  block only when the caret is at the start or end of its block's text.
 - No double-click word selection and no auto-scroll while dragging outside the
   viewport.
 - Nothing is persisted, the document lives in memory and starts from a sample.

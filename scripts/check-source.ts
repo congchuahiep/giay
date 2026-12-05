@@ -35,25 +35,31 @@ const files = sources(src).map((path) => ({
 }));
 
 // 1. Layer direction.
-const forbidden: Record<string, string[]> = {
-  "model/": ["crate::editing", "crate::ui"],
-  "editing/": ["crate::ui"],
+type Layer = "model" | "editing" | "input" | "view";
+
+const layerPattern = /(?:^|\/)editor\/src\/(model|editing|input|view)(?:\/|\.rs$)/;
+
+const forbidden: Record<Layer, string[]> = {
+  model: ["crate::editing", "crate::input", "crate::view"],
+  editing: ["crate::input", "crate::view"],
+  input: ["crate::view"],
+  view: [],
 };
 
 for (const file of files) {
-  for (const [layer, needles] of Object.entries(forbidden)) {
-    if (!file.name.includes(`editor/src/${layer}`)) continue;
-    for (const needle of needles) {
-      if (file.text.includes(needle)) {
-        problems.push(`${file.name}: \`${layer.slice(0, -1)}\` must not name \`${needle}\``);
-      }
+  const layer = layerPattern.exec(file.name)?.[1] as Layer | undefined;
+  if (!layer) continue;
+
+  for (const needle of forbidden[layer]) {
+    if (file.text.includes(needle)) {
+      problems.push(`${file.name}: ${layer} must not name \`${needle}\``);
     }
   }
 
-  if (file.name.includes("editor/src/ui/")) {
+  if (layer === "view") {
     const words = file.text.split(/[^A-Za-z0-9_]/);
     if (words.includes("Document")) {
-      problems.push(`${file.name}: ui goes through DocumentEditor, never through Document`);
+      problems.push(`${file.name}: view goes through DocumentEditor, never through Document`);
     }
   }
 }

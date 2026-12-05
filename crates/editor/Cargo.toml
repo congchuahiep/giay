@@ -5,7 +5,9 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-freya.workspace = true
+# The engine feature re-exports Skia's paragraph type, which the view reads to
+# turn a visual line into a grapheme offset.
+freya = { workspace = true, features = ["engine"] }
 unicode-segmentation.workspace = true
 
 [features]

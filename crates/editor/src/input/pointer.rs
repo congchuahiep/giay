@@ -6,7 +6,7 @@ use freya::prelude::*;
 use crate::model::{GraphemeOffset, utf16_to_grapheme};
 
 /// Turn a click inside the paragraph into a grapheme offset.
-pub(super) fn hit_test(
+pub(crate) fn hit_test(
     holder: &State<ParagraphHolder>,
     x: f64,
     y: f64,

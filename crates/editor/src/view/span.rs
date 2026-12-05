@@ -1,4 +1,4 @@
-//! Turning a model run into a styled paragraph span.
+//! Styling a run for the paragraph that draws it.
 
 use freya::prelude::*;
 

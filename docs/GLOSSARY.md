@@ -26,7 +26,7 @@ Các khái niệm của dự án
 
 - **Byte / char / grapheme / UTF-16 code unit** - Bốn cách đếm chuỗi ký tự, tham khảo thêm tại [editor/char-unit.md](editor/char-unit.md)
 
-- **Kiến trúc 3 tầng** - `model` / `editing` / `ui` và các luồng dữ liệu giữa chúng, xem [editor/architecture.md](editor/architecture.md)
+- **Kiến trúc 4 tầng** - `model` / `editing` / `input` / `view` và các luồng dữ liệu giữa chúng, xem [editor/architecture.md](editor/architecture.md)
 
 - **Primitive** - Hàm sửa dữ liệu với đủ tham số, không đọc selection hay phím, mutation chỉ trên chính đối tượng đó và trả về kết quả có nghĩa; ví dụ `Block::toggle_mark(range, mark)` và `Block::insert_text(offset, text) -> GraphemeOffset`. Tương đương Slate: không tách riêng, vì `Transforms` của Slate vừa đọc selection vừa sửa node.
 

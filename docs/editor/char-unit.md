@@ -7,7 +7,7 @@ Một đơn vị không phải thuộc tính của văn bản, mà là **hợp �
 | grapheme | `editing/` và public API của `Block` | caret chỉ dừng ở ranh giới mà mắt người thấy | `block.insert_text(caret.index, "ế") -> GraphemeOffset` |
 | char     | `model/`, bên trong `Block`          | `Marks` phải gắn lên một thứ đếm được và ghép lại được thành `String`  | `char_cells() -> Vec<(char, Marks)>`           |
 | byte     | `model/`, bên trong `Block`          | API cắt chuỗi của Rust (`insert_str`, `replace_range`) nhận byte index | `grapheme_to_byte(&plain, index)`              |
-| UTF-16   | `ui/`                                | `SkParagraph` của Skia đánh địa chỉ text bằng UTF-16                   | `grapheme_to_utf16(&text, offset)`             |
+| UTF-16   | `view/` và `input/`                   | `SkParagraph` của Skia đánh địa chỉ text bằng UTF-16                   | `grapheme_to_utf16(&text, offset)`             |
 
 ## 1. Grapheme: đơn vị tương tác
 
@@ -106,17 +106,17 @@ Byte không liên quan gì tới database: nó là đơn vị _trong bộ nhớ_
 
 Freya dùng `SkParagraph` của Skia, engine được viết cho Flutter, nên nó đánh địa chỉ text bằng UTF-16 code unit (Dart string là UTF-16). Đây không phải lựa chọn của Freya mà là của engine, thấy rõ trong source Freya: `measured_cursor_rect` cộng dồn `grapheme.encode_utf16().count()` để dựng range cho `get_rects_for_range`, còn `cursor_index_at_point` trả `.position` từ Skia.
 
-Chỉ `ui/` chạm tới UTF-16, và chỉ để vẽ hoặc để nhận input:
+Chỉ `view` và `input` chạm tới UTF-16, và chỉ để vẽ hoặc để nhận input:
 
 ```rust
-// ui/block.rs: vẽ caret, highlight, preedit
+// view/block.rs: vẽ caret, highlight, preedit
 let text = block.plain_text();
 let caret = state.caret_offset_in(id).map(|offset| grapheme_to_utf16(&text, offset));
 let highlights = state.selection_range_in(id).map(|range| {
     (grapheme_to_utf16(&text, range.start), grapheme_to_utf16(&text, range.end))
 });
 
-// ui/hit_test.rs: click thành offset
+// input/pointer.rs: click thành offset
 utf16_to_grapheme(text, inner.paragraph.cursor_index_at_point((x, y)))
 ```
 
@@ -128,7 +128,7 @@ Câu hỏi duy nhất cần tự hỏi: **tôi đang ở tầng nào?**
 
 - Viết trong `editing/`, hoặc gọi public API của `Block`/`DocumentEditor` → **grapheme**, tức `GraphemeOffset` chứ không phải `usize`.
 - Viết trong `Block` hoặc `model/text.rs` → bạn đang _cài đặt_ phép đổi đơn vị, làm việc với **char** và **byte**.
-- Viết trong `ui/` → đổi sang **UTF-16** trước khi gọi Freya.
+- Viết trong `view/` hoặc `input/` → đổi sang **UTF-16** trước khi gọi Freya.
 
 Dấu hiệu rò rỉ tầng: `.chars()`, `.len()` trên `String`, hay `encode_utf16` xuất hiện **ngoài** `model/`.
 
