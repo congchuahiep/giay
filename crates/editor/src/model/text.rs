@@ -129,6 +129,12 @@ pub fn utf16_to_grapheme(text: &str, utf16_index: usize) -> GraphemeOffset {
     GraphemeOffset::new(text.graphemes(true).count())
 }
 
+/// `text` cut at a grapheme offset: the part before the offset, and the part
+/// from it.
+pub fn split_at_grapheme(text: &str, offset: GraphemeOffset) -> (&str, &str) {
+    text.split_at(grapheme_to_byte(text, offset))
+}
+
 /// Whether a grapheme holds nothing but whitespace, which is what separates
 /// words here.
 fn is_space(grapheme: &str) -> bool {
@@ -228,6 +234,19 @@ mod tests {
         assert_eq!(grapheme_to_char(text, GraphemeOffset::new(99)), 3);
         assert_eq!(grapheme_to_byte(text, GraphemeOffset::new(99)), 3);
         assert_eq!(utf16_to_grapheme(text, 99), GraphemeOffset::new(3));
+    }
+
+    #[test]
+    fn splitting_at_a_grapheme_keeps_it_whole() {
+        let text = format!("👨‍👩‍👧‍👦{COMBINING}x");
+
+        let (before, after) = split_at_grapheme(&text, GraphemeOffset::new(1));
+        assert_eq!(before, "👨‍👩‍👧‍👦");
+        assert_eq!(after, format!("{COMBINING}x"));
+
+        let (before, after) = split_at_grapheme(&text, GraphemeOffset::new(2));
+        assert_eq!(before, format!("👨‍👩‍👧‍👦{COMBINING}"));
+        assert_eq!(after, "x");
     }
 
     #[test]

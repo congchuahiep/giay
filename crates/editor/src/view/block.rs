@@ -7,7 +7,7 @@ use freya::prelude::*;
 use super::editor::BlockLayouts;
 use crate::editing::{DocumentEditor, Point};
 use crate::input::{self, GoalColumn};
-use crate::model::{Block, BlockId, BlockKind, grapheme_to_utf16};
+use crate::model::{Block, BlockId, BlockKind, grapheme_to_utf16, split_at_grapheme};
 
 use super::span::run_span;
 
@@ -94,9 +94,9 @@ impl Component for BlockView {
                     grapheme_to_utf16(&text, range.end),
                 )
             });
-            let preedit = state.preedit_in(id).map(|(offset, composing)| {
-                (grapheme_to_utf16(&text, offset), composing.to_string())
-            });
+            let preedit = state
+                .preedit_in(id)
+                .map(|(offset, composing)| (offset, composing.to_string()));
 
             (block, number, caret, highlights, preedit)
         };
@@ -282,13 +282,12 @@ impl Component for BlockView {
                     .cursor_index(caret)
                     .highlights(highlights.map(|range| vec![range]))
                     .maybe(has_preedit, |element| {
-                        let (index, composing) = preedit.unwrap();
-                        let before: String = model_text.chars().take(index).collect();
-                        let after: String = model_text.chars().skip(index).collect();
+                        let (offset, composing) = preedit.unwrap();
+                        let (before, after) = split_at_grapheme(&model_text, offset);
                         element
-                            .span(before)
+                            .span(before.to_string())
                             .span(Span::new(composing).text_decoration(TextDecoration::Underline))
-                            .span(after)
+                            .span(after.to_string())
                     })
                     .maybe(!has_preedit, |element| {
                         element.spans_iter(block.runs().iter().map(|run| run_span(run, code_color)))
