@@ -11,29 +11,21 @@ use crate::model::{Block, BlockId, BlockKind, grapheme_to_utf16};
 
 use super::span::run_span;
 
-/// The width the list marker takes. Only the marker element uses it: vertical
-/// movement measures the block instead of assuming this number.
-const MARKER_WIDTH: f32 = 28.0;
+/// The horizontal space one indent level takes. A list marker is drawn inside it.
+const INDENT_WIDTH: f32 = 28.0;
 
-/// What vertical movement needs from a block: its measured paragraph, and the
-/// width the paragraph was laid out with.
+/// A block's measured paragraph, and the width its text was laid out with.
 #[derive(Clone)]
 pub(super) struct BlockLayout {
-    /// The paragraph holder (ref) for this block, used for hit testing and layout.
+    /// The paragraph this block left in its holder after layout.
     pub holder: ParagraphHolder,
 
-    /// The width the paragraph was laid out with.
+    /// The width the block's text was laid out with, in pixels.
     ///
-    /// Vertical movement derives a block's text origin from it: the difference
-    /// between two blocks' widths is the difference between where their text
-    /// starts, so nothing has to know how wide a list marker is.
-    ///
-    /// This holds because text is pushed right by taking width away from the
-    /// paragraph, the way a marker sibling in a flex row does. A layout that
-    /// pushes text with a margin, or places the marker absolutely, would move the
-    /// text without changing this width, and vertical movement would drift by
-    /// exactly that gap. Change the block layout and this assumption has to be
-    /// rechecked.
+    /// Text that starts further right gets less width, so the difference between
+    /// two blocks' widths is the difference between where their text starts.
+    /// That holds while text is pushed right by taking width away from the
+    /// paragraph, as a sibling marker does.
     pub width: f32,
 }
 
@@ -268,7 +260,7 @@ impl Component for BlockView {
             .padding(Gaps::new(2., 0., 2., 0.))
             .maybe_child(marker.map(|marker| {
                 rect()
-                    .width(Size::px(MARKER_WIDTH))
+                    .width(Size::px(INDENT_WIDTH))
                     .main_align(Alignment::End)
                     .child(label().color(muted_color).font_size(font_size).text(marker))
             }))
