@@ -5,9 +5,11 @@
 mod block;
 mod document;
 mod marks;
+mod schema;
 mod text;
 
 pub use block::*;
 pub use document::*;
 pub use marks::*;
+pub use schema::*;
 pub use text::*;

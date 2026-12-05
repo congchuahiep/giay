@@ -8,7 +8,7 @@ use freya::prelude::*;
 
 use crate::editing::DocumentEditor;
 use crate::input::GoalColumn;
-use crate::model::{Block, BlockId, BlockKind, Mark};
+use crate::model::{Block, BlockAttrs, BlockId, BlockType, HEADING_LEVEL, LIST_ORDERED, Mark};
 
 use super::block::{BlockLayout, BlockView};
 
@@ -74,42 +74,19 @@ impl Component for Editor {
             )
         };
 
-        let on_paragraph = move |_: Event<PressEventData>| {
-            let mut editor = editor;
-            let mut state = editor.write();
-            state.set_block_kind_at_selection(BlockKind::Paragraph);
-            state.refocus();
-        };
-        let on_heading_1 = move |_: Event<PressEventData>| {
-            let mut editor = editor;
-            let mut state = editor.write();
-            state.set_block_kind_at_selection(BlockKind::Heading(1));
-            state.refocus();
-        };
-        let on_heading_2 = move |_: Event<PressEventData>| {
-            let mut editor = editor;
-            let mut state = editor.write();
-            state.set_block_kind_at_selection(BlockKind::Heading(2));
-            state.refocus();
-        };
-        let on_heading_3 = move |_: Event<PressEventData>| {
-            let mut editor = editor;
-            let mut state = editor.write();
-            state.set_block_kind_at_selection(BlockKind::Heading(3));
-            state.refocus();
-        };
-        let on_bulleted = move |_: Event<PressEventData>| {
-            let mut editor = editor;
-            let mut state = editor.write();
-            state.set_block_kind_at_selection(BlockKind::Bulleted);
-            state.refocus();
-        };
-        let on_numbered = move |_: Event<PressEventData>| {
-            let mut editor = editor;
-            let mut state = editor.write();
-            state.set_block_kind_at_selection(BlockKind::Numbered);
-            state.refocus();
-        };
+        let block_buttons = [
+            ("¶", BlockType::paragraph(), BlockAttrs::default()),
+            ("H1", BlockType::heading(), heading_attrs(1)),
+            ("H2", BlockType::heading(), heading_attrs(2)),
+            ("H3", BlockType::heading(), heading_attrs(3)),
+            ("•", BlockType::list(), BlockAttrs::default()),
+            (
+                "1.",
+                BlockType::list(),
+                BlockAttrs::default().with_flag(LIST_ORDERED, true),
+            ),
+        ];
+
         let on_bold = move |_: Event<PressEventData>| {
             let mut editor = editor;
             let mut state = editor.write();
@@ -147,12 +124,16 @@ impl Component for Editor {
                     .horizontal()
                     .width(Size::fill())
                     .spacing(6.)
-                    .child(Button::new().on_press(on_paragraph).child("¶"))
-                    .child(Button::new().on_press(on_heading_1).child("H1"))
-                    .child(Button::new().on_press(on_heading_2).child("H2"))
-                    .child(Button::new().on_press(on_heading_3).child("H3"))
-                    .child(Button::new().on_press(on_bulleted).child("•"))
-                    .child(Button::new().on_press(on_numbered).child("1."))
+                    .children(block_buttons.into_iter().map(|(text, kind, attrs)| {
+                        let mut editor = editor;
+                        Button::new()
+                            .on_press(move |_: Event<PressEventData>| {
+                                let mut state = editor.write();
+                                state.set_block_kind_at_selection(kind, attrs.clone());
+                                state.refocus();
+                            })
+                            .child(text)
+                    }))
                     .child(
                         Button::new().on_press(on_bold).child(
                             label()
@@ -219,21 +200,17 @@ impl Component for Editor {
     }
 }
 
-fn hint(active_kind: Option<BlockKind>) -> String {
-    let kind = match active_kind {
-        Some(BlockKind::Paragraph) => "paragraph",
-        Some(BlockKind::Heading(1)) => "heading 1",
-        Some(BlockKind::Heading(2)) => "heading 2",
-        Some(BlockKind::Heading(3)) => "heading 3",
-        Some(BlockKind::Heading(_)) => "heading",
-        Some(BlockKind::Bulleted) => "bulleted list",
-        Some(BlockKind::Numbered) => "numbered list",
-        None => "no block",
-    };
+fn hint(active_kind: Option<BlockType>) -> String {
+    let kind = active_kind.map(BlockType::name).unwrap_or("no block");
 
     format!(
         "{kind} · Shift+arrows select across blocks · Ctrl+B/I/E marks · Ctrl+A all · Enter splits · Backspace at the start merges"
     )
+}
+
+/// The attributes a heading of `level` carries.
+fn heading_attrs(level: i64) -> BlockAttrs {
+    BlockAttrs::default().with_number(HEADING_LEVEL, level)
 }
 
 /// Every block's layout, keyed by block.

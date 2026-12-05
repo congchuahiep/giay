@@ -10,5 +10,5 @@ mod model;
 mod view;
 
 pub use editing::DocumentEditor;
-pub use model::{BlockKind, Document};
+pub use model::{BlockAttrs, BlockType, Document, HEADING_LEVEL, LIST_ORDERED};
 pub use view::Editor;

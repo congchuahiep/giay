@@ -7,7 +7,9 @@
 
 use std::ops::Range;
 
-use crate::model::{Block, BlockId, BlockKind, Document, GraphemeOffset, Mark, Marks};
+use crate::model::{
+    Block, BlockAttrs, BlockId, BlockType, Document, GraphemeOffset, Mark, Marks, Schema,
+};
 
 use super::{Point, Selection};
 
@@ -15,6 +17,7 @@ use super::{Point, Selection};
 #[derive(Clone, PartialEq)]
 pub struct DocumentEditor {
     doc: Document,
+    schema: Schema,
     selection: Selection,
     preedit: Option<(Point, String)>,
     dragging: bool,
@@ -24,6 +27,11 @@ pub struct DocumentEditor {
 
 impl DocumentEditor {
     pub fn new(doc: Document) -> Self {
+        Self::with_schema(doc, Schema::standard())
+    }
+
+    /// The editor for `doc`, with the block rules `schema` gives.
+    pub fn with_schema(doc: Document, schema: Schema) -> Self {
         let first = doc
             .blocks()
             .first()
@@ -32,6 +40,7 @@ impl DocumentEditor {
 
         Self {
             doc,
+            schema,
             selection: Selection::caret(Point {
                 block_id: first,
                 index: GraphemeOffset::ZERO,
@@ -51,7 +60,7 @@ impl DocumentEditor {
     }
 
     /// Returns the kind of the current caret block, if there is one.
-    pub fn block_kind_at_caret(&self) -> Option<BlockKind> {
+    pub fn block_kind_at_caret(&self) -> Option<BlockType> {
         self.block_at_caret().map(Block::kind)
     }
 
@@ -172,13 +181,13 @@ impl DocumentEditor {
         self.local_range(block, start, end)
     }
 
-    /// Change the kind of every block the selection touches.
-    pub fn set_block_kind_at_selection(&mut self, kind: BlockKind) {
+    /// Change the kind and the attributes of every block the selection touches.
+    pub fn set_block_kind_at_selection(&mut self, kind: BlockType, attrs: BlockAttrs) {
         for id in self.block_ids_between(
             self.get_selection_points().0.block_id,
             self.get_selection_points().1.block_id,
         ) {
-            self.doc.set_kind(id, kind);
+            self.doc.set_kind(id, kind, attrs.clone());
         }
     }
 
@@ -235,8 +244,8 @@ impl DocumentEditor {
             return;
         }
 
-        if self.block_kind_at_caret() != Some(BlockKind::Paragraph) {
-            self.set_block_kind_at_selection(BlockKind::Paragraph);
+        if self.block_kind_at_caret() != Some(BlockType::paragraph()) {
+            self.set_block_kind_at_selection(BlockType::paragraph(), BlockAttrs::default());
             return;
         }
 
@@ -284,13 +293,30 @@ impl DocumentEditor {
         let Some(block) = self.doc.block(caret.block_id) else {
             return;
         };
+        let kind = block.kind();
+        let is_empty = block.is_empty();
+        let inherited = block.attrs().clone();
 
-        if block.is_empty() && block.kind() != BlockKind::Paragraph {
-            self.doc.set_kind(caret.block_id, BlockKind::Paragraph);
+        if is_empty && kind != BlockType::paragraph() {
+            self.doc.set_kind(
+                caret.block_id,
+                BlockType::paragraph(),
+                BlockAttrs::default(),
+            );
             return;
         }
 
-        if let Some(created) = self.doc.split(caret.block_id, caret.index) {
+        let continuation = self.schema.continuation(kind);
+        let attrs = if continuation == kind {
+            inherited
+        } else {
+            BlockAttrs::default()
+        };
+
+        if let Some(created) = self
+            .doc
+            .split(caret.block_id, caret.index, continuation, attrs)
+        {
             self.selection = Selection::caret(Point {
                 block_id: created,
                 index: GraphemeOffset::ZERO,
@@ -460,11 +486,13 @@ impl DocumentEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Block, BlockKind, Document};
+    use crate::model::{Block, BlockType, Document, LIST_ORDERED};
 
-    fn editor(blocks: &[(BlockKind, &str)]) -> DocumentEditor {
+    fn editor(blocks: &[(BlockType, &str)]) -> DocumentEditor {
         DocumentEditor::new(Document::from_blocks(
-            blocks.iter().map(|(kind, text)| (*kind, text.to_string())),
+            blocks
+                .iter()
+                .map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
         ))
     }
 
@@ -478,7 +506,7 @@ mod tests {
 
     #[test]
     fn typing_lands_at_the_caret_and_moves_it() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "hello")]);
+        let mut editor = editor(&[(BlockType::paragraph(), "hello")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -502,7 +530,10 @@ mod tests {
 
     #[test]
     fn shift_extends_the_selection_into_the_next_block() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "one"), (BlockKind::Paragraph, "two")]);
+        let mut editor = editor(&[
+            (BlockType::paragraph(), "one"),
+            (BlockType::paragraph(), "two"),
+        ]);
         let ids = ids(&editor);
         editor.place_caret(
             Point {
@@ -532,7 +563,10 @@ mod tests {
 
     #[test]
     fn backspace_at_the_start_merges_into_the_block_above() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "one"), (BlockKind::Paragraph, "two")]);
+        let mut editor = editor(&[
+            (BlockType::paragraph(), "one"),
+            (BlockType::paragraph(), "two"),
+        ]);
         let ids = ids(&editor);
         editor.place_caret(
             Point {
@@ -558,9 +592,9 @@ mod tests {
     #[test]
     fn deleting_a_selection_across_blocks_removes_it() {
         let mut editor = editor(&[
-            (BlockKind::Paragraph, "one"),
-            (BlockKind::Paragraph, "two"),
-            (BlockKind::Paragraph, "three"),
+            (BlockType::paragraph(), "one"),
+            (BlockType::paragraph(), "two"),
+            (BlockType::paragraph(), "three"),
         ]);
         let ids = ids(&editor);
         editor.place_caret(
@@ -587,7 +621,7 @@ mod tests {
 
     #[test]
     fn enter_splits_the_block_and_asks_for_focus() {
-        let mut editor = editor(&[(BlockKind::Heading(2), "hello")]);
+        let mut editor = editor(&[(BlockType::heading(), "hello")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -605,7 +639,7 @@ mod tests {
         assert_eq!(text_of(&editor, ids[1]), "llo");
         assert_eq!(
             editor.doc().block(ids[1]).unwrap().kind(),
-            BlockKind::Paragraph
+            BlockType::paragraph()
         );
         assert_eq!(
             editor.caret(),
@@ -618,19 +652,46 @@ mod tests {
     }
 
     #[test]
+    fn enter_in_an_ordered_list_starts_another_ordered_item() {
+        let mut editor = DocumentEditor::new(Document::from_blocks([(
+            BlockType::list(),
+            BlockAttrs::default().with_flag(LIST_ORDERED, true),
+            "one".to_string(),
+        )]));
+        let id = ids(&editor)[0];
+        editor.place_caret(
+            Point {
+                block_id: id,
+                index: GraphemeOffset::new(3),
+            },
+            false,
+        );
+
+        editor.insert_newline();
+
+        let created = ids(&editor)[1];
+        let block = editor.doc().block(created).unwrap();
+        assert_eq!(block.kind(), BlockType::list());
+        assert_eq!(block.attrs().flag(LIST_ORDERED), Some(true));
+    }
+
+    #[test]
     fn enter_on_an_empty_list_item_leaves_the_list() {
-        let mut editor = editor(&[(BlockKind::Bulleted, "")]);
+        let mut editor = editor(&[(BlockType::list(), "")]);
         let id = ids(&editor)[0];
 
         editor.insert_newline();
 
         assert_eq!(editor.doc().blocks().len(), 1);
-        assert_eq!(editor.doc().block(id).unwrap().kind(), BlockKind::Paragraph);
+        assert_eq!(
+            editor.doc().block(id).unwrap().kind(),
+            BlockType::paragraph()
+        );
     }
 
     #[test]
     fn a_mark_only_covers_the_selection() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "abcdef")]);
+        let mut editor = editor(&[(BlockType::paragraph(), "abcdef")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -659,7 +720,7 @@ mod tests {
 
     #[test]
     fn typing_replaces_the_selection() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "hello world")]);
+        let mut editor = editor(&[(BlockType::paragraph(), "hello world")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -683,7 +744,7 @@ mod tests {
 
     #[test]
     fn backspace_removes_a_whole_grapheme() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "a👨‍👩‍👧‍👦")]);
+        let mut editor = editor(&[(BlockType::paragraph(), "a👨‍👩‍👧‍👦")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -701,7 +762,7 @@ mod tests {
 
     #[test]
     fn typing_a_combining_mark_leaves_the_caret_inside_its_grapheme() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "e")]);
+        let mut editor = editor(&[(BlockType::paragraph(), "e")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {

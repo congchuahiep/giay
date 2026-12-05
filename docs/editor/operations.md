@@ -93,6 +93,7 @@ Một arm chỉ được gọi đúng một command. Nếu một arm dài hơn m
 | Tổ hợp của primitive đã có (Enter, Backspace, Ctrl+B, chọn tất cả) | command mới trong `DocumentEditor` |
 | Phép biến đổi text mà primitive chưa có (paste có định dạng, chèn atom) | primitive mới trong `Block`, có test ở tầng model, rồi command gọi nó |
 | Phím mới cho hành vi đã có | thêm một arm vào `handle_key` |
+| Loại block mới (quote, code, table) | `BlockType` mới cộng các khóa attrs của nó; thêm một dòng vào `Schema` nếu Enter khác mặc định; thêm một nhánh style trong `view/block.rs` |
 
 ## Cặp trùng tên: `toggle_mark` hai tầng
 

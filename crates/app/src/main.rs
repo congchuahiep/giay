@@ -3,7 +3,9 @@ use freya::{
     winit::platform::windows::{BackdropType, WindowExtWindows},
 };
 
-use editor::{BlockKind, Document, DocumentEditor, Editor};
+use editor::{
+    BlockAttrs, BlockType, Document, DocumentEditor, Editor, HEADING_LEVEL, LIST_ORDERED,
+};
 
 fn main() {
     launch(
@@ -22,31 +24,55 @@ fn main() {
 
 fn sample_document() -> Document {
     Document::from_blocks([
-        (BlockKind::Heading(1), "Freya WYSIWYG".to_string()),
         (
-            BlockKind::Paragraph,
+            BlockType::heading(),
+            heading(1),
+            "Freya WYSIWYG".to_string(),
+        ),
+        (
+            BlockType::paragraph(),
+            BlockAttrs::default(),
             "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
         ),
-        (BlockKind::Heading(2), "Try it".to_string()),
         (
-            BlockKind::Bulleted,
+            BlockType::heading(),
+            heading(2),
+            "Try it".to_string(),
+        ),
+        (
+            BlockType::list(),
+            BlockAttrs::default(),
             "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
         ),
         (
-            BlockKind::Bulleted,
+            BlockType::list(),
+            BlockAttrs::default(),
             "Enter splits a block, Backspace at the start merges it back".to_string(),
         ),
         (
-            BlockKind::Bulleted,
+            BlockType::list(),
+            BlockAttrs::default(),
             "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
         ),
         (
-            BlockKind::Numbered,
+            BlockType::list(),
+            ordered(),
             "Headings and lists are block kinds".to_string(),
         ),
         (
-            BlockKind::Numbered,
+            BlockType::list(),
+            ordered(),
             "The toolbar acts on the block you edited last".to_string(),
         ),
     ])
+}
+
+/// The attributes a heading of `level` carries.
+fn heading(level: i64) -> BlockAttrs {
+    BlockAttrs::default().with_number(HEADING_LEVEL, level)
+}
+
+/// The attributes of an ordered list item.
+fn ordered() -> BlockAttrs {
+    BlockAttrs::default().with_flag(LIST_ORDERED, true)
 }

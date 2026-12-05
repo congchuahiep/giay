@@ -2,8 +2,8 @@
 
 | Tầng | Được dùng | Trách nhiệm | Không được biết |
 | --- | --- | --- | --- |
-| `model/` | không tầng nào (tầng đáy) | văn bản là gì, và bất biến của dữ liệu | không biết caret, không biết Freya |
-| `editing/` | `model` | ý định người dùng: selection, preedit, bảng phím | không import `input` hay `view` |
+| `model/` | không tầng nào (tầng đáy) | văn bản là gì, loại block và attrs của nó, và bất biến của dữ liệu | không biết caret, không biết Freya |
+| `editing/` | `model` | ý định người dùng: selection, preedit, schema của loại block | không import `input` hay `view` |
 | `input/` | `editing`, `model` | biến input thành lệnh: bảng phím và click | không import `view` |
 | `view/` | `editing`, `input`, `model` | dựng element Freya và vẽ, giữ sổ paragraph đã đo | không nhận `Document`, không đổi đơn vị ngoài chỗ vẽ |
 

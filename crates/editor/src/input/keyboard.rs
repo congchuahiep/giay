@@ -408,11 +408,13 @@ struct LineBox {
 mod tests {
     use super::*;
     use crate::editing::Point;
-    use crate::model::{Block, BlockKind, Document, GraphemeOffset};
+    use crate::model::{Block, BlockAttrs, BlockType, Document, GraphemeOffset};
 
-    fn editor(blocks: &[(BlockKind, &str)]) -> DocumentEditor {
+    fn editor(blocks: &[(BlockType, &str)]) -> DocumentEditor {
         DocumentEditor::new(Document::from_blocks(
-            blocks.iter().map(|(kind, text)| (*kind, text.to_string())),
+            blocks
+                .iter()
+                .map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
         ))
     }
 
@@ -426,7 +428,7 @@ mod tests {
 
     #[test]
     fn control_right_moves_to_the_end_of_the_next_word() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "xin chào bạn")]);
+        let mut editor = editor(&[(BlockType::paragraph(), "xin chào bạn")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -453,7 +455,7 @@ mod tests {
 
     #[test]
     fn control_left_walks_back_over_words_and_spaces() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "xin chào bạn")]);
+        let mut editor = editor(&[(BlockType::paragraph(), "xin chào bạn")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -480,7 +482,10 @@ mod tests {
 
     #[test]
     fn control_left_at_the_start_of_a_block_lands_at_the_end_of_the_previous_one() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "one"), (BlockKind::Paragraph, "two")]);
+        let mut editor = editor(&[
+            (BlockType::paragraph(), "one"),
+            (BlockType::paragraph(), "two"),
+        ]);
         let ids = ids(&editor);
         editor.place_caret(
             Point {
@@ -507,7 +512,7 @@ mod tests {
 
     #[test]
     fn the_caret_steps_over_a_whole_grapheme() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "👨‍👩‍👧‍👦b")]);
+        let mut editor = editor(&[(BlockType::paragraph(), "👨‍👩‍👧‍👦b")]);
         let id = ids(&editor)[0];
         editor.place_caret(
             Point {
@@ -539,7 +544,10 @@ mod tests {
 
     #[test]
     fn moving_the_caret_into_another_block_asks_for_focus_there() {
-        let mut editor = editor(&[(BlockKind::Paragraph, "one"), (BlockKind::Paragraph, "two")]);
+        let mut editor = editor(&[
+            (BlockType::paragraph(), "one"),
+            (BlockType::paragraph(), "two"),
+        ]);
         let ids = ids(&editor);
         editor.place_caret(
             Point {

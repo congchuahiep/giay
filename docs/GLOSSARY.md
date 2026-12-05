@@ -13,6 +13,12 @@ Các khái niệm của dự án
 
 - **Block** - Một khối trong document, nó có nhiều dạng khác nhau như: khối văn bản, khối heading, khối code, khối image,... Đối với các Block có chứa văn bản, nó sẽ chứa tập hợp các Run
 
+- **BlockType** - Tên của loại block, ví dụ `paragraph`, `heading`, `list`. Là chuỗi chứ không phải enum, nên thêm một loại block không phải sửa `model`; `Document` không so tên loại nào, `view` so tên để chọn style.
+
+- **Attributes** - Dữ liệu riêng của từng block do loại block quy định, lưu trong `BlockAttrs` với ba dạng giá trị: cờ, số, chuỗi. Heading giữ `level`, list giữ `ordered`. Khóa do loại block đặt, nên một loại mới thêm khóa mà không phải sửa `model`.
+
+- **Schema** - Bảng luật của từng loại block, hiện chỉ có một luật: Enter giữ nguyên loại hay mở loại mặc định. Là dữ liệu trong `model`, `DocumentEditor` giữ nó, nên `editing` không phải `match` trên tên loại.
+
 - **Run** - Một Run là một đoạn văn bản trong model kèm các Mark, block gồm nhiều run, và không bao giờ có hai run cạnh nhau cùng marks.
     - **Span** - Một đoạn text có style cố định (weight, slant, màu, gạch chân) mà `paragraph()` vẽ. Đổi `Run` thành `Span` bằng `run_span`.
 

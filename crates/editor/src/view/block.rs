@@ -7,12 +7,61 @@ use freya::prelude::*;
 use super::editor::BlockLayouts;
 use crate::editing::{DocumentEditor, Point};
 use crate::input::{self, GoalColumn};
-use crate::model::{Block, BlockId, BlockKind, grapheme_to_utf16, split_at_grapheme};
+use crate::model::{
+    Block, BlockId, BlockType, HEADING_LEVEL, LIST_ORDERED, grapheme_to_utf16, split_at_grapheme,
+};
 
 use super::span::run_span;
 
 /// The horizontal space one indent level takes. A list marker is drawn inside it.
 const INDENT_WIDTH: f32 = 28.0;
+
+/// The font size, the weight and the marker a block is drawn with.
+struct BlockStyle {
+    font_size: f32,
+    is_heading: bool,
+    marker: Option<String>,
+}
+
+/// The style a block is drawn with; `number` is its place in an ordered list.
+fn block_style(block: &Block, number: usize) -> BlockStyle {
+    let kind = block.kind();
+    let attrs = block.attrs();
+
+    if kind == BlockType::heading() {
+        let font_size = match attrs.number(HEADING_LEVEL).unwrap_or(1) {
+            1 => 30.0,
+            2 => 24.0,
+            3 => 19.0,
+            _ => 16.0,
+        };
+        return BlockStyle {
+            font_size,
+            is_heading: true,
+            marker: None,
+        };
+    }
+
+    if kind == BlockType::list() {
+        let ordered = attrs.flag(LIST_ORDERED).unwrap_or(false);
+        let marker = if ordered {
+            format!("{number}.")
+        } else {
+            "•".to_string()
+        };
+        return BlockStyle {
+            font_size: 16.0,
+            is_heading: false,
+            marker: Some(marker),
+        };
+    }
+
+    BlockStyle {
+        font_size: 16.0,
+        is_heading: false,
+        marker: None,
+    }
+}
 
 /// A block's measured paragraph, and the width its text was laid out with.
 #[derive(Clone)]
@@ -79,7 +128,7 @@ impl Component for BlockView {
             let block = doc
                 .block(id)
                 .cloned()
-                .unwrap_or_else(|| Block::new(id, BlockKind::Paragraph));
+                .unwrap_or_else(|| Block::new(id, BlockType::paragraph()));
             let number = doc
                 .index_of(id)
                 .map(|index| doc.ordered_number(index))
@@ -126,18 +175,10 @@ impl Component for BlockView {
         };
 
         let model_text = block.plain_text();
-        let font_size = match block.kind() {
-            BlockKind::Heading(1) => 30.0,
-            BlockKind::Heading(2) => 24.0,
-            BlockKind::Heading(3) => 19.0,
-            _ => 16.0,
-        };
-        let is_heading = matches!(block.kind(), BlockKind::Heading(_));
-        let marker = match block.kind() {
-            BlockKind::Bulleted => Some("•".to_string()),
-            BlockKind::Numbered => Some(format!("{number}.")),
-            _ => None,
-        };
+        let style = block_style(&block, number);
+        let font_size = style.font_size;
+        let is_heading = style.is_heading;
+        let marker = style.marker;
         let width = holder
             .read()
             .0

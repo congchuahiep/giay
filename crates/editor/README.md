@@ -13,11 +13,13 @@ Four layers, and the dependencies only point one way:
 
 - `model`: what the text is. A document is an ordered list of blocks, a block
 owns a list of runs, and a run is a piece of text plus the marks that apply to
-it. Every edit goes through the block, which keeps the invariant that two
-neighbouring runs never carry the same marks.
+it. A block also carries a kind, a name such as `paragraph`, `heading` or
+`list`, and the attributes that kind reads, such as a heading's level. Every
+edit goes through the block, which keeps the invariant that two neighbouring
+runs never carry the same marks.
 - `editing`: what the user means. `DocumentEditor` owns the document, one
-selection and the input method composition, and turns keys into commands that
-compose the model primitives.
+selection, the input method composition and the schema, and turns keys into
+commands that compose the model primitives.
 - `input`: how input becomes a command. The key map lives here, a click becomes
 a grapheme offset, and the arrow keys become a visual line.
 - `view`: how to draw. Each block renders its own runs, the caret when it is on
@@ -32,6 +34,15 @@ Carets and selections count graphemes, because a caret only stops between what
 a reader sees as one character. Freya measures text in UTF-16 code units, so
 `view` converts at that boundary; `src/model/text.rs` is the only place that
 knows all four units: byte, char, grapheme and UTF-16.
+
+## Block kinds
+
+A kind is a name rather than an enum, so a kind can be added without touching
+`model`. Everything a kind needs from the editor is data: `BlockAttrs` carries
+what the kind reads, `Schema` carries what the editor must do for it, and
+`view/block.rs` maps the pair to a font size and a marker. The one rule in
+`Schema` today is whether Enter continues the kind, which is why a list keeps
+going and a heading starts a paragraph.
 
 ## What the editor does
 

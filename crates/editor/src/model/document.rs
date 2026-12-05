@@ -1,6 +1,6 @@
 //! The whole document: an ordered list of blocks, and the edits that span them.
 
-use super::{Block, BlockId, BlockKind, GraphemeOffset};
+use super::{Block, BlockAttrs, BlockId, BlockType, GraphemeOffset, LIST_ORDERED};
 
 /// The whole document: an ordered list of blocks.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,14 +16,17 @@ impl Default for Document {
 }
 
 impl Document {
-    pub fn from_blocks(blocks: impl IntoIterator<Item = (BlockKind, String)>) -> Self {
+    /// A document holding one block per `(kind, attributes, text)`.
+    pub fn from_blocks(blocks: impl IntoIterator<Item = (BlockType, BlockAttrs, String)>) -> Self {
         let mut next_id = 0;
         let blocks = blocks
             .into_iter()
-            .map(|(kind, text)| {
+            .map(|(kind, attrs, text)| {
                 let id = BlockId::new(next_id);
                 next_id += 1;
-                Block::with_text(id, kind, &text)
+                let mut block = Block::with_text(id, kind, &text);
+                block.set_attrs(attrs);
+                block
             })
             .collect();
         Self { blocks, next_id }
@@ -31,7 +34,7 @@ impl Document {
 
     /// A document holding a single empty paragraph.
     pub fn new() -> Self {
-        Self::from_blocks([(BlockKind::Paragraph, String::new())])
+        Self::from_blocks([(BlockType::paragraph(), BlockAttrs::default(), String::new())])
     }
 }
 
@@ -101,7 +104,7 @@ impl Document {
     pub fn ordered_number(&self, index: usize) -> usize {
         let mut number = 0;
         for block in self.blocks[..=index].iter().rev() {
-            if block.kind() != BlockKind::Numbered {
+            if !is_ordered(block) {
                 break;
             }
             number += 1;
@@ -114,9 +117,10 @@ impl Document {
         self.blocks.get(index.checked_sub(1)?).map(Block::id)
     }
 
-    pub fn set_kind(&mut self, id: BlockId, kind: BlockKind) {
+    pub fn set_kind(&mut self, id: BlockId, kind: BlockType, attrs: BlockAttrs) {
         if let Some(block) = self.block_mut(id) {
             block.set_kind(kind);
+            block.set_attrs(attrs);
         }
     }
 
@@ -139,18 +143,26 @@ impl Document {
     }
 
     /// Split a block at a grapheme offset, returning the block created below.
-    pub fn split(&mut self, id: BlockId, at: GraphemeOffset) -> Option<BlockId> {
+    ///
+    /// The new block gets `kind` and `attrs` as they are passed in; nothing here
+    /// derives them from the block being split.
+    pub fn split(
+        &mut self,
+        id: BlockId,
+        at: GraphemeOffset,
+        kind: BlockType,
+        attrs: BlockAttrs,
+    ) -> Option<BlockId> {
         let index = self.index_of(id)?;
         let tail;
-        let kind;
         {
             let block = &mut self.blocks[index];
-            kind = block.kind().on_split();
             tail = block.split_at_grapheme(at);
         }
 
         let new_id = self.allocate_id();
         let mut created = Block::new(new_id, kind);
+        created.set_attrs(attrs);
         created.set_char_cells(tail);
         self.blocks.insert(index + 1, created);
         Some(new_id)
@@ -165,13 +177,28 @@ impl Document {
     }
 }
 
+/// Whether `block` is an item of an ordered list.
+fn is_ordered(block: &Block) -> bool {
+    block.kind() == BlockType::list() && block.attrs().flag(LIST_ORDERED).unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{Mark, Marks};
 
-    fn doc(blocks: &[(BlockKind, &str)]) -> Document {
-        Document::from_blocks(blocks.iter().map(|(kind, text)| (*kind, text.to_string())))
+    /// The attributes of an ordered list item.
+    fn ordered_attrs() -> BlockAttrs {
+        BlockAttrs::default().with_flag(LIST_ORDERED, true)
+    }
+
+    /// A block with no attributes of its own.
+    fn plain(kind: BlockType, text: &str) -> (BlockType, BlockAttrs, String) {
+        (kind, BlockAttrs::default(), text.to_string())
+    }
+
+    fn doc(blocks: &[(BlockType, &str)]) -> Document {
+        Document::from_blocks(blocks.iter().map(|(kind, text)| plain(*kind, text)))
     }
 
     fn bold() -> Marks {
@@ -188,14 +215,16 @@ mod tests {
 
     #[test]
     fn splitting_keeps_the_text_and_marks_on_both_sides() {
-        let mut document = doc(&[(BlockKind::Paragraph, "hello world")]);
+        let mut document = doc(&[(BlockType::paragraph(), "hello world")]);
         let id = first_id(&document);
         document
             .block_mut(id)
             .unwrap()
             .toggle_mark(at(0)..at(5), Mark::Bold);
 
-        let created = document.split(id, at(5)).unwrap();
+        let created = document
+            .split(id, at(5), BlockType::paragraph(), BlockAttrs::default())
+            .unwrap();
 
         assert_eq!(document.blocks().len(), 2);
         assert_eq!(document.block(id).unwrap().plain_text(), "hello");
@@ -208,34 +237,24 @@ mod tests {
     }
 
     #[test]
-    fn splitting_a_heading_starts_a_paragraph() {
-        let mut document = doc(&[(BlockKind::Heading(1), "Title")]);
+    fn splitting_gives_the_new_block_the_kind_and_attributes_it_is_handed() {
+        let mut document = doc(&[(BlockType::list(), "one")]);
         let id = first_id(&document);
+        let attrs = ordered_attrs();
 
-        let created = document.split(id, at(5)).unwrap();
+        let created = document
+            .split(id, at(3), BlockType::list(), attrs.clone())
+            .unwrap();
 
-        assert_eq!(document.block(id).unwrap().kind(), BlockKind::Heading(1));
-        assert_eq!(
-            document.block(created).unwrap().kind(),
-            BlockKind::Paragraph
-        );
-    }
-
-    #[test]
-    fn splitting_a_list_item_continues_the_list() {
-        let mut document = doc(&[(BlockKind::Bulleted, "one")]);
-        let id = first_id(&document);
-
-        let created = document.split(id, at(3)).unwrap();
-
-        assert_eq!(document.block(created).unwrap().kind(), BlockKind::Bulleted);
+        assert_eq!(document.block(created).unwrap().kind(), BlockType::list());
+        assert_eq!(document.block(created).unwrap().attrs(), &attrs);
     }
 
     #[test]
     fn merging_reports_where_the_textes_join() {
         let mut document = doc(&[
-            (BlockKind::Paragraph, "hello"),
-            (BlockKind::Paragraph, " world"),
+            (BlockType::paragraph(), "hello"),
+            (BlockType::paragraph(), " world"),
         ]);
         let second = document.blocks()[1].id();
 
@@ -251,7 +270,7 @@ mod tests {
 
     #[test]
     fn merging_the_first_block_does_nothing() {
-        let mut document = doc(&[(BlockKind::Paragraph, "only")]);
+        let mut document = doc(&[(BlockType::paragraph(), "only")]);
         let id = first_id(&document);
 
         assert_eq!(document.merge_with_previous(id), None);
@@ -260,11 +279,11 @@ mod tests {
 
     #[test]
     fn ordered_list_numbering_restarts_after_a_paragraph() {
-        let document = doc(&[
-            (BlockKind::Numbered, "one"),
-            (BlockKind::Numbered, "two"),
-            (BlockKind::Paragraph, "break"),
-            (BlockKind::Numbered, "one again"),
+        let document = Document::from_blocks([
+            (BlockType::list(), ordered_attrs(), "one".to_string()),
+            (BlockType::list(), ordered_attrs(), "two".to_string()),
+            plain(BlockType::paragraph(), "break"),
+            (BlockType::list(), ordered_attrs(), "one again".to_string()),
         ]);
 
         assert_eq!(document.ordered_number(0), 1);
@@ -274,7 +293,7 @@ mod tests {
 
     #[test]
     fn deleting_inside_a_block_keeps_the_blocks() {
-        let mut document = doc(&[(BlockKind::Paragraph, "hello")]);
+        let mut document = doc(&[(BlockType::paragraph(), "hello")]);
         let id = document.blocks()[0].id();
 
         let caret = document.delete_range((id, at(1)), (id, at(4)));
@@ -287,9 +306,9 @@ mod tests {
     #[test]
     fn deleting_across_blocks_merges_them() {
         let mut document = doc(&[
-            (BlockKind::Paragraph, "one"),
-            (BlockKind::Paragraph, "two"),
-            (BlockKind::Paragraph, "three"),
+            (BlockType::paragraph(), "one"),
+            (BlockType::paragraph(), "two"),
+            (BlockType::paragraph(), "three"),
         ]);
         let first = document.blocks()[0].id();
         let last = document.blocks()[2].id();
