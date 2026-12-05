@@ -38,6 +38,7 @@ all four units: byte, char, grapheme and UTF-16.
 | `Backspace` at the start of a block | merges the block into the one above, caret at the join |
 | `Backspace` / `Delete` with a selection | deletes the selection, across blocks too |
 | `Up` / `Down` | moves the caret into the previous or next block |
+| `Ctrl` + `Left` / `Right` | moves to the start or the end of the previous or next word, across blocks |
 | `Shift` + arrows / `Home` / `End` | extends the selection, across blocks |
 | Mouse click and drag | places the caret, drags a selection across blocks |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+E` | toggles bold / italic / code over the selection |
@@ -78,6 +79,6 @@ text.
   needs a `spawn` per operation.
 - `Up` / `Down` keep the character offset, not the visual column, and cross a
   block only when the caret is at the start or end of its block's text.
-- No word-level movement (`Ctrl+arrows`), no double-click word selection and no
-  auto-scroll while dragging outside the viewport.
+- No double-click word selection and no auto-scroll while dragging outside the
+  viewport.
 - Nothing is persisted, the document lives in memory and starts from a sample.

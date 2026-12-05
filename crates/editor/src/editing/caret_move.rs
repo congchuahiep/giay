@@ -13,6 +13,10 @@ pub enum CaretMove {
     Left,
     /// One grapheme right, or the start of the block below.
     Right,
+    /// The start of the word before the caret, or the end of the block above.
+    WordLeft,
+    /// The end of the word after the caret, or the start of the block below.
+    WordRight,
     /// The same offset in the block above, clamped to its length.
     Up,
     /// The same offset in the block below, clamped to its length.

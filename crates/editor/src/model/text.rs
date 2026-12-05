@@ -68,6 +68,18 @@ impl Sub<usize> for GraphemeOffset {
     }
 }
 
+impl From<usize> for GraphemeOffset {
+    fn from(v: usize) -> Self {
+        Self(v)
+    }
+}
+
+impl From<GraphemeOffset> for usize {
+    fn from(v: GraphemeOffset) -> Self {
+        v.0
+    }
+}
+
 /// Number of graphemes in `text`.
 pub fn len_graphemes(text: &str) -> usize {
     text.graphemes(true).count()
@@ -115,6 +127,45 @@ pub fn utf16_to_grapheme(text: &str, utf16_index: usize) -> GraphemeOffset {
         utf16 = end;
     }
     GraphemeOffset::new(text.graphemes(true).count())
+}
+
+/// Whether a grapheme holds nothing but whitespace, which is what separates
+/// words here.
+fn is_space(grapheme: &str) -> bool {
+    grapheme.chars().all(char::is_whitespace)
+}
+
+/// The offset where the word before `offset` starts.
+///
+/// Whitespace is skipped first, so one step walks back over the word and the
+/// next step walks back over the space before it. At the start of the text the
+/// offset does not move.
+pub fn word_start_before(text: &str, offset: GraphemeOffset) -> GraphemeOffset {
+    let graphemes: Vec<&str> = text.graphemes(true).collect();
+    let mut index = offset.get().min(graphemes.len());
+    while index > 0 && is_space(graphemes[index - 1]) {
+        index -= 1;
+    }
+    while index > 0 && !is_space(graphemes[index - 1]) {
+        index -= 1;
+    }
+
+    GraphemeOffset::new(index)
+}
+
+/// The offset where the word after `offset` ends, with the same whitespace rule
+/// in the other direction.
+pub fn word_end_after(text: &str, offset: GraphemeOffset) -> GraphemeOffset {
+    let graphemes: Vec<&str> = text.graphemes(true).collect();
+    let mut index = offset.get().min(graphemes.len());
+    while index < graphemes.len() && is_space(graphemes[index]) {
+        index += 1;
+    }
+    while index < graphemes.len() && !is_space(graphemes[index]) {
+        index += 1;
+    }
+
+    GraphemeOffset::new(index)
 }
 
 #[cfg(test)]
@@ -177,5 +228,41 @@ mod tests {
         assert_eq!(grapheme_to_char(text, GraphemeOffset::new(99)), 3);
         assert_eq!(grapheme_to_byte(text, GraphemeOffset::new(99)), 3);
         assert_eq!(utf16_to_grapheme(text, 99), GraphemeOffset::new(3));
+    }
+
+    #[test]
+    fn words_are_runs_of_non_space_graphemes() {
+        let text = "xin chào  bạn";
+
+        assert_eq!(
+            word_end_after(text, GraphemeOffset::ZERO),
+            GraphemeOffset::new(3)
+        );
+        assert_eq!(
+            word_end_after(text, GraphemeOffset::new(3)),
+            GraphemeOffset::new(8)
+        );
+        assert_eq!(
+            word_start_before(text, GraphemeOffset::new(13)),
+            GraphemeOffset::new(10)
+        );
+        assert_eq!(
+            word_start_before(text, GraphemeOffset::new(8)),
+            GraphemeOffset::new(4)
+        );
+    }
+
+    #[test]
+    fn word_moves_stop_at_the_edges() {
+        let text = "one";
+
+        assert_eq!(
+            word_start_before(text, GraphemeOffset::ZERO),
+            GraphemeOffset::ZERO
+        );
+        assert_eq!(
+            word_end_after(text, GraphemeOffset::new(3)),
+            GraphemeOffset::new(3)
+        );
     }
 }

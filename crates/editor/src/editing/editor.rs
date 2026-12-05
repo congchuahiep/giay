@@ -9,7 +9,10 @@ use std::ops::Range;
 
 use freya::prelude::*;
 
-use crate::model::{Block, BlockId, BlockKind, Document, GraphemeOffset, Mark, Marks};
+use crate::model::{
+    Block, BlockId, BlockKind, Document, GraphemeOffset, Mark, Marks, word_end_after,
+    word_start_before,
+};
 
 use super::{CaretMove, Point, Selection};
 
@@ -47,7 +50,7 @@ impl DocumentEditor {
 }
 
 impl DocumentEditor {
-    /// The block the caret sits in, if the document still holds it.
+    /// Return the block the caret sits in, if there is one.
     pub fn block_at_caret(&self) -> Option<&Block> {
         self.doc.block(self.caret().block_id)
     }
@@ -104,7 +107,13 @@ impl DocumentEditor {
             Key::Named(NamedKey::Enter) if !shift => self.insert_newline(),
             Key::Named(NamedKey::Backspace) => self.delete_backward(),
             Key::Named(NamedKey::Delete) => self.delete_forward(),
+            Key::Named(NamedKey::ArrowLeft) if command => {
+                self.move_caret(CaretMove::WordLeft, shift)
+            }
             Key::Named(NamedKey::ArrowLeft) => self.move_caret(CaretMove::Left, shift),
+            Key::Named(NamedKey::ArrowRight) if command => {
+                self.move_caret(CaretMove::WordRight, shift)
+            }
             Key::Named(NamedKey::ArrowRight) => self.move_caret(CaretMove::Right, shift),
             Key::Named(NamedKey::ArrowUp) => self.move_caret(CaretMove::Up, shift),
             Key::Named(NamedKey::ArrowDown) => self.move_caret(CaretMove::Down, shift),
@@ -158,11 +167,15 @@ impl DocumentEditor {
     /// the selection collapses onto `point`. The composition is dropped because
     /// it describes what the input method is writing at the previous caret.
     pub fn place_caret(&mut self, point: Point, extend: bool) {
+        let previous = self.selection.focus.block_id;
         let point = self.clamped(point);
         if extend {
             self.selection.focus = point;
         } else {
             self.selection = Selection::caret(point);
+        }
+        if point.block_id != previous {
+            self.focus_caret();
         }
         self.preedit = None;
     }
@@ -353,11 +366,24 @@ impl DocumentEditor {
             return false;
         };
 
+        let previous = self.selection.focus.block_id;
         self.selection = Selection::caret(Point {
             block_id: block,
             index,
         });
+        if block != previous {
+            self.focus_caret();
+        }
         true
+    }
+
+    /// Ask for keyboard focus on the block holding the caret.
+    ///
+    /// The view draws a caret only inside the focused block, so focus has to
+    /// follow the caret whenever a command moves it to another block.
+    fn focus_caret(&mut self) {
+        let block = self.selection.focus.block_id;
+        self.request_focus(block);
     }
 
     /// The selection as `start` and `end` [`Point`]s in document order.
@@ -476,6 +502,7 @@ impl DocumentEditor {
                 index: last.len_graphemes(),
             },
         };
+        self.focus_caret();
     }
 
     /// Return the next [`Point`] base on [`CaretMove`] and current selection state
@@ -510,6 +537,40 @@ impl DocumentEditor {
                 block_id: block,
                 index: GraphemeOffset::ZERO,
             }),
+            CaretMove::WordLeft => {
+                let text = self.doc.block(caret.block_id)?.plain_text();
+                let start = word_start_before(&text, caret.index);
+                if start != caret.index {
+                    Some(Point {
+                        block_id: caret.block_id,
+                        index: start,
+                    })
+                } else {
+                    self.doc.previous_id(caret.block_id).map(|block| Point {
+                        block_id: block,
+                        index: self
+                            .doc
+                            .block(block)
+                            .map(Block::len_graphemes)
+                            .unwrap_or(GraphemeOffset::ZERO),
+                    })
+                }
+            }
+            CaretMove::WordRight => {
+                let text = self.doc.block(caret.block_id)?.plain_text();
+                let end = word_end_after(&text, caret.index);
+                if end != caret.index {
+                    Some(Point {
+                        block_id: caret.block_id,
+                        index: end,
+                    })
+                } else {
+                    self.doc.next_id(caret.block_id).map(|block| Point {
+                        block_id: block,
+                        index: GraphemeOffset::ZERO,
+                    })
+                }
+            }
             CaretMove::Up => self.doc.previous_id(caret.block_id).map(|block| Point {
                 block_id: block,
                 index: index_in(block),
@@ -803,5 +864,84 @@ mod tests {
 
         assert_eq!(text_of(&editor, id), "e\u{0302}");
         assert_eq!(editor.caret().index, GraphemeOffset::new(1));
+    }
+
+    #[test]
+    fn control_right_moves_to_the_end_of_the_next_word() {
+        let mut editor = editor(&[(BlockKind::Paragraph, "xin chào bạn")]);
+        let id = ids(&editor)[0];
+        editor.place_caret(
+            Point {
+                block_id: id,
+                index: GraphemeOffset::ZERO,
+            },
+            false,
+        );
+
+        editor.handle_key(&Key::Named(NamedKey::ArrowRight), Modifiers::CONTROL);
+        assert_eq!(editor.caret().index, GraphemeOffset::new(3));
+
+        editor.handle_key(&Key::Named(NamedKey::ArrowRight), Modifiers::CONTROL);
+        assert_eq!(editor.caret().index, GraphemeOffset::new(8));
+    }
+
+    #[test]
+    fn control_left_walks_back_over_words_and_spaces() {
+        let mut editor = editor(&[(BlockKind::Paragraph, "xin chào bạn")]);
+        let id = ids(&editor)[0];
+        editor.place_caret(
+            Point {
+                block_id: id,
+                index: GraphemeOffset::new(12),
+            },
+            false,
+        );
+
+        editor.handle_key(&Key::Named(NamedKey::ArrowLeft), Modifiers::CONTROL);
+        assert_eq!(editor.caret().index, GraphemeOffset::new(9));
+
+        editor.handle_key(&Key::Named(NamedKey::ArrowLeft), Modifiers::CONTROL);
+        assert_eq!(editor.caret().index, GraphemeOffset::new(4));
+    }
+
+    #[test]
+    fn control_left_at_the_start_of_a_block_lands_at_the_end_of_the_previous_one() {
+        let mut editor = editor(&[(BlockKind::Paragraph, "one"), (BlockKind::Paragraph, "two")]);
+        let ids = ids(&editor);
+        editor.place_caret(
+            Point {
+                block_id: ids[1],
+                index: GraphemeOffset::ZERO,
+            },
+            false,
+        );
+
+        editor.handle_key(&Key::Named(NamedKey::ArrowLeft), Modifiers::CONTROL);
+
+        assert_eq!(
+            editor.caret(),
+            Point {
+                block_id: ids[0],
+                index: GraphemeOffset::new(3),
+            }
+        );
+    }
+
+    #[test]
+    fn moving_the_caret_into_another_block_asks_for_focus_there() {
+        let mut editor = editor(&[(BlockKind::Paragraph, "one"), (BlockKind::Paragraph, "two")]);
+        let ids = ids(&editor);
+        editor.place_caret(
+            Point {
+                block_id: ids[0],
+                index: GraphemeOffset::new(3),
+            },
+            false,
+        );
+        assert_eq!(editor.focus_request(), None);
+
+        editor.move_caret(CaretMove::Right, false);
+
+        assert_eq!(editor.focus_request().map(|(block, _)| block), Some(ids[1]));
     }
 }
