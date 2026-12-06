@@ -118,10 +118,7 @@ pub struct Run {
 
 impl Run {
     pub fn new(text: impl Into<String>, marks: Marks) -> Self {
-        Self {
-            text: text.into(),
-            marks,
-        }
+        Self { text: text.into(), marks }
     }
 }
 
@@ -136,12 +133,7 @@ pub struct Block {
 
 impl Block {
     pub fn new(id: BlockId, kind: BlockType) -> Self {
-        Self {
-            id,
-            kind,
-            attrs: BlockAttrs::default(),
-            runs: Vec::new(),
-        }
+        Self { id, kind, attrs: BlockAttrs::default(), runs: Vec::new() }
     }
 
     pub fn with_text(id: BlockId, kind: BlockType, text: &str) -> Self {
@@ -162,10 +154,7 @@ impl Block {
     /// Marks attach to a code point, not to a grapheme, so the list is
     /// character-based; the offsets callers pass in are converted on the way.
     pub fn char_cells(&self) -> Vec<(char, Marks)> {
-        self.runs
-            .iter()
-            .flat_map(|run| run.text.chars().map(|char| (char, run.marks)))
-            .collect()
+        self.runs.iter().flat_map(|run| run.text.chars().map(|char| (char, run.marks))).collect()
     }
 
     /// Marks shared by every character in the grapheme `range`, or the marks at
@@ -280,9 +269,7 @@ impl Block {
         let replaced_end = cells.len() - suffix;
         cells.splice(
             prefix..replaced_end,
-            new[prefix..new.len() - suffix]
-                .iter()
-                .map(|char| (*char, inherited)),
+            new[prefix..new.len() - suffix].iter().map(|char| (*char, inherited)),
         );
         self.set_char_cells(cells);
     }

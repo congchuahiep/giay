@@ -30,10 +30,7 @@ pub struct Selection {
 impl Selection {
     /// A selection holding only the caret at `point`.
     pub fn caret(point: Point) -> Self {
-        Self {
-            anchor: point,
-            focus: point,
-        }
+        Self { anchor: point, focus: point }
     }
 
     /// Whether the selection holds no text, which means it is only the caret.

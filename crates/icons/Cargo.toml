@@ -1,0 +1,7 @@
+[package]
+name = "icons"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytes.workspace = true

@@ -161,44 +161,30 @@ pub(crate) fn horizontal_target(
             let text = doc.block(caret.block_id)?.plain_text();
             let start = word_start_before(&text, caret.index);
             if start != caret.index {
-                Some(Point {
-                    block_id: caret.block_id,
-                    index: start,
-                })
+                Some(Point { block_id: caret.block_id, index: start })
             } else {
                 previous_end(doc, caret.block_id)
             }
         }
-        NamedKey::ArrowLeft if !caret.index.is_zero() => Some(Point {
-            block_id: caret.block_id,
-            index: caret.index - 1,
-        }),
+        NamedKey::ArrowLeft if !caret.index.is_zero() => {
+            Some(Point { block_id: caret.block_id, index: caret.index - 1 })
+        }
         NamedKey::ArrowLeft => previous_end(doc, caret.block_id),
         NamedKey::ArrowRight if with_word => {
             let text = doc.block(caret.block_id)?.plain_text();
             let end = word_end_after(&text, caret.index);
             if end != caret.index {
-                Some(Point {
-                    block_id: caret.block_id,
-                    index: end,
-                })
+                Some(Point { block_id: caret.block_id, index: end })
             } else {
                 next_start(editor, caret.block_id)
             }
         }
-        NamedKey::ArrowRight if caret.index < length => Some(Point {
-            block_id: caret.block_id,
-            index: caret.index + 1,
-        }),
+        NamedKey::ArrowRight if caret.index < length => {
+            Some(Point { block_id: caret.block_id, index: caret.index + 1 })
+        }
         NamedKey::ArrowRight => next_start(editor, caret.block_id),
-        NamedKey::Home => Some(Point {
-            block_id: caret.block_id,
-            index: GraphemeOffset::ZERO,
-        }),
-        NamedKey::End => Some(Point {
-            block_id: caret.block_id,
-            index: length,
-        }),
+        NamedKey::Home => Some(Point { block_id: caret.block_id, index: GraphemeOffset::ZERO }),
+        NamedKey::End => Some(Point { block_id: caret.block_id, index: length }),
         _ => None,
     }
 }
@@ -255,11 +241,7 @@ pub(crate) fn vertical_target(
     let current = line_at(&lines, row).unwrap_or(0);
 
     let Some(line_index) = step_line(current, lines.len(), up) else {
-        let neighbour = if up {
-            doc.previous_id(block)?
-        } else {
-            doc.next_id(block)?
-        };
+        let neighbour = if up { doc.previous_id(block)? } else { doc.next_id(block)? };
         let Some((neighbour_holder, neighbour_width)) = lookup(neighbour) else {
             return fallback(editor, block, up);
         };
@@ -271,11 +253,7 @@ pub(crate) fn vertical_target(
         };
         let neighbour_text = doc.block(neighbour)?.plain_text();
         let neighbour_lines = line_boxes(&neighbour_paragraph);
-        let line_index = if up {
-            neighbour_lines.len().checked_sub(1)?
-        } else {
-            0
-        };
+        let line_index = if up { neighbour_lines.len().checked_sub(1)? } else { 0 };
         let line = neighbour_lines.get(line_index)?;
         let index = index_at(
             &neighbour_paragraph,
@@ -284,48 +262,27 @@ pub(crate) fn vertical_target(
             local_column(column, neighbour_width),
         );
 
-        return Some((
-            Point {
-                block_id: neighbour,
-                index,
-            },
-            Some(column),
-        ));
+        return Some((Point { block_id: neighbour, index }, Some(column)));
     };
 
     let line = lines.get(line_index)?;
     let index = index_at(&paragraph, &text, line, local_column(column, width));
 
-    Some((
-        Point {
-            block_id: block,
-            index,
-        },
-        Some(column),
-    ))
+    Some((Point { block_id: block, index }, Some(column)))
 }
 
 /// The end of the block above, or the start of the block below.
 fn previous_end(doc: &Document, block: BlockId) -> Option<Point> {
     let block = doc.previous_id(block)?;
-    let index = doc
-        .block(block)
-        .map(Block::len_graphemes)
-        .unwrap_or(GraphemeOffset::ZERO);
+    let index = doc.block(block).map(Block::len_graphemes).unwrap_or(GraphemeOffset::ZERO);
 
-    Some(Point {
-        block_id: block,
-        index,
-    })
+    Some(Point { block_id: block, index })
 }
 
 fn next_start(editor: &DocumentEditor, block: BlockId) -> Option<Point> {
     let block = editor.doc().next_id(block)?;
 
-    Some(Point {
-        block_id: block,
-        index: GraphemeOffset::ZERO,
-    })
+    Some(Point { block_id: block, index: GraphemeOffset::ZERO })
 }
 
 /// The x inside a paragraph, from a column stored as `x - width`.
@@ -343,11 +300,7 @@ fn index_at(paragraph: &SkParagraph, text: &str, line: &LineBox, column: f32) ->
 }
 /// The paragraph a holder received after layout, if layout has run.
 fn paragraph_of(holder: &ParagraphHolder) -> Option<Rc<SkParagraph>> {
-    holder
-        .0
-        .borrow()
-        .as_ref()
-        .map(|inner| inner.paragraph.clone())
+    holder.0.borrow().as_ref().map(|inner| inner.paragraph.clone())
 }
 
 /// The line boxes of a laid-out paragraph.
@@ -368,31 +321,15 @@ fn line_boxes(paragraph: &SkParagraph) -> Vec<LineBox> {
 /// the start of the block below, with no column to remember.
 fn fallback(editor: &DocumentEditor, block: BlockId, up: bool) -> Option<(Point, Option<f32>)> {
     let doc = editor.doc();
-    let neighbour = if up {
-        doc.previous_id(block)?
-    } else {
-        doc.next_id(block)?
-    };
-    let index = if up {
-        doc.block(neighbour)?.len_graphemes()
-    } else {
-        GraphemeOffset::ZERO
-    };
+    let neighbour = if up { doc.previous_id(block)? } else { doc.next_id(block)? };
+    let index = if up { doc.block(neighbour)?.len_graphemes() } else { GraphemeOffset::ZERO };
 
-    Some((
-        Point {
-            block_id: neighbour,
-            index,
-        },
-        None,
-    ))
+    Some((Point { block_id: neighbour, index }, None))
 }
 
 /// The line whose vertical range contains `row`.
 fn line_at(lines: &[LineBox], row: f32) -> Option<usize> {
-    lines
-        .iter()
-        .position(|line| row >= line.top && row < line.top + line.height)
+    lines.iter().position(|line| row >= line.top && row < line.top + line.height)
 }
 
 /// `column`, kept inside the line it is used on.
@@ -402,11 +339,7 @@ fn clamp_x(column: f32, line: &LineBox) -> f32 {
 
 /// The next line in the same block, or `None` when the step crosses the block.
 fn step_line(current: usize, count: usize, up: bool) -> Option<usize> {
-    if up {
-        current.checked_sub(1)
-    } else {
-        (current + 1 < count).then_some(current + 1)
-    }
+    if up { current.checked_sub(1) } else { (current + 1 < count).then_some(current + 1) }
 }
 
 /// One visual line of a block, in the paragraph's own coordinates.
@@ -430,9 +363,7 @@ mod tests {
     fn editor(blocks: &[(BlockType, &str)]) -> DocumentEditor {
         DocumentEditor::new(
             Document::from_blocks(
-                blocks
-                    .iter()
-                    .map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
+                blocks.iter().map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
             ),
             Schema::new(TEXT),
         )
@@ -496,20 +427,10 @@ mod tests {
     fn a_key_the_plugin_declines_reaches_the_default_table() {
         let mut editor = editor(&[(TEXT, "hello")]);
         let id = ids(&editor)[0];
-        editor.place_caret(
-            Point {
-                block_id: id,
-                index: GraphemeOffset::new(5),
-            },
-            false,
-        );
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(5) }, false);
 
-        let handled = press_with_plugin(
-            &mut editor,
-            id,
-            &SwallowsTab,
-            Key::Named(NamedKey::Backspace),
-        );
+        let handled =
+            press_with_plugin(&mut editor, id, &SwallowsTab, Key::Named(NamedKey::Backspace));
 
         assert!(handled);
         assert_eq!(editor.doc().block(id).unwrap().plain_text(), "hell");
@@ -519,26 +440,12 @@ mod tests {
     fn control_right_moves_to_the_end_of_the_next_word() {
         let mut editor = editor(&[(TEXT, "xin chào bạn")]);
         let id = ids(&editor)[0];
-        editor.place_caret(
-            Point {
-                block_id: id,
-                index: GraphemeOffset::ZERO,
-            },
-            false,
-        );
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
 
-        press(
-            &mut editor,
-            Key::Named(NamedKey::ArrowRight),
-            Modifiers::CONTROL,
-        );
+        press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::CONTROL);
         assert_eq!(editor.caret().index, GraphemeOffset::new(3));
 
-        press(
-            &mut editor,
-            Key::Named(NamedKey::ArrowRight),
-            Modifiers::CONTROL,
-        );
+        press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::CONTROL);
         assert_eq!(editor.caret().index, GraphemeOffset::new(8));
     }
 
@@ -546,26 +453,12 @@ mod tests {
     fn control_left_walks_back_over_words_and_spaces() {
         let mut editor = editor(&[(TEXT, "xin chào bạn")]);
         let id = ids(&editor)[0];
-        editor.place_caret(
-            Point {
-                block_id: id,
-                index: GraphemeOffset::new(12),
-            },
-            false,
-        );
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(12) }, false);
 
-        press(
-            &mut editor,
-            Key::Named(NamedKey::ArrowLeft),
-            Modifiers::CONTROL,
-        );
+        press(&mut editor, Key::Named(NamedKey::ArrowLeft), Modifiers::CONTROL);
         assert_eq!(editor.caret().index, GraphemeOffset::new(9));
 
-        press(
-            &mut editor,
-            Key::Named(NamedKey::ArrowLeft),
-            Modifiers::CONTROL,
-        );
+        press(&mut editor, Key::Named(NamedKey::ArrowLeft), Modifiers::CONTROL);
         assert_eq!(editor.caret().index, GraphemeOffset::new(4));
     }
 
@@ -573,58 +466,24 @@ mod tests {
     fn control_left_at_the_start_of_a_block_lands_at_the_end_of_the_previous_one() {
         let mut editor = editor(&[(TEXT, "one"), (TEXT, "two")]);
         let ids = ids(&editor);
-        editor.place_caret(
-            Point {
-                block_id: ids[1],
-                index: GraphemeOffset::ZERO,
-            },
-            false,
-        );
+        editor.place_caret(Point { block_id: ids[1], index: GraphemeOffset::ZERO }, false);
 
-        press(
-            &mut editor,
-            Key::Named(NamedKey::ArrowLeft),
-            Modifiers::CONTROL,
-        );
+        press(&mut editor, Key::Named(NamedKey::ArrowLeft), Modifiers::CONTROL);
 
-        assert_eq!(
-            editor.caret(),
-            Point {
-                block_id: ids[0],
-                index: GraphemeOffset::new(3),
-            }
-        );
+        assert_eq!(editor.caret(), Point { block_id: ids[0], index: GraphemeOffset::new(3) });
     }
 
     #[test]
     fn the_caret_steps_over_a_whole_grapheme() {
         let mut editor = editor(&[(TEXT, "👨‍👩‍👧‍👦b")]);
         let id = ids(&editor)[0];
-        editor.place_caret(
-            Point {
-                block_id: id,
-                index: GraphemeOffset::ZERO,
-            },
-            false,
-        );
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
 
-        press(
-            &mut editor,
-            Key::Named(NamedKey::ArrowRight),
-            Modifiers::empty(),
-        );
+        press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::empty());
         assert_eq!(editor.caret().index, GraphemeOffset::new(1));
 
-        press(
-            &mut editor,
-            Key::Named(NamedKey::ArrowRight),
-            Modifiers::empty(),
-        );
-        press(
-            &mut editor,
-            Key::Named(NamedKey::ArrowRight),
-            Modifiers::empty(),
-        );
+        press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::empty());
+        press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::empty());
         assert_eq!(editor.caret().index, GraphemeOffset::new(2));
     }
 
@@ -632,44 +491,19 @@ mod tests {
     fn moving_the_caret_into_another_block_asks_for_focus_there() {
         let mut editor = editor(&[(TEXT, "one"), (TEXT, "two")]);
         let ids = ids(&editor);
-        editor.place_caret(
-            Point {
-                block_id: ids[0],
-                index: GraphemeOffset::new(3),
-            },
-            false,
-        );
+        editor.place_caret(Point { block_id: ids[0], index: GraphemeOffset::new(3) }, false);
         assert_eq!(editor.focus_request(), None);
 
-        press(
-            &mut editor,
-            Key::Named(NamedKey::ArrowRight),
-            Modifiers::empty(),
-        );
+        press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::empty());
 
         assert_eq!(editor.focus_request().map(|(block, _)| block), Some(ids[1]));
     }
 
     fn lines() -> Vec<LineBox> {
         vec![
-            LineBox {
-                left: 0.0,
-                width: 100.0,
-                top: 0.0,
-                height: 20.0,
-            },
-            LineBox {
-                left: 0.0,
-                width: 100.0,
-                top: 20.0,
-                height: 20.0,
-            },
-            LineBox {
-                left: 0.0,
-                width: 60.0,
-                top: 40.0,
-                height: 20.0,
-            },
+            LineBox { left: 0.0, width: 100.0, top: 0.0, height: 20.0 },
+            LineBox { left: 0.0, width: 100.0, top: 20.0, height: 20.0 },
+            LineBox { left: 0.0, width: 60.0, top: 40.0, height: 20.0 },
         ]
     }
 

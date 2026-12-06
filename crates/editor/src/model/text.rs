@@ -88,28 +88,19 @@ pub fn len_graphemes(text: &str) -> usize {
 /// Byte offset where the grapheme at `offset` starts, or the end of the string
 /// when the offset is past the last grapheme.
 pub fn grapheme_to_byte(text: &str, offset: GraphemeOffset) -> usize {
-    text.grapheme_indices(true)
-        .nth(offset.get())
-        .map(|(byte, _)| byte)
-        .unwrap_or(text.len())
+    text.grapheme_indices(true).nth(offset.get()).map(|(byte, _)| byte).unwrap_or(text.len())
 }
 
 /// Character offset where the grapheme at `offset` starts, or the number of
 /// characters in the string when the offset is past the last grapheme.
 pub fn grapheme_to_char(text: &str, offset: GraphemeOffset) -> usize {
-    text.graphemes(true)
-        .take(offset.get())
-        .map(|grapheme| grapheme.chars().count())
-        .sum()
+    text.graphemes(true).take(offset.get()).map(|grapheme| grapheme.chars().count()).sum()
 }
 
 /// UTF-16 code unit offset of the grapheme at `offset`, for the paragraph API
 /// Freya measures text with.
 pub fn grapheme_to_utf16(text: &str, offset: GraphemeOffset) -> usize {
-    text.graphemes(true)
-        .take(offset.get())
-        .map(|grapheme| grapheme.encode_utf16().count())
-        .sum()
+    text.graphemes(true).take(offset.get()).map(|grapheme| grapheme.encode_utf16().count()).sum()
 }
 
 /// Grapheme offset of a UTF-16 code unit offset measured by Freya.
@@ -199,10 +190,7 @@ mod tests {
         assert_eq!(len_graphemes(COMBINING), 1);
         assert_eq!(COMBINING.chars().count(), 3);
         assert_eq!(grapheme_to_char(COMBINING, GraphemeOffset::new(1)), 3);
-        assert_eq!(
-            grapheme_to_byte(COMBINING, GraphemeOffset::new(1)),
-            COMBINING.len()
-        );
+        assert_eq!(grapheme_to_byte(COMBINING, GraphemeOffset::new(1)), COMBINING.len());
     }
 
     #[test]
@@ -253,35 +241,17 @@ mod tests {
     fn words_are_runs_of_non_space_graphemes() {
         let text = "xin chào  bạn";
 
-        assert_eq!(
-            word_end_after(text, GraphemeOffset::ZERO),
-            GraphemeOffset::new(3)
-        );
-        assert_eq!(
-            word_end_after(text, GraphemeOffset::new(3)),
-            GraphemeOffset::new(8)
-        );
-        assert_eq!(
-            word_start_before(text, GraphemeOffset::new(13)),
-            GraphemeOffset::new(10)
-        );
-        assert_eq!(
-            word_start_before(text, GraphemeOffset::new(8)),
-            GraphemeOffset::new(4)
-        );
+        assert_eq!(word_end_after(text, GraphemeOffset::ZERO), GraphemeOffset::new(3));
+        assert_eq!(word_end_after(text, GraphemeOffset::new(3)), GraphemeOffset::new(8));
+        assert_eq!(word_start_before(text, GraphemeOffset::new(13)), GraphemeOffset::new(10));
+        assert_eq!(word_start_before(text, GraphemeOffset::new(8)), GraphemeOffset::new(4));
     }
 
     #[test]
     fn word_moves_stop_at_the_edges() {
         let text = "one";
 
-        assert_eq!(
-            word_start_before(text, GraphemeOffset::ZERO),
-            GraphemeOffset::ZERO
-        );
-        assert_eq!(
-            word_end_after(text, GraphemeOffset::new(3)),
-            GraphemeOffset::new(3)
-        );
+        assert_eq!(word_start_before(text, GraphemeOffset::ZERO), GraphemeOffset::ZERO);
+        assert_eq!(word_end_after(text, GraphemeOffset::new(3)), GraphemeOffset::new(3));
     }
 }

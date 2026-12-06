@@ -49,11 +49,12 @@ keeps going and a heading starts a paragraph.
 
 The plugin contract lives in `plugin`: `BlockPlugin` draws the element a block
 is, around the text element the editor builds with the caret, the selection and
-the input handlers already on it. It also gives the kind's schema rule and the
-keys it claims before the default key table. Each kind implements it in its own
-crate under `crates/blocks`, and `Registry` maps a `BlockType` to its plugin; a
-kind no plugin claims is drawn as plain text. The default kind is the caller's
-choice, because `Registry::schema` and `Document::new` both take it.
+the input handlers already on it. It also gives the kind's schema rule, the
+spans its text is drawn with, and the keys it claims before the default key
+table. Each kind implements it in its own crate under `crates/blocks`, and
+`Registry` maps a `BlockType` to its plugin; a kind no plugin claims is drawn as
+plain text. The default kind is the caller's choice, because `Registry::schema`
+and `Document::new` both take it.
 
 ## What the editor does
 
@@ -100,7 +101,7 @@ text.
 ## Known limits
 
 - No nested lists, images, tables or links yet.
-- No syntax highlighting in a code block: it is monospace text, and `attrs` does not carry a language yet.
+- Syntax highlighting covers Rust and TypeScript: a code block whose `language` is anything else draws plain monospace text.
 - No undo yet. The editing layer owns every change, so the next step is a
   document level undo stack rather than per-block text editor history.
 - Copy, cut and paste are not wired: the clipboard API in Freya 0.6 is async and

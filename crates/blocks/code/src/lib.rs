@@ -1,11 +1,18 @@
-//! The code block kind: monospace text where Enter and Tab write inside the
-//! block, and Shift+Enter splits it like every other block.
+//! The code block kind: monospace text in a framed surface, with syntax colors
+//! and a language picker, where Enter and Tab write inside the block.
 
-use editor::{BlockChrome, BlockPlugin, BlockType, DocumentEditor, Key, Modifiers, NamedKey};
+mod lang;
+
+use editor::{
+    Block, BlockChrome, BlockPlugin, BlockType, DocumentEditor, Key, Modifiers, NamedKey,
+};
 use freya::prelude::*;
 
 /// The kind of a code block.
 pub const KIND: BlockType = BlockType::new("code");
+
+/// The attribute a code block stores its language in.
+pub const LANGUAGE: &str = "language";
 
 /// The spaces Tab writes.
 const INDENT: &str = "    ";
@@ -51,8 +58,35 @@ impl BlockPlugin for Code {
     }
 
     fn render(&self, chrome: BlockChrome<'_>) -> Element {
-        let accent = chrome.theme.color(ColorRole::Primary);
-        let surface: Color = (accent.r(), accent.g(), accent.b(), 24).into();
+        let surface: Color = chrome.theme.color(ColorRole::SurfacePrimary);
+        let muted = chrome.theme.color(ColorRole::TextSecondary);
+        let id = chrome.block.id();
+        let active = chrome.block.attrs().text(LANGUAGE).unwrap_or("");
+        let state = chrome.state;
+
+        let picker =
+            rect().horizontal().spacing(6.).children(lang::NAMES.iter().copied().map(|name| {
+                let mut state = state;
+                let next = chrome.block.attrs().clone().with_text(LANGUAGE, name);
+
+                Button::new()
+                    .on_press(move |_: Event<PressEventData>| {
+                        let mut editor = state.write();
+                        editor.set_block_attrs(id, next.clone());
+                        editor.refocus();
+                    })
+                    .child(
+                        label()
+                            .font_size(12.)
+                            .color(muted)
+                            .font_weight(if name == active {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text(name),
+                    )
+            }));
 
         Element::from(
             rect()
@@ -60,8 +94,14 @@ impl BlockPlugin for Code {
                 .padding(Gaps::new_all(12.))
                 .background(surface)
                 .corner_radius(8.)
+                .spacing(8.)
+                .child(picker)
                 .child(chrome.text.font_size(15.).font_family(FONT_FAMILY)),
         )
+    }
+
+    fn spans(&self, block: &Block, theme: &Theme) -> Option<Vec<Span<'static>>> {
+        lang::spans(block.attrs().text(LANGUAGE)?, &block.plain_text(), theme)
     }
 }
 
@@ -82,11 +122,7 @@ mod tests {
     fn enter_writes_a_newline_inside_the_block() {
         let mut editor = editor();
 
-        let handled = Code.on_key(
-            &mut editor,
-            &Key::Named(NamedKey::Enter),
-            Modifiers::empty(),
-        );
+        let handled = Code.on_key(&mut editor, &Key::Named(NamedKey::Enter), Modifiers::empty());
 
         assert!(handled);
         assert_eq!(text(&editor), "\n");

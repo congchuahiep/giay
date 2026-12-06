@@ -16,10 +16,7 @@ pub struct Toolbar {
 impl Toolbar {
     /// The toolbar acting on `editor`, the same state the block list edits.
     pub fn new(editor: State<DocumentEditor>) -> Self {
-        Self {
-            editor,
-            key: DiffKey::None,
-        }
+        Self { editor, key: DiffKey::None }
     }
 }
 
@@ -36,10 +33,7 @@ impl Component for Toolbar {
         let marks = editor.read().marks_at_selection();
         let (text_color, muted_color) = {
             let theme = theme.read();
-            (
-                theme.color(ColorRole::TextPrimary),
-                theme.color(ColorRole::TextSecondary),
-            )
+            (theme.color(ColorRole::TextPrimary), theme.color(ColorRole::TextSecondary))
         };
 
         let block_buttons = [
@@ -48,11 +42,7 @@ impl Component for Toolbar {
             ("H2", block_heading::KIND, heading(2)),
             ("H3", block_heading::KIND, heading(3)),
             ("•", block_list::KIND, BlockAttrs::default()),
-            (
-                "1.",
-                block_list::KIND,
-                BlockAttrs::default().with_flag(LIST_ORDERED, true),
-            ),
+            ("1.", block_list::KIND, BlockAttrs::default().with_flag(LIST_ORDERED, true)),
             ("{}", block_code::KIND, BlockAttrs::default()),
         ];
 

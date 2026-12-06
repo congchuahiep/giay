@@ -193,23 +193,15 @@ mod tests {
     fn splitting_keeps_the_text_and_marks_on_both_sides() {
         let mut document = doc(&[(TEXT, "hello world")]);
         let id = first_id(&document);
-        document
-            .block_mut(id)
-            .unwrap()
-            .toggle_mark(at(0)..at(5), Mark::Bold);
+        document.block_mut(id).unwrap().toggle_mark(at(0)..at(5), Mark::Bold);
 
-        let created = document
-            .split(id, at(5), TEXT, BlockAttrs::default())
-            .unwrap();
+        let created = document.split(id, at(5), TEXT, BlockAttrs::default()).unwrap();
 
         assert_eq!(document.blocks().len(), 2);
         assert_eq!(document.block(id).unwrap().plain_text(), "hello");
         assert_eq!(document.block(id).unwrap().runs()[0].marks, bold());
         assert_eq!(document.block(created).unwrap().plain_text(), " world");
-        assert_eq!(
-            document.block(created).unwrap().runs()[0].marks,
-            Marks::default()
-        );
+        assert_eq!(document.block(created).unwrap().runs()[0].marks, Marks::default());
     }
 
     #[test]
@@ -218,14 +210,9 @@ mod tests {
         let id = first_id(&document);
         let attrs = BlockAttrs::default().with_text("language", "rust");
 
-        let created = document
-            .split(id, at(7), BlockType::new("code"), attrs.clone())
-            .unwrap();
+        let created = document.split(id, at(7), BlockType::new("code"), attrs.clone()).unwrap();
 
-        assert_eq!(
-            document.block(created).unwrap().kind(),
-            BlockType::new("code")
-        );
+        assert_eq!(document.block(created).unwrap().kind(), BlockType::new("code"));
         assert_eq!(document.block(created).unwrap().attrs(), &attrs);
     }
 
@@ -237,10 +224,7 @@ mod tests {
         let (surviving, caret) = document.merge_with_previous(second).unwrap();
 
         assert_eq!(document.blocks().len(), 1);
-        assert_eq!(
-            document.block(surviving).unwrap().plain_text(),
-            "hello world"
-        );
+        assert_eq!(document.block(surviving).unwrap().plain_text(), "hello world");
         assert_eq!(caret, at(5));
     }
 

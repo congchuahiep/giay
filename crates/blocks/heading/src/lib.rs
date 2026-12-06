@@ -20,12 +20,7 @@ impl BlockPlugin for Heading {
     fn render(&self, chrome: BlockChrome<'_>) -> Element {
         let level = chrome.block.attrs().number(LEVEL).unwrap_or(1);
 
-        Element::from(
-            chrome
-                .text
-                .font_size(font_size(level))
-                .font_weight(FontWeight::BOLD),
-        )
+        Element::from(chrome.text.font_size(font_size(level)).font_weight(FontWeight::BOLD))
     }
 }
 

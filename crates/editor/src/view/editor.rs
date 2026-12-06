@@ -18,6 +18,7 @@ use super::block::{BlockLayout, BlockView};
 pub struct Editor {
     editor: State<DocumentEditor>,
     registry: Registry,
+    layout: LayoutData,
     key: DiffKey,
 }
 
@@ -25,11 +26,9 @@ impl Editor {
     /// The block list for `editor`, drawing each block with the plugin the
     /// registry holds for its kind.
     pub fn new(editor: State<DocumentEditor>, registry: Registry) -> Self {
-        Self {
-            editor,
-            registry,
-            key: DiffKey::None,
-        }
+        let layout = LayoutData::default();
+
+        Self { editor, registry, layout, key: DiffKey::None }
     }
 }
 
@@ -38,6 +37,14 @@ impl KeyExt for Editor {
         &mut self.key
     }
 }
+
+impl LayoutExt for Editor {
+    fn layout_mut(&mut self) -> &mut LayoutData {
+        &mut self.layout
+    }
+}
+
+impl ContainerExt for Editor {}
 
 impl Component for Editor {
     fn render(&self) -> impl IntoElement {
@@ -48,32 +55,14 @@ impl Component for Editor {
 
         let blocks = {
             let state = editor.read();
-            state
-                .doc()
-                .blocks()
-                .iter()
-                .map(|block| (block.id(), block.kind()))
-                .collect::<Vec<_>>()
+            state.doc().blocks().iter().map(|block| (block.id(), block.kind())).collect::<Vec<_>>()
         };
 
-        ScrollView::new()
-            .width(Size::fill())
-            .height(Size::flex(1.))
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .spacing(2.)
-                    .children(blocks.into_iter().map(|(id, kind)| {
-                        BlockView::new(
-                            id,
-                            kind,
-                            editor,
-                            layouts.clone(),
-                            goal.clone(),
-                            plugins.clone(),
-                        )
-                    })),
-            )
+        rect().layout(self.layout.clone()).width(Size::fill()).spacing(2.).children(
+            blocks.into_iter().map(|(id, kind)| {
+                BlockView::new(id, kind, editor, layouts.clone(), goal.clone(), plugins.clone())
+            }),
+        )
     }
 
     fn render_key(&self) -> DiffKey {

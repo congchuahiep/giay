@@ -47,15 +47,7 @@ impl BlockView {
         goal_column: GoalColumn,
         plugins: Registry,
     ) -> Self {
-        Self {
-            id,
-            kind,
-            editor,
-            layouts,
-            goal_column,
-            plugins,
-            key: DiffKey::None,
-        }
+        Self { id, kind, editor, layouts, goal_column, plugins, key: DiffKey::None }
     }
 }
 
@@ -79,23 +71,18 @@ impl Component for BlockView {
         let (block, model_text, caret, highlights, preedit) = {
             let state = editor.read();
             let doc = state.doc();
-            let block = doc
-                .block(id)
-                .cloned()
-                .unwrap_or_else(|| Block::new(id, self.kind));
+            let block = doc.block(id).cloned().unwrap_or_else(|| Block::new(id, self.kind));
             let model_text = block.plain_text();
-            let caret = state
-                .caret_offset_in(id)
-                .map(|offset| grapheme_to_utf16(&model_text, offset));
+            let caret =
+                state.caret_offset_in(id).map(|offset| grapheme_to_utf16(&model_text, offset));
             let highlights = state.selection_range_in(id).map(|range| {
                 (
                     grapheme_to_utf16(&model_text, range.start),
                     grapheme_to_utf16(&model_text, range.end),
                 )
             });
-            let preedit = state
-                .preedit_in(id)
-                .map(|(offset, composing)| (offset, composing.to_string()));
+            let preedit =
+                state.preedit_in(id).map(|(offset, composing)| (offset, composing.to_string()));
 
             (block, model_text, caret, highlights, preedit)
         };
@@ -115,8 +102,6 @@ impl Component for BlockView {
         let theme = theme.read();
         let code_color = theme.color(ColorRole::SurfacePrimary);
         let text_color = theme.color(ColorRole::TextPrimary);
-        // A translucent selection so the text under it stays readable.
-        let highlight_color = (code_color.r(), code_color.g(), code_color.b(), 96);
 
         let width = holder
             .read()
@@ -125,13 +110,7 @@ impl Component for BlockView {
             .as_ref()
             .map(|inner| inner.paragraph.max_width())
             .unwrap_or(0.0);
-        self.layouts.set(
-            id,
-            BlockLayout {
-                holder: holder.read().clone(),
-                width,
-            },
-        );
+        self.layouts.set(id, BlockLayout { holder: holder.read().clone(), width });
         let caret = (focus() != Focus::Not).then_some(caret).flatten();
         let has_preedit = preedit.is_some();
 
@@ -151,13 +130,7 @@ impl Component for BlockView {
                 {
                     let mut state = editor.write();
                     state.set_dragging(true);
-                    state.place_caret(
-                        Point {
-                            block_id: id,
-                            index,
-                        },
-                        false,
-                    );
+                    state.place_caret(Point { block_id: id, index }, false);
                 }
                 a11y_id.request_focus();
             }
@@ -179,13 +152,7 @@ impl Component for BlockView {
                     event.element_location.y,
                     &text,
                 );
-                editor.write().place_caret(
-                    Point {
-                        block_id: id,
-                        index,
-                    },
-                    true,
-                );
+                editor.write().place_caret(Point { block_id: id, index }, true);
             }
         };
 
@@ -206,11 +173,8 @@ impl Component for BlockView {
                 let modifiers = event.modifiers;
                 let mut editor = editor;
                 let holder = holder.read();
-                let neighbour = |block: BlockId| {
-                    layouts
-                        .get(block)
-                        .map(|layout| (layout.holder, layout.width))
-                };
+                let neighbour =
+                    |block: BlockId| layouts.get(block).map(|layout| (layout.holder, layout.width));
                 let mut state = editor.write();
                 input::handle_key(
                     &mut state,
@@ -244,7 +208,7 @@ impl Component for BlockView {
             .color(text_color)
             .cursor(CursorIcon::Text)
             .cursor_color(text_color)
-            .highlight_color(highlight_color)
+            .highlight_color(theme.color(ColorRole::TextHighlight))
             .cursor_index(caret)
             .highlights(highlights.map(|range| vec![range]))
             .maybe(has_preedit, |element| {
@@ -255,13 +219,11 @@ impl Component for BlockView {
                     .span(Span::new(composing).text_decoration(TextDecoration::Underline))
                     .span(after.to_string())
             })
-            .maybe(!has_preedit, |element| {
-                element.spans_iter(
-                    block
-                        .runs()
-                        .iter()
-                        .map(|run| run_span(&run.text, run.marks, code_color)),
-                )
+            .maybe(!has_preedit, |element| match self.plugins.spans(&block, &theme) {
+                Some(spans) => element.spans_iter(spans.into_iter()),
+                None => element.spans_iter(
+                    block.runs().iter().map(|run| run_span(&run.text, run.marks, code_color)),
+                ),
             })
             .on_key_down(on_key_down)
             .on_ime_preedit(on_ime_preedit)
@@ -269,13 +231,7 @@ impl Component for BlockView {
             .on_mouse_move(on_mouse_move)
             .on_global_pointer_up(on_global_pointer_up);
 
-        let state = editor.read();
-        self.plugins.render(BlockChrome {
-            block: &block,
-            editor: &state,
-            theme: &theme,
-            text,
-        })
+        self.plugins.render(BlockChrome { block: &block, state: editor, theme: &theme, text })
     }
 
     fn render_key(&self) -> DiffKey {

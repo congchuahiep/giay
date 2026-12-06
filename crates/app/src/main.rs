@@ -9,6 +9,9 @@ use freya::{
 };
 use toolbar::Toolbar;
 
+use crate::theme::theme_for;
+mod theme;
+
 fn main() {
     launch(
         LaunchConfig::new().with_window(
@@ -17,11 +20,7 @@ fn main() {
                 let editor =
                     DocumentEditor::new(sample_document(), registry.schema(block_paragraph::KIND));
 
-                App {
-                    editor,
-                    registry,
-                    key: DiffKey::None,
-                }
+                App { editor, registry, key: DiffKey::None }
             })
             .with_title("Freya WYSIWYG")
             .with_transparency(true)
@@ -50,39 +49,65 @@ impl KeyExt for App {
 
 impl Component for App {
     fn render(&self) -> impl IntoElement {
-        let preferred_theme = Platform::get().current_window().preferred_theme;
-        let theme = use_init_theme(|| preferred_theme.peek().to_theme());
+        let window = Platform::get().current_window();
+        let preferred = window.preferred_theme;
+
+        let mut theme = use_init_theme(|| theme_for(*preferred.peek()));
 
         use_side_effect(move || {
-            let mut theme = theme;
-            theme.set(preferred_theme.read().to_theme());
+            let next = theme_for(*preferred.read());
+            if theme.peek().name != next.name {
+                *theme.write() = next;
+            }
         });
 
         // The editing state is built once, when the window mounts; the toolbar
         // and the block list share it.
         let editor = use_state(|| self.editor.clone());
-        let text_color = theme.read().color(ColorRole::TextPrimary);
+        let theme = theme.read();
+        let text_color = theme.color(ColorRole::TextPrimary);
 
         rect()
             .expanded()
+            .max_height(Size::Fill)
             .background(Color::TRANSPARENT)
             .color(text_color)
-            .content(Content::Flex)
-            .padding(Gaps::new_all(24.))
-            .spacing(12.)
-            .child(Toolbar::new(editor))
-            .child(Editor::new(editor, self.registry.clone()))
+            .padding(4.)
+            .child(
+                rect()
+                    .background(theme.color(ColorRole::Background))
+                    .rounded()
+                    .border(
+                        Border::new()
+                            .fill(theme.color(ColorRole::Border))
+                            .width(1.)
+                            .alignment(BorderAlignment::Inner),
+                    )
+                    .content(Content::Flex)
+                    .child(
+                        rect()
+                            .position(Position::new_absolute().top(0.))
+                            .layer(Layer::Overlay)
+                            .child(Toolbar::new(editor)),
+                    )
+                    .child(
+                        ScrollView::new()
+                            .width(Size::fill())
+                            .height(Size::flex(1.))
+                            .spacing(12.)
+                            .child(
+                                Editor::new(editor, self.registry.clone())
+                                    .padding(24.)
+                                    .margin(Gaps::new(24., 0., 0., 0.)),
+                            ),
+                    ),
+            )
     }
 }
 
 /// The plugins the editor runs with.
 fn registry() -> Registry {
-    Registry::new(vec![
-        Box::new(Paragraph),
-        Box::new(Heading),
-        Box::new(List),
-        Box::new(Code),
-    ])
+    Registry::new(vec![Box::new(Paragraph), Box::new(Heading), Box::new(List), Box::new(Code)])
 }
 
 fn sample_document() -> Document {
@@ -104,7 +129,187 @@ fn sample_document() -> Document {
         ),
         (
             block_code::KIND,
+            BlockAttrs::from_text(block_code::LANGUAGE, "rust"),
+            "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
+        ),
+        (
+            block_list::KIND,
             BlockAttrs::default(),
+            "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "Enter splits a block, Backspace at the start merges it back".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::from_flag(LIST_ORDERED, true),
+            "Headings and lists are block kinds".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::from_flag(LIST_ORDERED, true),
+            "The toolbar acts on the block you edited last".to_string(),
+        ),
+        (
+            block_heading::KIND,
+            BlockAttrs::from_number(HEADING_LEVEL, 1),
+            "Freya WYSIWYG".to_string(),
+        ),
+        (
+            block_paragraph::KIND,
+            BlockAttrs::default(),
+            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
+        ),
+        (
+            block_heading::KIND,
+            BlockAttrs::from_number(HEADING_LEVEL, 2),
+            "Try it".to_string(),
+        ),
+        (
+            block_code::KIND,
+            BlockAttrs::from_text(block_code::LANGUAGE, "rust"),
+            "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "Enter splits a block, Backspace at the start merges it back".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::from_flag(LIST_ORDERED, true),
+            "Headings and lists are block kinds".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::from_flag(LIST_ORDERED, true),
+            "The toolbar acts on the block you edited last".to_string(),
+        ),
+        (
+            block_heading::KIND,
+            BlockAttrs::from_number(HEADING_LEVEL, 1),
+            "Freya WYSIWYG".to_string(),
+        ),
+        (
+            block_paragraph::KIND,
+            BlockAttrs::default(),
+            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
+        ),
+        (
+            block_heading::KIND,
+            BlockAttrs::from_number(HEADING_LEVEL, 2),
+            "Try it".to_string(),
+        ),
+        (
+            block_code::KIND,
+            BlockAttrs::from_text(block_code::LANGUAGE, "rust"),
+            "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "Enter splits a block, Backspace at the start merges it back".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::from_flag(LIST_ORDERED, true),
+            "Headings and lists are block kinds".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::from_flag(LIST_ORDERED, true),
+            "The toolbar acts on the block you edited last".to_string(),
+        ),
+        (
+            block_heading::KIND,
+            BlockAttrs::from_number(HEADING_LEVEL, 1),
+            "Freya WYSIWYG".to_string(),
+        ),
+        (
+            block_paragraph::KIND,
+            BlockAttrs::default(),
+            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
+        ),
+        (
+            block_heading::KIND,
+            BlockAttrs::from_number(HEADING_LEVEL, 2),
+            "Try it".to_string(),
+        ),
+        (
+            block_code::KIND,
+            BlockAttrs::from_text(block_code::LANGUAGE, "rust"),
+            "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "Enter splits a block, Backspace at the start merges it back".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::default(),
+            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::from_flag(LIST_ORDERED, true),
+            "Headings and lists are block kinds".to_string(),
+        ),
+        (
+            block_list::KIND,
+            BlockAttrs::from_flag(LIST_ORDERED, true),
+            "The toolbar acts on the block you edited last".to_string(),
+        ),
+        (
+            block_heading::KIND,
+            BlockAttrs::from_number(HEADING_LEVEL, 1),
+            "Freya WYSIWYG".to_string(),
+        ),
+        (
+            block_paragraph::KIND,
+            BlockAttrs::default(),
+            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
+        ),
+        (
+            block_heading::KIND,
+            BlockAttrs::from_number(HEADING_LEVEL, 2),
+            "Try it".to_string(),
+        ),
+        (
+            block_code::KIND,
+            BlockAttrs::from_text(block_code::LANGUAGE, "rust"),
             "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
         ),
         (

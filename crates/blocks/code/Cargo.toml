@@ -7,3 +7,6 @@ publish = false
 [dependencies]
 editor = { path = "../../editor" }
 freya.workspace = true
+tree-sitter = "0.26"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"

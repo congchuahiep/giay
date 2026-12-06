@@ -18,9 +18,8 @@ pub(crate) fn hit_test(
         return GraphemeOffset::ZERO;
     };
 
-    let index = inner
-        .paragraph
-        .cursor_index_at_point((x * inner.scale_factor, y * inner.scale_factor));
+    let index =
+        inner.paragraph.cursor_index_at_point((x * inner.scale_factor, y * inner.scale_factor));
 
     utf16_to_grapheme(text, index)
 }

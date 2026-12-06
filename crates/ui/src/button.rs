@@ -15,10 +15,7 @@ pub trait PressScaleExt: Sized {
 
 impl PressScaleExt for Button {
     fn press_scale(self) -> PressScale {
-        PressScale {
-            inner: self,
-            scale: DEFAULT_PRESS_SCALE,
-        }
+        PressScale { inner: self, scale: DEFAULT_PRESS_SCALE }
     }
 }
 
@@ -36,11 +33,7 @@ impl Component for PressScale {
         let target = self.scale;
 
         let scale = use_animation_transition(pressing, move |from: bool, to: bool| {
-            AnimNum::new(
-                if from { target } else { 1.0 },
-                if to { target } else { 1.0 },
-            )
-            .time(120)
+            AnimNum::new(if from { target } else { 1.0 }, if to { target } else { 1.0 }).time(120)
         });
 
         let on_pointer_down = move |_: Event<PointerEventData>| {

@@ -14,8 +14,8 @@ use crate::model::{Block, BlockRule, BlockType, Schema};
 pub struct BlockChrome<'a> {
     /// The block being drawn.
     pub block: &'a Block,
-    /// The editor the block belongs to.
-    pub editor: &'a DocumentEditor,
+    /// The editing state the block belongs to.
+    pub state: State<DocumentEditor>,
     /// The theme the block is drawn with.
     pub theme: &'a Theme,
     /// The paragraph, with the caret, the selection and the input handlers already set.
@@ -41,6 +41,13 @@ pub trait BlockPlugin {
     /// The rule the editor keeps for this kind.
     fn rule(&self) -> BlockRule {
         BlockRule::default()
+    }
+
+    /// The spans a block's text is drawn with, or `None` to draw one span per
+    /// run. The spans must cover the block's text exactly, or the caret and the
+    /// selection land on the wrong characters.
+    fn spans(&self, _block: &Block, _theme: &Theme) -> Option<Vec<Span<'static>>> {
+        None
     }
 }
 
@@ -75,14 +82,17 @@ impl Registry {
 
         schema
     }
+
+    /// The spans the plugin of `block` draws it with, or `None` for the default
+    /// spans built from the runs.
+    pub fn spans(&self, block: &Block, theme: &Theme) -> Option<Vec<Span<'static>>> {
+        self.plugin(block.kind())?.spans(block, theme)
+    }
 }
 
 impl Registry {
     fn plugin(&self, kind: BlockType) -> Option<&dyn BlockPlugin> {
-        self.0
-            .iter()
-            .map(|plugin| plugin.as_ref())
-            .find(|plugin| plugin.kind() == kind)
+        self.0.iter().map(|plugin| plugin.as_ref()).find(|plugin| plugin.kind() == kind)
     }
 }
 
@@ -121,9 +131,7 @@ mod tests {
         }
 
         fn rule(&self) -> BlockRule {
-            BlockRule {
-                is_continuation: true,
-            }
+            BlockRule { is_continuation: true }
         }
     }
 
@@ -133,10 +141,7 @@ mod tests {
 
         let schema = registry.schema(TEXT);
 
-        assert_eq!(
-            schema.continuation(BlockType::new("list")),
-            BlockType::new("list")
-        );
+        assert_eq!(schema.continuation(BlockType::new("list")), BlockType::new("list"));
     }
 
     #[test]

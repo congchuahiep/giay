@@ -22,10 +22,7 @@ pub struct Schema {
 
 impl Schema {
     pub fn new(default_kind: BlockType) -> Self {
-        Self {
-            default_kind,
-            rules: BTreeMap::new(),
-        }
+        Self { default_kind, rules: BTreeMap::new() }
     }
 }
 
@@ -71,12 +68,7 @@ mod tests {
     #[test]
     fn a_continuation_rule_keeps_the_kind() {
         let mut schema = Schema::new(TEXT);
-        schema.insert(
-            list(),
-            BlockRule {
-                is_continuation: true,
-            },
-        );
+        schema.insert(list(), BlockRule { is_continuation: true });
 
         assert_eq!(schema.continuation(list()), list());
     }

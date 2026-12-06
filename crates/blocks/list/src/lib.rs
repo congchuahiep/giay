@@ -21,6 +21,8 @@ impl BlockPlugin for List {
     }
 
     fn render(&self, chrome: BlockChrome<'_>) -> Element {
+        let marker = marker(&chrome.state.read(), chrome.block);
+
         Element::from(
             rect()
                 .horizontal()
@@ -29,34 +31,25 @@ impl BlockPlugin for List {
                 .cross_align(Alignment::Start)
                 .padding(Gaps::new(2., 0., 2., 0.))
                 .child(
-                    rect()
-                        .width(Size::px(INDENT_WIDTH))
-                        .main_align(Alignment::End)
-                        .child(
-                            label()
-                                .color(chrome.theme.color(ColorRole::TextSecondary))
-                                .font_size(16.)
-                                .text(marker(chrome.editor, chrome.block)),
-                        ),
+                    rect().width(Size::px(INDENT_WIDTH)).main_align(Alignment::End).child(
+                        label()
+                            .color(chrome.theme.color(ColorRole::TextSecondary))
+                            .font_size(16.)
+                            .text(marker),
+                    ),
                 )
                 .child(chrome.text),
         )
     }
 
     fn rule(&self) -> BlockRule {
-        BlockRule {
-            is_continuation: true,
-        }
+        BlockRule { is_continuation: true }
     }
 }
 
 /// The text drawn in the marker column: a bullet, or the item's number.
 fn marker(editor: &DocumentEditor, block: &Block) -> String {
-    if is_ordered(block) {
-        format!("{}.", number(editor, block))
-    } else {
-        "•".to_string()
-    }
+    if is_ordered(block) { format!("{}.", number(editor, block)) } else { "•".to_string() }
 }
 
 /// The number `block` shows, counted back over the ordered items above it.
@@ -66,11 +59,7 @@ fn number(editor: &DocumentEditor, block: &Block) -> usize {
         return 1;
     };
 
-    doc.blocks()[..=index]
-        .iter()
-        .rev()
-        .take_while(|block| is_ordered(block))
-        .count()
+    doc.blocks()[..=index].iter().rev().take_while(|block| is_ordered(block)).count()
 }
 
 /// Whether `block` is an ordered item of this kind.
@@ -86,9 +75,7 @@ mod tests {
     fn editor(blocks: &[(BlockType, BlockAttrs, &str)]) -> DocumentEditor {
         DocumentEditor::new(
             Document::from_blocks(
-                blocks
-                    .iter()
-                    .map(|(kind, attrs, text)| (*kind, attrs.clone(), text.to_string())),
+                blocks.iter().map(|(kind, attrs, text)| (*kind, attrs.clone(), text.to_string())),
             ),
             Schema::new(KIND),
         )
