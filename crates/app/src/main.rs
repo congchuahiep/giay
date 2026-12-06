@@ -86,8 +86,11 @@ impl Component for App {
                     .content(Content::Flex)
                     .child(
                         rect()
-                            .position(Position::new_absolute().top(0.))
+                            .position(Position::new_absolute().bottom(16.))
                             .layer(Layer::Overlay)
+                            .width(Size::fill())
+                            .horizontal()
+                            .main_align(Alignment::Center)
                             .child(Toolbar::new(editor)),
                     )
                     .child(
@@ -98,7 +101,7 @@ impl Component for App {
                             .child(
                                 Editor::new(editor, self.registry.clone())
                                     .padding(24.)
-                                    .margin(Gaps::new(24., 0., 0., 0.)),
+                                    .margin(Gaps::new(0., 0., 88., 0.)),
                             ),
                     ),
             )

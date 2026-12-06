@@ -31,9 +31,14 @@ impl Component for Toolbar {
         let editor = self.editor;
         let theme = use_theme();
         let marks = editor.read().marks_at_selection();
-        let (text_color, muted_color) = {
+        let (text_color, muted_color, background, border) = {
             let theme = theme.read();
-            (theme.color(ColorRole::TextPrimary), theme.color(ColorRole::TextSecondary))
+            (
+                theme.color(ColorRole::TextPrimary),
+                theme.color(ColorRole::TextSecondary),
+                theme.color(ColorRole::Background),
+                theme.color(ColorRole::Border),
+            )
         };
 
         let block_buttons = [
@@ -48,8 +53,12 @@ impl Component for Toolbar {
 
         rect()
             .horizontal()
-            .width(Size::fill())
             .spacing(6.)
+            .padding(Gaps::new(8., 10., 8., 10.))
+            .background(background)
+            .corner_radius(12.)
+            .border(Border::new().fill(border).width(1.).alignment(BorderAlignment::Inner))
+            .shadow(Shadow::new().y(6.).blur(18.).color((0, 0, 0, 0.25)))
             .children(block_buttons.into_iter().map(|(label, kind, attrs)| {
                 let mut editor = editor;
                 Button::new()

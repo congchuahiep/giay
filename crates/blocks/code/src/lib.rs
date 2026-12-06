@@ -59,34 +59,25 @@ impl BlockPlugin for Code {
 
     fn render(&self, chrome: BlockChrome<'_>) -> Element {
         let surface: Color = chrome.theme.color(ColorRole::SurfacePrimary);
-        let muted = chrome.theme.color(ColorRole::TextSecondary);
         let id = chrome.block.id();
         let active = chrome.block.attrs().text(LANGUAGE).unwrap_or("");
         let state = chrome.state;
 
-        let picker =
-            rect().horizontal().spacing(6.).children(lang::NAMES.iter().copied().map(|name| {
+        let picker = Select::new().selected_item(active.to_string()).children(
+            lang::NAMES.iter().copied().map(|name| {
                 let mut state = state;
                 let next = chrome.block.attrs().clone().with_text(LANGUAGE, name);
 
-                Button::new()
+                MenuItem::new()
+                    .selected(name == active)
                     .on_press(move |_: Event<PressEventData>| {
                         let mut editor = state.write();
                         editor.set_block_attrs(id, next.clone());
                         editor.refocus();
                     })
-                    .child(
-                        label()
-                            .font_size(12.)
-                            .color(muted)
-                            .font_weight(if name == active {
-                                FontWeight::BOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text(name),
-                    )
-            }));
+                    .child(name)
+            }),
+        );
 
         Element::from(
             rect()

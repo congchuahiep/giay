@@ -20,16 +20,31 @@ impl BlockPlugin for Heading {
     fn render(&self, chrome: BlockChrome<'_>) -> Element {
         let level = chrome.block.attrs().number(LEVEL).unwrap_or(1);
 
-        Element::from(chrome.text.font_size(font_size(level)).font_weight(FontWeight::BOLD))
+        Element::from(
+            chrome
+                .text
+                .font_size(font_size(level))
+                .font_weight(FontWeight::BOLD)
+                .margin(margin(level)),
+        )
+    }
+}
+
+fn margin(level: i64) -> Gaps {
+    match level {
+        1 => Gaps::new(24., 0., 4., 0.),
+        2 => Gaps::new(16., 0., 4., 0.),
+        3 => Gaps::new(8., 0., 4., 0.),
+        _ => Gaps::new(4., 0., 2., 0.),
     }
 }
 
 /// The font size a heading of `level` is drawn at.
 fn font_size(level: i64) -> f32 {
     match level {
-        1 => 30.0,
-        2 => 24.0,
-        3 => 19.0,
+        1 => 36.0,
+        2 => 28.0,
+        3 => 20.0,
         _ => 16.0,
     }
 }
@@ -40,9 +55,9 @@ mod tests {
 
     #[test]
     fn the_level_picks_the_font_size() {
-        assert_eq!(font_size(1), 30.0);
-        assert_eq!(font_size(2), 24.0);
-        assert_eq!(font_size(3), 19.0);
+        assert_eq!(font_size(1), 36.0);
+        assert_eq!(font_size(2), 28.0);
+        assert_eq!(font_size(3), 20.0);
         assert_eq!(font_size(9), 16.0);
     }
 }
