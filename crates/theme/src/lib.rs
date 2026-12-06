@@ -1,3 +1,6 @@
+//! The editor theme: every color the window and its blocks are drawn with.
+
+use block_code::CodeColor;
 use freya::components::{
     ColorRole, Theme, dark_theme as freya_dark_theme, light_theme as freya_light_theme,
 };
@@ -77,25 +80,66 @@ pub const DARK_COLORS: &[(ColorRole, Color)] = &[
     (ColorRole::Shadow, Color::from_af32rgb(0.5, 0, 0, 0)),
 ];
 
-fn apply_palette(mut theme: Theme, name: &'static str, palette: &[(ColorRole, Color)]) -> Theme {
-    theme.name = name;
+/// The code block colors for a light surface.
+pub const LIGHT_CODE: &[(CodeColor, Color)] = &[
+    (CodeColor::Background, Color::from_rgb(255, 255, 255)),
+    (CodeColor::Keyword, Color::from_rgb(0xCF, 0x22, 0x2E)),
+    (CodeColor::String, Color::from_rgb(0x0A, 0x30, 0x69)),
+    (CodeColor::Comment, Color::from_rgb(0x6E, 0x77, 0x81)),
+    (CodeColor::Number, Color::from_rgb(0x05, 0x50, 0xAE)),
+    (CodeColor::Function, Color::from_rgb(0x82, 0x50, 0xDF)),
+    (CodeColor::Type, Color::from_rgb(0x95, 0x38, 0x00)),
+];
+
+/// The code block colors for a dark surface.
+pub const DARK_CODE: &[(CodeColor, Color)] = &[
+    (CodeColor::Background, Color::from_rgb(22, 27, 34)),
+    (CodeColor::Keyword, Color::from_rgb(0xFF, 0x7B, 0x72)),
+    (CodeColor::String, Color::from_rgb(0xA5, 0xD6, 0xFF)),
+    (CodeColor::Comment, Color::from_rgb(0x8B, 0x94, 0x9E)),
+    (CodeColor::Number, Color::from_rgb(0x79, 0xC0, 0xFF)),
+    (CodeColor::Function, Color::from_rgb(0xD2, 0xA8, 0xFF)),
+    (CodeColor::Type, Color::from_rgb(0xFF, 0xA6, 0x57)),
+];
+
+/// The theme `preference` asks for.
+pub fn theme_for(preference: PreferredTheme) -> Theme {
+    match preference {
+        PreferredTheme::Light => {
+            apply_code(apply_palette(freya_light_theme(), "light", LIGHT_COLORS), LIGHT_CODE)
+        }
+        PreferredTheme::Dark => {
+            apply_code(apply_palette(freya_dark_theme(), "dark", DARK_COLORS), DARK_CODE)
+        }
+    }
+}
+
+/// Provide the theme the window asks for, and follow the platform preference.
+pub fn use_window_theme() -> State<Theme> {
+    let preferred = Platform::get().current_window().preferred_theme;
+    let mut theme = use_init_theme(|| theme_for(*preferred.peek()));
+
+    use_side_effect(move || {
+        let next = theme_for(*preferred.read());
+        if theme.peek().name != next.name {
+            *theme.write() = next;
+        }
+    });
+
+    theme
+}
+
+fn apply_code(mut theme: Theme, palette: &[(CodeColor, Color)]) -> Theme {
     for &(role, color) in palette {
         theme.set_var(role.key(), color);
     }
     theme
 }
 
-fn light_theme() -> Theme {
-    apply_palette(freya_light_theme(), "light", LIGHT_COLORS)
-}
-
-fn dark_theme() -> Theme {
-    apply_palette(freya_dark_theme(), "dark", DARK_COLORS)
-}
-
-pub fn theme_for(pref: PreferredTheme) -> Theme {
-    match pref {
-        PreferredTheme::Light => light_theme(),
-        PreferredTheme::Dark => dark_theme(),
+fn apply_palette(mut theme: Theme, name: &'static str, palette: &[(ColorRole, Color)]) -> Theme {
+    theme.name = name;
+    for &(role, color) in palette {
+        theme.set_var(role.key(), color);
     }
+    theme
 }

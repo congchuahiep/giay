@@ -1,12 +1,11 @@
-//! The grammars a code block is highlighted with, and the colors they use.
+//! The grammars a code block is highlighted with.
 
 use std::cell::RefCell;
 
 use freya::prelude::*;
 use tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator};
 
-mod rust;
-mod typescript;
+use crate::theme::{self, CodeColor};
 
 /// The languages the picker offers, in order.
 pub(super) const NAMES: &[&str] = &["rust", "typescript"];
@@ -17,11 +16,25 @@ pub(super) struct Syntax {
     pub highlights: &'static str,
 }
 
+pub fn rust_syntax() -> Syntax {
+    Syntax {
+        language: tree_sitter_rust::LANGUAGE.into(),
+        highlights: tree_sitter_rust::HIGHLIGHTS_QUERY,
+    }
+}
+
+/// The TypeScript grammar and its highlight query.
+pub fn typescript_syntax() -> Syntax {
+    Syntax {
+        language: tree_sitter_typescript::LANGUAGE_TSX.into(),
+        highlights: tree_sitter_typescript::HIGHLIGHTS_QUERY,
+    }
+}
+
 /// The spans `text` is drawn with when it is written in `language`, or `None`
 /// when no grammar covers it.
-pub(super) fn spans(language: &str, text: &str, theme: &Theme) -> Option<Vec<Span<'static>>> {
+pub(super) fn spans(language: &str, text: &str, editor: &Theme) -> Option<Vec<Span<'static>>> {
     let name = canonical(language)?;
-    let palette = Palette::of(theme);
 
     HIGHLIGHTERS.with(|highlighter| {
         let mut highlighter = highlighter.borrow_mut();
@@ -31,7 +44,7 @@ pub(super) fn spans(language: &str, text: &str, theme: &Theme) -> Option<Vec<Spa
         }
 
         let (_, highlighter) = highlighter.iter_mut().find(|(key, _)| *key == name)?;
-        Some(highlighter.spans(text, &palette))
+        Some(highlighter.spans(text, |capture| color_of(capture, editor)))
     })
 }
 
@@ -49,8 +62,8 @@ fn canonical(language: &str) -> Option<&'static str> {
 /// The syntax the `name` language is highlighted with.
 fn syntax(name: &str) -> Option<Syntax> {
     match name {
-        "rust" => Some(rust::syntax()),
-        "typescript" => Some(typescript::syntax()),
+        "rust" => Some(rust_syntax()),
+        "typescript" => Some(typescript_syntax()),
         _ => None,
     }
 }
@@ -73,7 +86,7 @@ impl Highlighter {
 
 impl Highlighter {
     /// `text` split into the spans its captures cover, covering it exactly.
-    fn spans(&mut self, text: &str, palette: &Palette) -> Vec<Span<'static>> {
+    fn spans(&mut self, text: &str, color: impl Fn(&str) -> Option<Color>) -> Vec<Span<'static>> {
         let Some(tree) = self.parser.parse(text, None) else {
             return vec![Span::new(text.to_string())];
         };
@@ -88,7 +101,7 @@ impl Highlighter {
             captures.get()
         } {
             let capture = matched.captures[*index];
-            let Some(color) = color_of(names[capture.index as usize], palette) else {
+            let Some(color) = color(names[capture.index as usize]) else {
                 continue;
             };
 
@@ -127,72 +140,27 @@ fn spans_of(text: &str, colors: &[Option<Color>]) -> Vec<Span<'static>> {
     spans
 }
 
-/// The color the capture `name` is drawn with, when the palette covers it.
-fn color_of(name: &str, palette: &Palette) -> Option<Color> {
-    match name.split('.').next().unwrap_or(name) {
-        "keyword" => Some(palette.keyword),
-        "string" => Some(palette.string),
-        "comment" => Some(palette.comment),
-        "number" | "constant" => Some(palette.number),
-        "function" => Some(palette.function),
-        "type" | "constructor" => Some(palette.kind),
+/// The color the capture `capture` is drawn with, if the theme has one.
+fn color_of(capture: &str, theme: &Theme) -> Option<Color> {
+    role_of(capture).and_then(|role| theme::color(theme, role))
+}
+
+/// The slot a capture name belongs to.
+fn role_of(capture: &str) -> Option<CodeColor> {
+    match capture.split('.').next().unwrap_or(capture) {
+        "keyword" => Some(CodeColor::Keyword),
+        "string" => Some(CodeColor::String),
+        "comment" => Some(CodeColor::Comment),
+        "number" | "constant" => Some(CodeColor::Number),
+        "function" => Some(CodeColor::Function),
+        "type" | "constructor" => Some(CodeColor::Type),
         _ => None,
     }
-}
-
-/// The GitHub colors a capture is drawn with.
-struct Palette {
-    keyword: Color,
-    string: Color,
-    comment: Color,
-    number: Color,
-    function: Color,
-    kind: Color,
-}
-
-impl Palette {
-    fn of(theme: &Theme) -> Self {
-        if is_light(theme.color(ColorRole::TextPrimary)) {
-            Self {
-                keyword: Color::from_argb(255, 0xCF, 0x22, 0x2E),
-                string: Color::from_argb(255, 0x0A, 0x30, 0x69),
-                comment: Color::from_argb(255, 0x6E, 0x77, 0x81),
-                number: Color::from_argb(255, 0x05, 0x50, 0xAE),
-                function: Color::from_argb(255, 0x82, 0x50, 0xDF),
-                kind: Color::from_argb(255, 0x95, 0x38, 0x00),
-            }
-        } else {
-            Self {
-                keyword: Color::from_argb(255, 0xFF, 0x7B, 0x72),
-                string: Color::from_argb(255, 0xA5, 0xD6, 0xFF),
-                comment: Color::from_argb(255, 0x8B, 0x94, 0x9E),
-                number: Color::from_argb(255, 0x79, 0xC0, 0xFF),
-                function: Color::from_argb(255, 0xD2, 0xA8, 0xFF),
-                kind: Color::from_argb(255, 0xFF, 0xA6, 0x57),
-            }
-        }
-    }
-}
-
-/// Whether `color` is closer to white than to black.
-fn is_light(color: Color) -> bool {
-    u16::from(color.r()) + u16::from(color.g()) + u16::from(color.b()) > 3 * 128
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn palette() -> Palette {
-        Palette {
-            keyword: Color::from_argb(255, 1, 0, 0),
-            string: Color::from_argb(255, 2, 0, 0),
-            comment: Color::from_argb(255, 3, 0, 0),
-            number: Color::from_argb(255, 4, 0, 0),
-            function: Color::from_argb(255, 5, 0, 0),
-            kind: Color::from_argb(255, 6, 0, 0),
-        }
-    }
 
     fn highlighter(name: &str) -> Highlighter {
         Highlighter::new(syntax(name).expect("a grammar for every name in NAMES"))
@@ -207,26 +175,24 @@ mod tests {
     fn rust_highlights_cover_the_text() {
         let text = "// hi\nfn main() { let s = \"a\"; }\n";
 
-        assert_eq!(covered(&highlighter("rust").spans(text, &palette())), text);
+        assert_eq!(covered(&highlighter("rust").spans(text, |_| None)), text);
     }
 
     #[test]
     fn typescript_highlights_cover_the_text() {
         let text = "const x: number = 1;\nfunction f(a: string): void {}\n";
 
-        assert_eq!(covered(&highlighter("typescript").spans(text, &palette())), text);
+        assert_eq!(covered(&highlighter("typescript").spans(text, |_| None)), text);
     }
 
     #[test]
-    fn a_capture_name_picks_its_family_color() {
-        let palette = palette();
-
-        assert_eq!(color_of("keyword", &palette), Some(palette.keyword));
-        assert_eq!(color_of("string.escape", &palette), Some(palette.string));
-        assert_eq!(color_of("comment.documentation", &palette), Some(palette.comment));
-        assert_eq!(color_of("constant.builtin", &palette), Some(palette.number));
-        assert_eq!(color_of("type.builtin", &palette), Some(palette.kind));
-        assert_eq!(color_of("variable.parameter", &palette), None);
+    fn a_capture_name_picks_its_slot() {
+        assert_eq!(role_of("keyword"), Some(CodeColor::Keyword));
+        assert_eq!(role_of("string.escape"), Some(CodeColor::String));
+        assert_eq!(role_of("comment.documentation"), Some(CodeColor::Comment));
+        assert_eq!(role_of("constant.builtin"), Some(CodeColor::Number));
+        assert_eq!(role_of("type.builtin"), Some(CodeColor::Type));
+        assert_eq!(role_of("variable.parameter"), None);
     }
 
     #[test]

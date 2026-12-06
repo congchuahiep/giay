@@ -211,6 +211,7 @@ dependencies = [
  "block-paragraph",
  "editor",
  "freya",
+ "theme",
  "toolbar",
  "ui",
 ]
@@ -4050,6 +4051,14 @@ dependencies = [
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "theme"
+version = "0.1.0"
+dependencies = [
+ "block-code",
+ "freya",
 ]
 
 [[package]]

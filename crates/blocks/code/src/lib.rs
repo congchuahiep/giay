@@ -2,6 +2,9 @@
 //! and a language picker, where Enter and Tab write inside the block.
 
 mod lang;
+mod theme;
+
+pub use theme::CodeColor;
 
 use editor::{
     Block, BlockChrome, BlockPlugin, BlockType, DocumentEditor, Key, Modifiers, NamedKey,
@@ -58,7 +61,8 @@ impl BlockPlugin for Code {
     }
 
     fn render(&self, chrome: BlockChrome<'_>) -> Element {
-        let surface: Color = chrome.theme.color(ColorRole::SurfacePrimary);
+        let surface: Color = theme::color(chrome.theme, CodeColor::Background)
+            .unwrap_or_else(|| chrome.theme.color(ColorRole::SurfacePrimary));
         let id = chrome.block.id();
         let active = chrome.block.attrs().text(LANGUAGE).unwrap_or("");
         let state = chrome.state;
@@ -82,17 +86,22 @@ impl BlockPlugin for Code {
         Element::from(
             rect()
                 .width(Size::fill())
-                .padding(Gaps::new_all(12.))
+                .padding(Gaps::new(32., 20., 32., 20.))
                 .background(surface)
                 .corner_radius(8.)
                 .spacing(8.)
-                .child(picker)
+                .border(Border::new().fill(chrome.theme.color(ColorRole::Border)).width(1.))
+                .child(
+                    rect().position(Position::new_absolute().top(-28.).right(-16.)).child(picker),
+                )
                 .child(chrome.text.font_size(15.).font_family(FONT_FAMILY)),
         )
     }
 
     fn spans(&self, block: &Block, theme: &Theme) -> Option<Vec<Span<'static>>> {
-        lang::spans(block.attrs().text(LANGUAGE)?, &block.plain_text(), theme)
+        let language = block.attrs().text(LANGUAGE)?;
+
+        lang::spans(language, &block.plain_text(), theme)
     }
 }
 

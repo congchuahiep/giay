@@ -7,10 +7,8 @@ use freya::{
     prelude::*,
     winit::platform::windows::{BackdropType, WindowExtWindows},
 };
+use theme::use_window_theme;
 use toolbar::Toolbar;
-
-use crate::theme::theme_for;
-mod theme;
 
 fn main() {
     launch(
@@ -49,17 +47,7 @@ impl KeyExt for App {
 
 impl Component for App {
     fn render(&self) -> impl IntoElement {
-        let window = Platform::get().current_window();
-        let preferred = window.preferred_theme;
-
-        let mut theme = use_init_theme(|| theme_for(*preferred.peek()));
-
-        use_side_effect(move || {
-            let next = theme_for(*preferred.read());
-            if theme.peek().name != next.name {
-                *theme.write() = next;
-            }
-        });
+        let theme = use_window_theme();
 
         // The editing state is built once, when the window mounts; the toolbar
         // and the block list share it.
@@ -72,7 +60,7 @@ impl Component for App {
             .max_height(Size::Fill)
             .background(Color::TRANSPARENT)
             .color(text_color)
-            .padding(4.)
+            .padding(5.)
             .child(
                 rect()
                     .background(theme.color(ColorRole::Background))
@@ -81,8 +69,9 @@ impl Component for App {
                         Border::new()
                             .fill(theme.color(ColorRole::Border))
                             .width(1.)
-                            .alignment(BorderAlignment::Inner),
+                            .alignment(BorderAlignment::Outer),
                     )
+                    .overflow(Overflow::Clip)
                     .content(Content::Flex)
                     .child(
                         rect()

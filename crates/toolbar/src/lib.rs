@@ -54,9 +54,10 @@ impl Component for Toolbar {
         rect()
             .horizontal()
             .spacing(6.)
-            .padding(Gaps::new(8., 10., 8., 10.))
+            .padding(Gaps::new_all(6.))
             .background(background)
-            .corner_radius(12.)
+            .backdrop_blur(32.)
+            .corner_radius(8.)
             .border(Border::new().fill(border).width(1.).alignment(BorderAlignment::Inner))
             .shadow(Shadow::new().y(6.).blur(18.).color((0, 0, 0, 0.25)))
             .children(block_buttons.into_iter().map(|(label, kind, attrs)| {

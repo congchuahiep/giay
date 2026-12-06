@@ -11,6 +11,7 @@ block-list = { path = "../blocks/list" }
 block-paragraph = { path = "../blocks/paragraph" }
 editor = { path = "../editor" }
 freya.workspace = true
+theme = { path = "../theme" }
 toolbar = { path = "../toolbar" }
 ui = { path = "../ui" }
 

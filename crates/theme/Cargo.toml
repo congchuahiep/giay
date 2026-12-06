@@ -1,0 +1,9 @@
+[package]
+name = "theme"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+block-code = { path = "../blocks/code" }
+freya.workspace = true
