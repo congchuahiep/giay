@@ -1,6 +1,6 @@
 //! The list block kind.
 
-use editor::{Block, BlockChrome, BlockPlugin, BlockRule, BlockType, DocumentEditor};
+use editor::{Block, BlockChrome, BlockPlugin, BlockRule, BlockType, Editor, Plugin};
 use freya::prelude::*;
 
 /// The kind of a list item.
@@ -14,6 +14,12 @@ const INDENT_WIDTH: f32 = 28.0;
 
 /// A list item: text with a marker, numbered when it is ordered.
 pub struct List;
+
+impl Plugin for List {
+    fn block(&self) -> Option<&dyn BlockPlugin> {
+        Some(self)
+    }
+}
 
 impl BlockPlugin for List {
     fn kind(&self) -> BlockType {
@@ -43,19 +49,19 @@ impl BlockPlugin for List {
     }
 
     fn rule(&self) -> BlockRule {
-        BlockRule { is_continuation: true }
+        BlockRule { is_continuation: true, ..BlockRule::default() }
     }
 }
 
 /// The text drawn in the marker column: a bullet, or the item's number.
-fn marker(editor: &DocumentEditor, block: &Block) -> String {
+fn marker(editor: &Editor, block: &Block) -> String {
     if is_ordered(block) { format!("{}.", number(editor, block)) } else { "•".to_string() }
 }
 
 /// The number `block` shows, counted back over the ordered items above it.
-fn number(editor: &DocumentEditor, block: &Block) -> usize {
-    let doc = editor.doc();
-    let Some(index) = doc.index_of(block.id()) else {
+fn number(editor: &Editor, block: &Block) -> usize {
+    let doc = editor.document();
+    let Some(index) = doc.block_index(block.id()) else {
         return 1;
     };
 
@@ -72,8 +78,8 @@ mod tests {
     use super::*;
     use editor::{BlockAttrs, Document, Schema};
 
-    fn editor(blocks: &[(BlockType, BlockAttrs, &str)]) -> DocumentEditor {
-        DocumentEditor::new(
+    fn editor(blocks: &[(BlockType, BlockAttrs, &str)]) -> Editor {
+        Editor::new(
             Document::from_blocks(
                 blocks.iter().map(|(kind, attrs, text)| (*kind, attrs.clone(), text.to_string())),
             ),
@@ -88,7 +94,7 @@ mod tests {
     #[test]
     fn a_bulleted_item_gets_a_bullet() {
         let editor = editor(&[(KIND, ordered(false), "one")]);
-        let block = editor.doc().blocks()[0].clone();
+        let block = editor.document().blocks()[0].clone();
 
         assert_eq!(marker(&editor, &block), "•");
     }
@@ -102,7 +108,7 @@ mod tests {
             (KIND, ordered(true), "one again"),
         ]);
 
-        let marker = |index: usize| marker(&editor, &editor.doc().blocks()[index]);
+        let marker = |index: usize| marker(&editor, &editor.document().blocks()[index]);
 
         assert_eq!(marker(0), "1.");
         assert_eq!(marker(1), "2.");

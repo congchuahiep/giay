@@ -11,8 +11,11 @@ mod model;
 mod plugin;
 mod view;
 
-pub use editing::DocumentEditor;
+pub use editing::{Editor, Point};
 pub use freya::prelude::{Key, Modifiers, NamedKey};
-pub use model::{Block, BlockAttrs, BlockId, BlockRule, BlockType, Document, Mark, Marks, Schema};
-pub use plugin::{BlockChrome, BlockPlugin, Registry};
-pub use view::Editor;
+pub use model::{
+    AtomType, Block, BlockAttrs, BlockId, BlockRule, BlockType, Document, GraphemeOffset, Inline,
+    InlineAtom, InlineText, Mark, Marks, Schema, len_graphemes, slice_graphemes,
+};
+pub use plugin::{AtomPlugin, BlockChrome, BlockPlugin, Plugin, Registry};
+pub use view::{EditorView, PluginOverlays};

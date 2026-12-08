@@ -2,7 +2,7 @@
 
 A small block based WYSIWYG editor built with [Freya](https://docs.rs/freya).
 This crate is the library; the demo window lives in `crates/app`, the formatting
-toolbar in `crates/toolbar`, and one crate per block kind in `crates/blocks`.
+toolbar in `crates/toolbar`, and one crate per plugin in `crates/plugins`.
 
 ```sh
 cargo run -p app
@@ -13,19 +13,22 @@ cargo run -p app
 Five layers, and the dependencies only point one way:
 
 - `model`: what the text is. A document is an ordered list of blocks, a block
-owns a list of runs, and a run is a piece of text plus the marks that apply to
-it. A block also carries a kind, a name such as `paragraph`, `heading` or
-`list`, and the attributes that kind reads, such as a heading's level. Every
-edit goes through the block, which keeps the invariant that two neighbouring
-runs never carry the same marks.
-- `editing`: what the user means. `DocumentEditor` owns the document, one
+owns a list of inlines, and an inline is either an `InlineText` (a piece of text
+plus the marks that apply to it) or an `InlineAtom` (content with no characters
+of its own, such as a mention, which still takes exactly one grapheme offset). A
+block also carries a kind, a name such as `paragraph`, `heading` or `list`,
+and the attributes that kind reads, such as a heading's level. Every edit goes
+through the block, which keeps the invariant that two neighbouring runs never
+carry the same marks.
+- `editing`: what the user means. `Editor` owns the document, one
 selection, the input method composition and the schema, and turns keys into
 commands that compose the model primitives.
 - `input`: how input becomes a command. The key map lives here, a click becomes
 a grapheme offset, and the arrow keys become a visual line.
-- `plugin`: what a block kind adds to the default text block. A `BlockPlugin`
-gives the element the block is drawn as, its schema rule and the keys it claims
-before the default key table; `Registry` maps a kind to its plugin.
+- `plugin`: what a plugin adds to the editor. One `Plugin` may provide a block
+kind (`BlockPlugin`), an inline atom kind (`AtomPlugin`), or both, and it may
+claim keys and draw an overlay of its own. `Registry` holds one list of plugins
+and answers by kind, so a plugin that provides neither is behaviour only.
 - `view`: how to draw. Each block renders its own runs, the caret when it is on
 that block, and the part of the shared selection that falls inside it; the
 measured paragraph of every block is kept here, because only this layer measures
@@ -33,6 +36,11 @@ it.
 
 The model never talks to the GUI, so every editing rule has a unit test:
 `cargo test -p editor`.
+
+Mutators of `Block` and `Document` are `pub(crate)`: outside this crate, the only
+way to change a document is `Editor`. The public surface of `model` is
+the data types, their readers and their constructors, so a decoder or a CRDT
+layer can build a document without going through the editing session.
 
 Carets and selections count graphemes, because a caret only stops between what
 a reader sees as one character. Freya measures text in UTF-16 code units, so
@@ -43,18 +51,20 @@ knows all four units: byte, char, grapheme and UTF-16.
 
 A kind is a name rather than an enum, so a kind can be added without touching
 `model`. Everything a kind needs from the editor is data: `BlockAttrs` carries
-what the kind reads, `Schema` carries what the editor must do for it. The one
-rule in `Schema` today is whether Enter continues the kind, which is why a list
-keeps going and a heading starts a paragraph.
+what the kind reads, `Schema` carries what the editor must do for it. There are
+two rules in `Schema`: whether Enter continues the kind, which is why a list
+keeps going and a heading starts a paragraph, and whether the kind stores its
+text as written (`is_verbatim`), which is why a code block keeps newlines and
+takes no inline atoms.
 
 The plugin contract lives in `plugin`: `BlockPlugin` draws the element a block
 is, around the text element the editor builds with the caret, the selection and
-the input handlers already on it. It also gives the kind's schema rule, the
-spans its text is drawn with, and the keys it claims before the default key
-table. Each kind implements it in its own crate under `crates/blocks`, and
-`Registry` maps a `BlockType` to its plugin; a kind no plugin claims is drawn as
-plain text. The default kind is the caller's choice, because `Registry::schema`
-and `Document::new` both take it.
+the input handlers already on it; `AtomPlugin` draws one inline atom. Both give
+the kind's schema rule and the keys they claim before the default key table.
+Each plugin implements it in its own crate under `crates/plugins`, and `Registry`
+maps a `BlockType` or an `AtomType` to its plugin; a kind no plugin claims is
+drawn as plain text. The default kind is the caller's choice, because
+`Registry::schema` and `Document::new` both take it.
 
 ## What the editor does
 
@@ -71,6 +81,7 @@ and `Document::new` both take it.
 | Mouse click and drag | places the caret, drags a selection across blocks |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+E` | toggles bold / italic / code over the selection |
 | `Ctrl+A` | selects the whole document |
+| `@` in a block | opens the mention list; picking one replaces the query with an atom |
 | Toolbar (`crates/toolbar`) | changes the block kind and toggles marks on the selected blocks |
 
 The theme follows the operating system preference, and the caret and selection
@@ -91,12 +102,11 @@ Typing Vietnamese needs two separate things to work, and both needed a fix:
    instead of replacing it. Fixed upstream in
    [#2654](https://github.com/freya-rs/freya/pull/2654); this crate uses `freya`
    from git until a release carries it.
-2. **Compositions.** While an input method is composing, `DocumentEditor` keeps
+2. **Compositions.** While an input method is composing, `Editor` keeps
 the composing text in its own `preedit` field instead of inserting it into the
 document, and the view renders it underlined. Because the document never holds a
 half-typed composition, a key handled mid-composition cannot delete the wrong
 text.
-
 
 ## Known limits
 

@@ -7,7 +7,7 @@ use crate::model::{BlockId, GraphemeOffset};
 /// `index` is a [`GraphemeOffset`], not a plain number, so a byte, character or
 /// UTF-16 offset cannot reach it by accident. It never exceeds the length of the
 /// block: a point that comes from outside the editor (a click, a key handler, a
-/// future clipboard paste) is clamped by `DocumentEditor::place_caret` before it
+/// future clipboard paste) is clamped by `Editor::place_caret` before it
 /// can reach a selection, so the rest of the editor may assume the invariant
 /// holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub struct Point {
 ///
 /// The order of the two points carries no meaning: `anchor` may come after
 /// `focus` when the user drags upwards. Asking for document order is the job of
-/// `DocumentEditor::ordered`.
+/// `Editor::ordered`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub anchor: Point,

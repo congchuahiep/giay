@@ -15,7 +15,7 @@
 //! measures text in **UTF-16 code units**, so the view converts at the boundary
 //! and nothing else does.
 
-use std::ops::{Add, Sub};
+use std::ops::{Add, Range, Sub};
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -124,6 +124,13 @@ pub fn utf16_to_grapheme(text: &str, utf16_index: usize) -> GraphemeOffset {
 /// from it.
 pub fn split_at_grapheme(text: &str, offset: GraphemeOffset) -> (&str, &str) {
     text.split_at(grapheme_to_byte(text, offset))
+}
+
+/// `text` between two grapheme offsets, clamped to the text.
+pub fn slice_graphemes(text: &str, range: Range<GraphemeOffset>) -> &str {
+    let start = grapheme_to_byte(text, range.start);
+    let end = grapheme_to_byte(text, range.end);
+    &text[start.min(end)..end]
 }
 
 /// Whether a grapheme holds nothing but whitespace, which is what separates

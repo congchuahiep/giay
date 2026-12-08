@@ -7,7 +7,7 @@ mod theme;
 pub use theme::CodeColor;
 
 use editor::{
-    Block, BlockChrome, BlockPlugin, BlockType, DocumentEditor, Key, Modifiers, NamedKey,
+    Block, BlockChrome, BlockPlugin, BlockRule, BlockType, Editor, Key, Modifiers, NamedKey, Plugin,
 };
 use freya::prelude::*;
 
@@ -32,12 +32,18 @@ const FONT_FAMILY: &str = if cfg!(target_os = "windows") {
 /// A code block: monospace text, where Enter writes a newline in the block.
 pub struct Code;
 
+impl Plugin for Code {
+    fn block(&self) -> Option<&dyn BlockPlugin> {
+        Some(self)
+    }
+}
+
 impl BlockPlugin for Code {
     fn kind(&self) -> BlockType {
         KIND
     }
 
-    fn on_key(&self, editor: &mut DocumentEditor, key: &Key, modifiers: Modifiers) -> bool {
+    fn on_key(&self, editor: &mut Editor, key: &Key, modifiers: Modifiers) -> bool {
         let Key::Named(key) = key else {
             return false;
         };
@@ -76,7 +82,7 @@ impl BlockPlugin for Code {
                     .selected(name == active)
                     .on_press(move |_: Event<PressEventData>| {
                         let mut editor = state.write();
-                        editor.set_block_attrs(id, next.clone());
+                        editor.set_block_attrs_at(id, next.clone());
                         editor.refocus();
                     })
                     .child(name)
@@ -98,10 +104,14 @@ impl BlockPlugin for Code {
         )
     }
 
+    fn rule(&self) -> BlockRule {
+        BlockRule { is_verbatim: true, ..BlockRule::default() }
+    }
+
     fn spans(&self, block: &Block, theme: &Theme) -> Option<Vec<Span<'static>>> {
         let language = block.attrs().text(LANGUAGE)?;
 
-        lang::spans(language, &block.plain_text(), theme)
+        lang::spans(language, &block.text_plain(), theme)
     }
 }
 
@@ -110,30 +120,36 @@ mod tests {
     use super::*;
     use editor::{Document, Schema};
 
-    fn editor() -> DocumentEditor {
-        DocumentEditor::new(Document::new(KIND), Schema::new(BlockType::new("text")))
+    fn editor() -> Editor {
+        Editor::new(Document::new(KIND), Schema::new(BlockType::new("text")))
     }
 
-    fn text(editor: &DocumentEditor) -> String {
-        editor.doc().blocks()[0].plain_text()
+    fn text(editor: &Editor) -> String {
+        editor.document().blocks()[0].text_plain()
     }
 
     #[test]
     fn enter_writes_a_newline_inside_the_block() {
         let mut editor = editor();
 
-        let handled = Code.on_key(&mut editor, &Key::Named(NamedKey::Enter), Modifiers::empty());
+        let handled = BlockPlugin::on_key(
+            &Code,
+            &mut editor,
+            &Key::Named(NamedKey::Enter),
+            Modifiers::empty(),
+        );
 
         assert!(handled);
         assert_eq!(text(&editor), "\n");
-        assert_eq!(editor.doc().blocks().len(), 1);
+        assert_eq!(editor.document().blocks().len(), 1);
     }
 
     #[test]
     fn tab_writes_one_indent() {
         let mut editor = editor();
 
-        let handled = Code.on_key(&mut editor, &Key::Named(NamedKey::Tab), Modifiers::empty());
+        let handled =
+            BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Tab), Modifiers::empty());
 
         assert!(handled);
         assert_eq!(text(&editor), INDENT);
@@ -144,10 +160,11 @@ mod tests {
         let mut editor = editor();
         editor.insert_text("hi");
 
-        let handled = Code.on_key(&mut editor, &Key::Named(NamedKey::Enter), Modifiers::SHIFT);
+        let handled =
+            BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Enter), Modifiers::SHIFT);
 
         assert!(handled);
-        let blocks = editor.doc().blocks();
+        let blocks = editor.document().blocks();
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].kind(), KIND);
         assert_eq!(blocks[1].kind(), BlockType::new("text"));

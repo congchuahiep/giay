@@ -4,8 +4,8 @@ Một đơn vị không phải thuộc tính của văn bản, mà là **hợp �
 
 | Đơn vị   | Chủ sở hữu                           | Vì sao chủ đó cần                                                      | Code đại diện                                  |
 | -------- | ------------------------------------ | ---------------------------------------------------------------------- | ---------------------------------------------- |
-| grapheme | `editing/` và public API của `Block` | caret chỉ dừng ở ranh giới mà mắt người thấy | `block.insert_text(caret.index, "ế") -> GraphemeOffset` |
-| char     | `model/`, bên trong `Block`          | `Marks` phải gắn lên một thứ đếm được và ghép lại được thành `String`  | `char_cells() -> Vec<(char, Marks)>`           |
+| grapheme | `editing/` và public API của `Block` | caret chỉ dừng ở ranh giới mà mắt người thấy | `editor.insert_text_at(block, caret.index, "ế") -> Option<GraphemeOffset>` |
+| char     | `model/`, bên trong `Block`          | `Marks` phải gắn lên một thứ đếm được và ghép lại được thành `String`  | `piece.text.chars()`                           |
 | byte     | `model/`, bên trong `Block`          | API cắt chuỗi của Rust (`insert_str`, `replace_range`) nhận byte index | `grapheme_to_byte(&plain, index)`              |
 | UTF-16   | `view/` và `input/`                   | `SkParagraph` của Skia đánh địa chỉ text bằng UTF-16                   | `grapheme_to_utf16(&text, offset)`             |
 
@@ -30,77 +30,79 @@ pub fn selection_range_in(&self, block: BlockId) -> Option<Range<GraphemeOffset>
 
 `GraphemeOffset` là newtype chứ không phải alias, nên compiler chặn được việc truyền nhầm một `usize` đến từ byte, char hay UTF-16. Độ dài cũng là offset: `len_graphemes()` trả về offset ngay sau grapheme cuối, nên `Point::index` luôn so sánh được với nó.
 
-`Block` cũng nhận/trả grapheme ở mọi hàm public, kể cả `insert_text`, nó trả lại vị trí sau khi chèn thay vì để editor tự cộng:
+`Block` chỉ trả grapheme ở các hàm đọc; việc chèn nằm trong `Editor` và trả lại vị trí sau khi chèn thay vì để caller tự cộng:
 
 ```rust
-// model/block.rs
-pub fn insert_text(&mut self, index: usize, text: &str) -> usize {
-    let mut plain = self.plain_text();
-    let byte = grapheme_to_byte(&plain, index);
-    plain.insert_str(byte, text);
-    self.replace_text(&plain);
+// editing/editor.rs
+pub fn insert_text_at(
+    &mut self,
+    block: BlockId,
+    index: GraphemeOffset,
+    text: &str,
+) -> Option<GraphemeOffset> {
+    let target = self.block_mut(block)?;
+    let marks = target.marks_before_offset(index);
+    let mut tail = Self::split_off(&mut target.inlines, index);
+    let caret = GraphemeOffset::new(len_graphemes(&format!("{}{text}", target.text())));
+    target.inlines.push(Inline::Text(InlineText::new(text, marks)));
+    target.inlines.append(&mut tail);
+    Self::normalize(&mut target.inlines);
 
-    len_graphemes(&plain[..byte + text.len()])
+    Some(caret)
 }
 ```
+
+Một atom cũng là một grapheme: `Inline::Atom` chiếm đúng một offset, dù nội dung nó chứa dài bao nhiêu, vì trong text mà offset đếm trên đó nó là ký tự `U+FFFC` (`ATOM_PLACEHOLDER`).
 
 Vì sao không dùng char cho caret: `👨‍👩‍👧‍👦` là 7 char, nên bấm `←` một lần từ cuối cụm sẽ đặt caret vào giữa chuỗi ZWJ; Backspace sau đó xoá đúng một người trong gia đình. Với grapheme, cả cụm là một bước, và `toggle_mark` trên cụm đó bật đậm cho toàn bộ.
 
-## 2. char: đơn vị lưu trữ marks
+## 2. char: đơn vị mà marks gắn lên
 
-`Block` giữ `Vec<Run>`, mỗi `Run` là `String` + `Marks`. Khi phải sửa ở giữa run, block bung text ra thành danh sách `(char, Marks)`, và đổi offset grapheme thành offset char ngay tại cửa vào:
+`Block` giữ `Vec<Inline>`: `Inline::Text(InlineText)` là `String` + `Marks`, còn `Inline::Atom(InlineAtom)` là nội dung không có char riêng. Sửa ở giữa một run không bung text ra thành danh sách `(char, Marks)`: block cắt danh sách inline tại grapheme offset, và phép cắt đi xuống byte chỉ còn bên trong `model/text.rs`.
 
 ```rust
-// model/block.rs
-pub(crate) fn char_cells(&self) -> Vec<(char, Marks)> {
-    self.runs.iter().flat_map(|run| run.text.chars().map(|char| (char, run.marks))).collect()
-}
-
-/// Các char mà một grapheme range phủ lên.
-fn char_range(&self, range: Range<usize>) -> Range<usize> {
-    let text = self.plain_text();
-    let start = grapheme_to_char(&text, range.start);
-    let end = grapheme_to_char(&text, range.end).max(start);
-    start..end
-}
-
-// bật một mark trên một grapheme: mọi char bên trong grapheme đó đều nhận mark
-pub fn toggle_mark(&mut self, range: Range<usize>, mark: Mark) {
-    let range = self.char_range(range);
-    let mut cells = self.char_cells();
-    let enabled = !cells[range.clone()].iter().all(|(_, marks)| marks.has(mark));
-    for (_, marks) in &mut cells[range] {
-        *marks = marks.with(mark, enabled);
+// editing/inline.rs
+impl Editor {
+    pub(super) fn split_off(inlines: &mut Vec<Inline>, index: GraphemeOffset) -> Vec<Inline> {
+        // cắt đúng một text inline tại biên grapheme, phần đuôi trả về cho người gọi
     }
-    self.set_char_cells(cells);
+
+    pub(super) fn toggle_mark_range(
+        inlines: &mut Vec<Inline>,
+        range: Range<GraphemeOffset>,
+        mark: Mark,
+    ) {
+        let mut tail = Self::split_off(inlines, range.end);
+        let mut middle = Self::split_off(inlines, range.start);
+        // mọi char trong các text inline ở giữa nhận mark; atom không có char nên bỏ qua
+        inlines.append(&mut middle);
+        inlines.append(&mut tail);
+        Self::normalize(inlines);
+    }
 }
 ```
 
-Vì sao là char: `str::chars()` vừa đếm được, vừa ghép lại được thành `String` (`String::push(char)`), nên nó là đơn vị lưu trữ rẻ nhất. `unicode-segmentation` chỉ trả về `&str` mượn, muốn lưu mỗi grapheme thành một cell thì phải cắt và cấp phát từng mảnh, mà không được thêm gì: mark không bao giờ cần khác nhau _bên trong_ một grapheme.
+Vì sao vẫn là char: mark gắn lên code point, nên `ế` dạng tổ hợp vẫn là 3 char, và bật mark trên grapheme đó nghĩa là cả 3 char nhận mark. Khác trước ở chỗ không cần danh sách cell trung gian: cắt tại biên grapheme đã bảo đảm mọi char của một grapheme nằm trong cùng một run, nên đổi marks của run là đổi cho cả grapheme.
 
-Hệ quả: bật đậm trên `ế` dạng tổ hợp sẽ tạo 3 cell `e`, `◌̂`, `◌́` cùng marks, và `set_char_cells` gộp chúng lại thành đúng một `Run`, bất biến "không có hai run cạnh nhau cùng marks" được giữ nhờ bước gộp này.
+Atom không có char, nên nó không mang mark và `common_marks` bỏ qua nó: bật đam trên `a[atom]b` chỉ đổi marks của `a` và `b`.
 
 ## 3. byte: đơn vị của bộ nhớ
 
 `String` của Rust lưu UTF-8, và các API cắt chuỗi nhận byte index. Vì vậy mọi chỗ chèn/xoá đều đổi grapheme -> byte trước khi chạm vào `String`:
 
 ```rust
-// model/block.rs
-pub fn remove_range(&mut self, range: Range<usize>) {
-    let plain = self.plain_text();
-    let start = grapheme_to_byte(&plain, range.start);
-    let end = grapheme_to_byte(&plain, range.end);
-    if start >= end {
-        return;
+// editing/inline.rs
+impl Editor {
+    pub(super) fn remove_range(inlines: &mut Vec<Inline>, range: Range<GraphemeOffset>) {
+        let mut tail = Self::split_off(inlines, range.end);
+        Self::split_off(inlines, range.start);
+        inlines.append(&mut tail);
+        Self::normalize(inlines);
     }
-
-    let mut rest = plain;
-    rest.replace_range(start..end, ""); // String cắt theo byte
-    self.replace_text(&rest);
 }
 ```
 
-Byte không liên quan gì tới database: nó là đơn vị _trong bộ nhớ_, và lý do phải đổi là vì `replace_range`/`insert_str` nhận byte index (đưa sai sẽ panic vì cắt vào giữa một code point UTF-8).
+Byte không liên quan gì tới database: nó là đơn vị _trong bộ nhớ_, và bây giờ chỉ `model/text.rs` chạm tới nó, trong `split_at_grapheme` và `slice_graphemes` (đưa sai byte sẽ panic vì cắt vào giữa một code point UTF-8).
 
 ## 4. UTF-16: đơn vị của engine vẽ
 
@@ -110,7 +112,7 @@ Chỉ `view` và `input` chạm tới UTF-16, và chỉ để vẽ hoặc để 
 
 ```rust
 // view/block.rs: vẽ caret, highlight, preedit
-let text = block.plain_text();
+let text = block.text();
 let caret = state.caret_offset_in(id).map(|offset| grapheme_to_utf16(&text, offset));
 let highlights = state.selection_range_in(id).map(|range| {
     (grapheme_to_utf16(&text, range.start), grapheme_to_utf16(&text, range.end))
@@ -120,15 +122,18 @@ let highlights = state.selection_range_in(id).map(|range| {
 utf16_to_grapheme(text, inner.paragraph.cursor_index_at_point((x, y)))
 ```
 
+`text()` chứ không phải `text_plain()`: đó là text mà `SkParagraph` đánh địa chỉ, trong đó mỗi atom là đúng một `U+FFFC`, cùng ký tự Freya chèn cho một inline child. Dùng `text_plain()` ở đây sẽ lệch offset ngay khi block có atom.
+
 `cursor_index_at_point` có thể trả offset rơi vào giữa một grapheme (giữa cặp surrogate, hoặc giữa chữ và dấu), nên `utf16_to_grapheme` kẹp về đầu grapheme chứa offset đó; đó là lý do hàm này tồn tại chứ không phải chỉ là phép chia.
 
 ## Quy tắc khi viết code mới
 
 Câu hỏi duy nhất cần tự hỏi: **tôi đang ở tầng nào?**
 
-- Viết trong `editing/`, hoặc gọi public API của `Block`/`DocumentEditor` → **grapheme**, tức `GraphemeOffset` chứ không phải `usize`.
+- Viết trong `editing/`, hoặc gọi public API của `Block`/`Editor` → **grapheme**, tức `GraphemeOffset` chứ không phải `usize`.
 - Viết trong `Block` hoặc `model/text.rs` → bạn đang _cài đặt_ phép đổi đơn vị, làm việc với **char** và **byte**.
-- Viết trong `view/` hoặc `input/` → đổi sang **UTF-16** trước khi gọi Freya.
+- Viết trong `view/` hoặc `input/` → đổi sang **UTF-16** trước khi gọi Freya, và dùng `text()` chứ không phải `text_plain()`.
+- Viết chỗ hiển thị hoặc copy → `text_plain()`, nơi atom hiện ra bằng text của nó.
 
 Dấu hiệu rò rỉ tầng: `.chars()`, `.len()` trên `String`, hay `encode_utf16` xuất hiện **ngoài** `model/`.
 

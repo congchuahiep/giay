@@ -4,12 +4,14 @@
 
 mod block;
 mod document;
+mod inline;
 mod marks;
 mod schema;
 mod text;
 
 pub use block::*;
 pub use document::*;
+pub use inline::*;
 pub use marks::*;
 pub use schema::*;
 pub use text::*;

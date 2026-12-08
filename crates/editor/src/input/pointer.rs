@@ -12,6 +12,11 @@ pub(crate) fn hit_test(
     y: f64,
     text: &str,
 ) -> GraphemeOffset {
+    // An empty block has no line to measure, and its start is the only stop.
+    if text.is_empty() {
+        return GraphemeOffset::ZERO;
+    }
+
     let holder = holder.read();
     let holder = holder.0.borrow();
     let Some(inner) = holder.as_ref() else {

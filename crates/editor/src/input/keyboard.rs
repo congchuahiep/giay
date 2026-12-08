@@ -13,10 +13,10 @@ use freya::elements::paragraph::ParagraphCursorExt;
 use freya::engine::prelude::SkParagraph;
 use freya::prelude::*;
 
-use crate::editing::{DocumentEditor, Point};
+use crate::editing::{Editor, Point};
 use crate::model::{
-    Block, BlockId, Document, GraphemeOffset, Mark, grapheme_to_utf16, utf16_to_grapheme,
-    word_end_after, word_start_before,
+    BlockId, GraphemeOffset, Mark, grapheme_to_utf16, utf16_to_grapheme, word_end_after,
+    word_start_before,
 };
 
 /// Looks up the measured paragraph and the width of another block.
@@ -29,7 +29,7 @@ pub(crate) type Neighbour<'a> = dyn Fn(BlockId) -> Option<(ParagraphHolder, f32)
 pub(crate) trait KeyPlugin {
     /// Whether the plugin handled the key. `false` lets the key reach the
     /// default table.
-    fn on_key(&self, editor: &mut DocumentEditor, key: &Key, modifiers: Modifiers) -> bool;
+    fn on_key(&self, editor: &mut Editor, key: &Key, modifiers: Modifiers) -> bool;
 }
 
 /// Where the caret is, as far as the layout dependent keys need to know.
@@ -48,7 +48,7 @@ pub(crate) struct CaretLayout<'a> {
 /// handles stops there. Everything else reaches the table below, which is the
 /// whole default key map: the row names the key, the arm names the command.
 pub(crate) fn handle_key(
-    editor: &mut DocumentEditor,
+    editor: &mut Editor,
     key: &Key,
     modifiers: Modifiers,
     layout: Option<CaretLayout<'_>>,
@@ -103,9 +103,9 @@ pub(crate) fn handle_key(
 
         Key::Character(character) if is_ctrl => match character.to_ascii_lowercase().as_str() {
             "a" => editor.select_all(),
-            "b" => editor.toggle_mark_at_selection(Mark::Bold),
-            "i" => editor.toggle_mark_at_selection(Mark::Italic),
-            "e" => editor.toggle_mark_at_selection(Mark::Code),
+            "b" => editor.toggle_mark(Mark::Bold),
+            "i" => editor.toggle_mark(Mark::Italic),
+            "e" => editor.toggle_mark(Mark::Code),
             _ => return false,
         },
 
@@ -147,31 +147,26 @@ impl PartialEq for GoalColumn {
 }
 
 /// Where a horizontal step lands: one grapheme, one word, or the block edge.
-pub(crate) fn horizontal_target(
-    editor: &DocumentEditor,
-    key: &NamedKey,
-    with_word: bool,
-) -> Option<Point> {
+pub(crate) fn horizontal_target(editor: &Editor, key: &NamedKey, with_word: bool) -> Option<Point> {
     let caret = editor.caret();
-    let doc = editor.doc();
-    let length = doc.block(caret.block_id)?.len_graphemes();
+    let length = editor.block_len(caret.block_id)?;
 
     match key {
         NamedKey::ArrowLeft if with_word => {
-            let text = doc.block(caret.block_id)?.plain_text();
+            let text = editor.block_text(caret.block_id)?;
             let start = word_start_before(&text, caret.index);
             if start != caret.index {
                 Some(Point { block_id: caret.block_id, index: start })
             } else {
-                previous_end(doc, caret.block_id)
+                previous_end(editor, caret.block_id)
             }
         }
         NamedKey::ArrowLeft if !caret.index.is_zero() => {
             Some(Point { block_id: caret.block_id, index: caret.index - 1 })
         }
-        NamedKey::ArrowLeft => previous_end(doc, caret.block_id),
+        NamedKey::ArrowLeft => previous_end(editor, caret.block_id),
         NamedKey::ArrowRight if with_word => {
-            let text = doc.block(caret.block_id)?.plain_text();
+            let text = editor.block_text(caret.block_id)?;
             let end = word_end_after(&text, caret.index);
             if end != caret.index {
                 Some(Point { block_id: caret.block_id, index: end })
@@ -203,7 +198,7 @@ pub(crate) fn horizontal_target(
 /// recomputing from the landed caret makes the caret walk sideways on every round
 /// trip.
 pub(crate) fn vertical_target(
-    editor: &DocumentEditor,
+    editor: &Editor,
     key: &NamedKey,
     block: BlockId,
     width: f32,
@@ -218,8 +213,7 @@ pub(crate) fn vertical_target(
     };
 
     let caret = editor.caret();
-    let doc = editor.doc();
-    let text = doc.block(block)?.plain_text();
+    let text = editor.block_text(block)?;
 
     if width <= 0.0 {
         return fallback(editor, block, up);
@@ -241,7 +235,8 @@ pub(crate) fn vertical_target(
     let current = line_at(&lines, row).unwrap_or(0);
 
     let Some(line_index) = step_line(current, lines.len(), up) else {
-        let neighbour = if up { doc.previous_id(block)? } else { doc.next_id(block)? };
+        let neighbour =
+            if up { editor.previous_block(block)? } else { editor.next_block(block)? };
         let Some((neighbour_holder, neighbour_width)) = lookup(neighbour) else {
             return fallback(editor, block, up);
         };
@@ -251,9 +246,16 @@ pub(crate) fn vertical_target(
         let Some(neighbour_paragraph) = paragraph_of(&neighbour_holder) else {
             return fallback(editor, block, up);
         };
-        let neighbour_text = doc.block(neighbour)?.plain_text();
+        let neighbour_text = editor.block_text(neighbour)?;
         let neighbour_lines = line_boxes(&neighbour_paragraph);
-        let line_index = if up { neighbour_lines.len().checked_sub(1)? } else { 0 };
+
+        // An empty block has no line to land on; its start is the only stop.
+        let Some(line_index) = landing_line(&neighbour_lines, up) else {
+            return Some((
+                Point { block_id: neighbour, index: GraphemeOffset::ZERO },
+                Some(column),
+            ));
+        };
         let line = neighbour_lines.get(line_index)?;
         let index = index_at(
             &neighbour_paragraph,
@@ -272,15 +274,15 @@ pub(crate) fn vertical_target(
 }
 
 /// The end of the block above, or the start of the block below.
-fn previous_end(doc: &Document, block: BlockId) -> Option<Point> {
-    let block = doc.previous_id(block)?;
-    let index = doc.block(block).map(Block::len_graphemes).unwrap_or(GraphemeOffset::ZERO);
+fn previous_end(editor: &Editor, block: BlockId) -> Option<Point> {
+    let block = editor.previous_block(block)?;
+    let index = editor.block_len(block).unwrap_or(GraphemeOffset::ZERO);
 
     Some(Point { block_id: block, index })
 }
 
-fn next_start(editor: &DocumentEditor, block: BlockId) -> Option<Point> {
-    let block = editor.doc().next_id(block)?;
+fn next_start(editor: &Editor, block: BlockId) -> Option<Point> {
+    let block = editor.next_block(block)?;
 
     Some(Point { block_id: block, index: GraphemeOffset::ZERO })
 }
@@ -319,12 +321,18 @@ fn line_boxes(paragraph: &SkParagraph) -> Vec<LineBox> {
 
 /// The step when layout is not ready yet: the last text of the block above, or
 /// the start of the block below, with no column to remember.
-fn fallback(editor: &DocumentEditor, block: BlockId, up: bool) -> Option<(Point, Option<f32>)> {
-    let doc = editor.doc();
-    let neighbour = if up { doc.previous_id(block)? } else { doc.next_id(block)? };
-    let index = if up { doc.block(neighbour)?.len_graphemes() } else { GraphemeOffset::ZERO };
+fn fallback(editor: &Editor, block: BlockId, up: bool) -> Option<(Point, Option<f32>)> {
+    let neighbour = if up { editor.previous_block(block)? } else { editor.next_block(block)? };
+    let index = if up { editor.block_len(neighbour)? } else { GraphemeOffset::ZERO };
 
     Some((Point { block_id: neighbour, index }, None))
+}
+
+/// The line index a vertical step lands on in the neighbour: the last line when
+/// the step goes up, the first line when it goes down, or `None` when the
+/// paragraph has no lines because its block is empty.
+fn landing_line(lines: &[LineBox], up: bool) -> Option<usize> {
+    if up { lines.len().checked_sub(1) } else { (!lines.is_empty()).then_some(0) }
 }
 
 /// The line whose vertical range contains `row`.
@@ -360,8 +368,8 @@ mod tests {
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
 
-    fn editor(blocks: &[(BlockType, &str)]) -> DocumentEditor {
-        DocumentEditor::new(
+    fn editor(blocks: &[(BlockType, &str)]) -> Editor {
+        Editor::new(
             Document::from_blocks(
                 blocks.iter().map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
             ),
@@ -369,17 +377,17 @@ mod tests {
         )
     }
 
-    fn ids(editor: &DocumentEditor) -> Vec<BlockId> {
-        editor.doc().blocks().iter().map(Block::id).collect()
+    fn ids(editor: &Editor) -> Vec<BlockId> {
+        editor.document().blocks().iter().map(Block::id).collect()
     }
 
-    fn press(editor: &mut DocumentEditor, key: Key, modifiers: Modifiers) {
+    fn press(editor: &mut Editor, key: Key, modifiers: Modifiers) {
         handle_key(editor, &key, modifiers, None);
     }
 
     /// The key sent to `plugin` as the plugin of `block`.
     fn press_with_plugin(
-        editor: &mut DocumentEditor,
+        editor: &mut Editor,
         block: BlockId,
         plugin: &dyn KeyPlugin,
         key: Key,
@@ -407,7 +415,7 @@ mod tests {
     struct SwallowsTab;
 
     impl KeyPlugin for SwallowsTab {
-        fn on_key(&self, _editor: &mut DocumentEditor, key: &Key, _modifiers: Modifiers) -> bool {
+        fn on_key(&self, _editor: &mut Editor, key: &Key, _modifiers: Modifiers) -> bool {
             matches!(key, Key::Named(NamedKey::Tab))
         }
     }
@@ -420,7 +428,7 @@ mod tests {
         let handled = press_with_plugin(&mut editor, id, &SwallowsTab, Key::Named(NamedKey::Tab));
 
         assert!(handled);
-        assert_eq!(editor.doc().block(id).unwrap().plain_text(), "hello");
+        assert_eq!(editor.document().block(id).unwrap().text_plain(), "hello");
     }
 
     #[test]
@@ -433,7 +441,7 @@ mod tests {
             press_with_plugin(&mut editor, id, &SwallowsTab, Key::Named(NamedKey::Backspace));
 
         assert!(handled);
-        assert_eq!(editor.doc().block(id).unwrap().plain_text(), "hell");
+        assert_eq!(editor.document().block(id).unwrap().text_plain(), "hell");
     }
 
     #[test]
@@ -529,6 +537,18 @@ mod tests {
         assert_eq!(step_line(2, 3, true), Some(1));
         assert_eq!(step_line(0, 3, false), Some(1));
         assert_eq!(step_line(2, 3, false), None);
+    }
+
+    #[test]
+    fn a_vertical_step_lands_on_the_near_edge_of_the_neighbour() {
+        assert_eq!(landing_line(&lines(), true), Some(2));
+        assert_eq!(landing_line(&lines(), false), Some(0));
+    }
+
+    #[test]
+    fn a_vertical_step_has_no_line_to_land_on_in_an_empty_block() {
+        assert_eq!(landing_line(&[], true), None);
+        assert_eq!(landing_line(&[], false), None);
     }
 
     #[test]

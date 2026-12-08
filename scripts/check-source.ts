@@ -3,7 +3,7 @@
 //
 // 1. The layer direction inside the editor crate, bottom to top:
 //    `model`, `editing`, `input`, `plugin`, `view`. `view` goes through
-//    `DocumentEditor` instead of naming `Document`.
+//    `Editor` instead of naming `Document`.
 // 2. Every inherent `impl` holds one visibility group, in the order
 //    constructor, pub, pub(crate), pub(super), private, alphabetical inside.
 //
@@ -89,8 +89,12 @@ for (const file of files) {
   if (layer === "view") {
     const words = production.split(/[^A-Za-z0-9_]/);
     if (words.includes("Document")) {
-      problems.push(`${file.name}: view goes through DocumentEditor, never through Document`);
+      problems.push(`${file.name}: view goes through Editor, never through Document`);
     }
+  }
+
+  if (layer === "input" && production.includes(".doc(")) {
+    problems.push(`${file.name}: input goes through Editor, never through Document`);
   }
 }
 

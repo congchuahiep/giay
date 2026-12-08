@@ -8,14 +8,15 @@
 use std::ops::Range;
 
 use crate::model::{
-    Block, BlockAttrs, BlockId, BlockType, Document, GraphemeOffset, Mark, Marks, Schema,
+    Block, BlockAttrs, BlockId, BlockType, Document, GraphemeOffset, Inline, InlineAtom,
+    InlineText, Mark, Marks, Schema, len_graphemes,
 };
 
 use super::{Point, Selection};
 
 /// The document, the caret and the selection, edited as one unit.
 #[derive(Clone, PartialEq)]
-pub struct DocumentEditor {
+pub struct Editor {
     doc: Document,
     schema: Schema,
     selection: Selection,
@@ -25,7 +26,7 @@ pub struct DocumentEditor {
     seq: u64,
 }
 
-impl DocumentEditor {
+impl Editor {
     /// The editor for `doc`, with the block rules `schema` gives.
     pub fn new(doc: Document, schema: Schema) -> Self {
         let first = doc
@@ -46,7 +47,7 @@ impl DocumentEditor {
     }
 }
 
-impl DocumentEditor {
+impl Editor {
     /// Return the block the caret sits in, if there is one.
     pub fn block_at_caret(&self) -> Option<&Block> {
         self.doc.block(self.caret().block_id)
@@ -55,6 +56,16 @@ impl DocumentEditor {
     /// Returns the kind of the current caret block, if there is one.
     pub fn block_kind_at_caret(&self) -> Option<BlockType> {
         self.block_at_caret().map(Block::kind)
+    }
+
+    /// The grapheme length of `block`, if the document holds it.
+    pub fn block_len(&self, block: BlockId) -> Option<GraphemeOffset> {
+        self.doc.block(block).map(Block::len_graphemes)
+    }
+
+    /// The text `block` is measured and indexed by, if the document holds it.
+    pub fn block_text(&self, block: BlockId) -> Option<String> {
+        self.doc.block(block).map(Block::text)
     }
 
     /// Returns the current caret position.
@@ -77,8 +88,33 @@ impl DocumentEditor {
         }
     }
 
+    /// Delete everything between two points, merging the two boundary blocks into
+    /// the first one. Returns where the caret belongs afterwards.
+    pub fn delete_across_blocks_at(
+        &mut self,
+        start: (BlockId, GraphemeOffset),
+        end: (BlockId, GraphemeOffset),
+    ) -> Option<(BlockId, GraphemeOffset)> {
+        let (start, end) = self.doc.order_points(start, end);
+        let start_index = self.doc.block_index(start.0)?;
+        let end_index = self.doc.block_index(end.0)?;
+
+        if start_index == end_index {
+            Self::remove_range(&mut self.doc.blocks[start_index].inlines, start.1..end.1);
+            return Some(start);
+        }
+
+        let tail = Self::split_off(&mut self.doc.blocks[end_index].inlines, end.1);
+        Self::remove_range(&mut self.doc.blocks[start_index].inlines, start.1..GraphemeOffset::END);
+        self.doc.blocks[start_index].inlines.extend(tail);
+        Self::normalize(&mut self.doc.blocks[start_index].inlines);
+        self.doc.blocks.drain(start_index + 1..=end_index);
+
+        Some(start)
+    }
+
     /// Returns the document being edited.
-    pub fn doc(&self) -> &Document {
+    pub fn document(&self) -> &Document {
         &self.doc
     }
 
@@ -90,6 +126,33 @@ impl DocumentEditor {
     /// Returns the current focus request, if there is one.
     pub fn focus_request(&self) -> Option<(BlockId, u64)> {
         self.focus_request
+    }
+
+    /// Insert an atom at the caret, replacing the selection.
+    pub fn insert_atom(&mut self, atom: InlineAtom) {
+        self.delete_selection();
+
+        let caret = self.selection.focus;
+        if let Some(index) = self.insert_atom_at(caret.block_id, caret.index, atom) {
+            self.selection = Selection::caret(Point { block_id: caret.block_id, index });
+        }
+        self.preedit = None;
+    }
+
+    /// Insert an atom at a grapheme offset in `block`, returning the offset just
+    /// past it.
+    pub fn insert_atom_at(
+        &mut self,
+        block: BlockId,
+        index: GraphemeOffset,
+        atom: InlineAtom,
+    ) -> Option<GraphemeOffset> {
+        let target = self.block_mut(block)?;
+        let mut tail = Self::split_off(&mut target.inlines, index);
+        target.inlines.push(Inline::Atom(atom));
+        target.inlines.append(&mut tail);
+        Self::normalize(&mut target.inlines);
+        Some(index + 1)
     }
 
     /// Split the caret block, or leave the heading or list the caret is in when
@@ -106,14 +169,19 @@ impl DocumentEditor {
         let inherited = block.attrs().clone();
 
         if is_empty && kind != self.schema.default_kind() {
-            self.doc.set_kind(caret.block_id, self.schema.default_kind(), BlockAttrs::default());
+            self.set_block_kind_at(
+                caret.block_id,
+                self.schema.default_kind(),
+                BlockAttrs::default(),
+            );
             return;
         }
 
         let continuation = self.schema.continuation(kind);
         let attrs = if continuation == kind { inherited } else { BlockAttrs::default() };
 
-        if let Some(created) = self.doc.split(caret.block_id, caret.index, continuation, attrs) {
+        if let Some(created) = self.split_block_at(caret.block_id, caret.index, continuation, attrs)
+        {
             self.selection =
                 Selection::caret(Point { block_id: created, index: GraphemeOffset::ZERO });
             self.request_focus(created);
@@ -125,20 +193,48 @@ impl DocumentEditor {
         self.delete_selection();
 
         let caret = self.selection.focus;
-        let Some(block) = self.doc.block_mut(caret.block_id) else {
+        let Some(index) = self.insert_text_at(caret.block_id, caret.index, text) else {
             return;
         };
-        let index = block.insert_text(caret.index, text);
 
         self.selection = Selection::caret(Point { block_id: caret.block_id, index });
         self.preedit = None;
+    }
+
+    /// Insert text at a grapheme offset in `block`, returning the offset just past
+    /// it.
+    pub fn insert_text_at(
+        &mut self,
+        block: BlockId,
+        index: GraphemeOffset,
+        text: &str,
+    ) -> Option<GraphemeOffset> {
+        if text.is_empty() {
+            return Some(index);
+        }
+
+        let target = self.block_mut(block)?;
+        let marks = target.marks_before_offset(index);
+        let mut tail = Self::split_off(&mut target.inlines, index);
+        let caret = GraphemeOffset::new(len_graphemes(&format!("{}{text}", target.text())));
+        target.inlines.push(Inline::Text(InlineText::new(text, marks)));
+        target.inlines.append(&mut tail);
+        Self::normalize(&mut target.inlines);
+
+        Some(caret)
+    }
+
+    /// Whether the block at the caret only stores it text. Like code blocks, math, terminal,...
+    /// which are not stored any atom inline, so it calls as "verbatim" block
+    pub fn is_verbatim_at_caret(&self) -> bool {
+        self.block_kind_at_caret().is_some_and(|kind| self.schema.is_verbatim(kind))
     }
 
     /// Returns the marks that cover the entire selection, for the toolbar to
     /// show which formats are active.
     ///
     /// A mark counts only when every block the selection touches has it over the
-    /// whole selected range in that block.
+    /// whole selected range in that block (done by [`Block::common_marks`]).
     pub fn marks_at_selection(&self) -> Marks {
         let (start, end) = self.get_selection_points();
         if start == end {
@@ -154,6 +250,28 @@ impl DocumentEditor {
             })
             .reduce(Marks::intersect)
             .unwrap_or_default()
+    }
+
+    /// The block after `block`, if there is one.
+    /// Merge `block` into the block above it, returning the surviving block and
+    /// the offset where the two texts joined.
+    pub fn merge_block_into_previous_at(
+        &mut self,
+        block: BlockId,
+    ) -> Option<(BlockId, GraphemeOffset)> {
+        let index = self.doc.block_index(block)?;
+        let previous = index.checked_sub(1)?;
+
+        let caret = self.doc.blocks[previous].len_graphemes();
+        let removed = self.doc.blocks.remove(index);
+        self.doc.blocks[previous].inlines.extend(removed.inlines);
+        Self::normalize(&mut self.doc.blocks[previous].inlines);
+
+        Some((self.doc.blocks[previous].id(), caret))
+    }
+
+    pub fn next_block(&self, block: BlockId) -> Option<BlockId> {
+        self.doc.next_block_id(block)
     }
 
     /// Put the caret at `point`, the only way a selection is created or moved.
@@ -188,10 +306,39 @@ impl DocumentEditor {
         })
     }
 
+    /// The block before `block`, if there is one.
+    pub fn previous_block(&self, block: BlockId) -> Option<BlockId> {
+        self.doc.previous_block_id(block)
+    }
+
     /// Ask for keyboard focus back on the caret block, after a toolbar press.
     pub fn refocus(&mut self) {
         let block = self.selection.focus.block_id;
         self.request_focus(block);
+    }
+
+    /// Remove a grapheme range from `block`.
+    pub fn remove_range_at(&mut self, block: BlockId, range: Range<GraphemeOffset>) {
+        if let Some(target) = self.block_mut(block) {
+            Self::remove_range(&mut target.inlines, range);
+        }
+    }
+
+    /// Replace a grapheme range in `block` with an atom, returning the offset just
+    /// past it.
+    pub fn replace_range_with_atom_at(
+        &mut self,
+        block: BlockId,
+        range: Range<GraphemeOffset>,
+        atom: InlineAtom,
+    ) -> Option<GraphemeOffset> {
+        let target = self.block_mut(block)?;
+        Self::remove_range(&mut target.inlines, range.clone());
+        let mut tail = Self::split_off(&mut target.inlines, range.start);
+        target.inlines.push(Inline::Atom(atom));
+        target.inlines.append(&mut tail);
+        Self::normalize(&mut target.inlines);
+        Some(range.start + 1)
     }
 
     /// The part of the selection that falls inside `block`, as grapheme
@@ -208,28 +355,38 @@ impl DocumentEditor {
         }
 
         let (start, end) = self.get_selection_points();
-        let index = self.doc.index_of(block)?;
-        if index < self.doc.index_of(start.block_id)? || index > self.doc.index_of(end.block_id)? {
+        let index = self.doc.block_index(block)?;
+        if index < self.doc.block_index(start.block_id)?
+            || index > self.doc.block_index(end.block_id)?
+        {
             return None;
         }
 
         self.local_range(block, start, end)
     }
 
-    /// Replace the attributes of `block`, keeping the rest of the document.
-    pub fn set_block_attrs(&mut self, block: BlockId, attrs: BlockAttrs) {
-        if let Some(block) = self.doc.block_mut(block) {
-            block.set_attrs(attrs);
+    /// Replace the attributes of `block`.
+    pub fn set_block_attrs_at(&mut self, block: BlockId, attrs: BlockAttrs) {
+        if let Some(target) = self.block_mut(block) {
+            target.attrs = attrs;
         }
     }
 
     /// Change the kind and the attributes of every block the selection touches.
-    pub fn set_block_kind_at_selection(&mut self, kind: BlockType, attrs: BlockAttrs) {
+    pub fn set_block_kind(&mut self, kind: BlockType, attrs: BlockAttrs) {
         for id in self.block_ids_between(
             self.get_selection_points().0.block_id,
             self.get_selection_points().1.block_id,
         ) {
-            self.doc.set_kind(id, kind, attrs.clone());
+            self.set_block_kind_at(id, kind, attrs.clone());
+        }
+    }
+
+    /// Change the kind and the attributes of `block`.
+    pub fn set_block_kind_at(&mut self, block: BlockId, kind: BlockType, attrs: BlockAttrs) {
+        if let Some(target) = self.block_mut(block) {
+            target.kind = kind;
+            target.attrs = attrs;
         }
     }
 
@@ -243,8 +400,29 @@ impl DocumentEditor {
         self.preedit = if text.is_empty() { None } else { Some((self.selection.focus, text)) };
     }
 
+    /// Split `block` at a grapheme offset, returning the block created below.
+    pub fn split_block_at(
+        &mut self,
+        block: BlockId,
+        at: GraphemeOffset,
+        kind: BlockType,
+        attrs: BlockAttrs,
+    ) -> Option<BlockId> {
+        let index = self.doc.block_index(block)?;
+        let tail = Self::split_off(&mut self.doc.blocks[index].inlines, at);
+
+        let new_id = self.allocate_id();
+        let mut created = Block::new(new_id, kind);
+        created.attrs = attrs;
+        created.inlines = tail;
+        Self::normalize(&mut created.inlines);
+        self.doc.blocks.insert(index + 1, created);
+
+        Some(new_id)
+    }
+
     /// Toggle a mark over the selection.
-    pub fn toggle_mark_at_selection(&mut self, mark: Mark) {
+    pub fn toggle_mark(&mut self, mark: Mark) {
         let (start, end) = self.get_selection_points();
         if start == end {
             return;
@@ -254,14 +432,19 @@ impl DocumentEditor {
             let Some(range) = self.local_range(id, start, end) else {
                 continue;
             };
-            if let Some(block) = self.doc.block_mut(id) {
-                block.toggle_mark(range, mark);
-            }
+            self.toggle_mark_at(id, range, mark);
+        }
+    }
+
+    /// Toggle a mark over a grapheme range in `block`.
+    pub fn toggle_mark_at(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: Mark) {
+        if let Some(target) = self.block_mut(block) {
+            Self::toggle_mark_range(&mut target.inlines, range, mark);
         }
     }
 }
 
-impl DocumentEditor {
+impl Editor {
     /// Delete the selection, or the grapheme before the caret, or merge the caret block into the
     /// one above it or change the block kind to Paragraph if the caret is at the start of a
     /// special block.
@@ -272,20 +455,18 @@ impl DocumentEditor {
 
         let caret = self.selection.focus;
         if !caret.index.is_zero() {
-            if let Some(block) = self.doc.block_mut(caret.block_id) {
-                block.remove_range(caret.index - 1..caret.index);
-            }
+            self.remove_range_at(caret.block_id, caret.index - 1..caret.index);
             self.selection =
                 Selection::caret(Point { block_id: caret.block_id, index: caret.index - 1 });
             return;
         }
 
         if self.block_kind_at_caret() != Some(self.schema.default_kind()) {
-            self.set_block_kind_at_selection(self.schema.default_kind(), BlockAttrs::default());
+            self.set_block_kind(self.schema.default_kind(), BlockAttrs::default());
             return;
         }
 
-        if let Some((previous, index)) = self.doc.merge_with_previous(caret.block_id) {
+        if let Some((previous, index)) = self.merge_block_into_previous_at(caret.block_id) {
             self.selection = Selection::caret(Point { block_id: previous, index });
             self.request_focus(previous);
         }
@@ -305,14 +486,12 @@ impl DocumentEditor {
         let length = block.len_graphemes();
 
         if caret.index < length {
-            if let Some(block) = self.doc.block_mut(caret.block_id) {
-                block.remove_range(caret.index..caret.index + 1);
-            }
+            self.remove_range_at(caret.block_id, caret.index..caret.index + 1);
             return;
         }
 
-        if let Some(next) = self.doc.next_id(caret.block_id) {
-            self.doc.delete_range((caret.block_id, length), (next, GraphemeOffset::ZERO));
+        if let Some(next) = self.doc.next_block_id(caret.block_id) {
+            self.delete_across_blocks_at((caret.block_id, length), (next, GraphemeOffset::ZERO));
         }
     }
 
@@ -333,16 +512,28 @@ impl DocumentEditor {
     }
 }
 
-impl DocumentEditor {
+impl Editor {
+    /// The next block id, with the document counter moved past it.
+    fn allocate_id(&mut self) -> BlockId {
+        let id = BlockId::new(self.doc.next_id);
+        self.doc.next_id += 1;
+        id
+    }
+
     /// Return all the block id in `start` and `end` blocks range
     fn block_ids_between(&self, start: BlockId, end: BlockId) -> Vec<BlockId> {
         let (Some(start_index), Some(end_index)) =
-            (self.doc.index_of(start), self.doc.index_of(end))
+            (self.doc.block_index(start), self.doc.block_index(end))
         else {
             return Vec::new();
         };
 
         self.doc.blocks()[start_index..=end_index].iter().map(Block::id).collect()
+    }
+
+    /// The block with this id, mutably.
+    fn block_mut(&mut self, block: BlockId) -> Option<&mut Block> {
+        self.doc.blocks.iter_mut().find(|target| target.id() == block)
     }
 
     /// Clamp `point.index` to the length of the block it names.
@@ -369,7 +560,7 @@ impl DocumentEditor {
 
         let (start, end) = self.get_selection_points();
         let Some((block, index)) =
-            self.doc.delete_range((start.block_id, start.index), (end.block_id, end.index))
+            self.delete_across_blocks_at((start.block_id, start.index), (end.block_id, end.index))
         else {
             return false;
         };
@@ -397,7 +588,7 @@ impl DocumentEditor {
     /// wants the ordered pair, so it is computed here once instead of at each
     /// call site.
     fn get_selection_points(&self) -> (Point, Point) {
-        let (start, end) = self.doc.sorted(
+        let (start, end) = self.doc.order_points(
             (self.selection.anchor.block_id, self.selection.anchor.index),
             (self.selection.focus.block_id, self.selection.focus.index),
         );
@@ -428,7 +619,10 @@ impl DocumentEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Block, BlockRule, BlockType, Document, Schema};
+    use crate::model::{
+        ATOM_PLACEHOLDER, AtomType, Block, BlockRule, BlockType, Document, Inline, InlineText,
+        Schema,
+    };
 
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
@@ -438,8 +632,8 @@ mod tests {
         Schema::new(TEXT)
     }
 
-    fn editor(blocks: &[(BlockType, &str)]) -> DocumentEditor {
-        DocumentEditor::new(
+    fn editor(blocks: &[(BlockType, &str)]) -> Editor {
+        Editor::new(
             Document::from_blocks(
                 blocks.iter().map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
             ),
@@ -447,12 +641,28 @@ mod tests {
         )
     }
 
-    fn ids(editor: &DocumentEditor) -> Vec<BlockId> {
-        editor.doc().blocks().iter().map(Block::id).collect()
+    fn ids(editor: &Editor) -> Vec<BlockId> {
+        editor.document().blocks().iter().map(Block::id).collect()
     }
 
-    fn text_of(editor: &DocumentEditor, id: BlockId) -> String {
-        editor.doc().block(id).unwrap().plain_text()
+    fn text_of(editor: &Editor, id: BlockId) -> String {
+        editor.document().block(id).unwrap().text_plain()
+    }
+
+    fn at(index: usize) -> GraphemeOffset {
+        GraphemeOffset::new(index)
+    }
+
+    fn bold() -> Marks {
+        Marks::default().with(Mark::Bold, true)
+    }
+
+    fn atom(text: &str) -> InlineAtom {
+        InlineAtom::new(AtomType::new("mention"), BlockAttrs::default(), text)
+    }
+
+    fn inlines_of(editor: &Editor, id: BlockId) -> Vec<Inline> {
+        editor.document().block(id).unwrap().inlines().to_vec()
     }
 
     #[test]
@@ -493,7 +703,7 @@ mod tests {
 
         editor.delete_backward();
 
-        assert_eq!(editor.doc().blocks().len(), 1);
+        assert_eq!(editor.document().blocks().len(), 1);
         assert_eq!(text_of(&editor, ids[0]), "onetwo");
         assert_eq!(editor.caret(), Point { block_id: ids[0], index: GraphemeOffset::new(3) });
     }
@@ -507,7 +717,7 @@ mod tests {
 
         editor.delete_backward();
 
-        assert_eq!(editor.doc().blocks().len(), 1);
+        assert_eq!(editor.document().blocks().len(), 1);
         assert_eq!(text_of(&editor, ids[0]), "oree");
         assert_eq!(editor.caret().index, GraphemeOffset::new(1));
     }
@@ -524,7 +734,7 @@ mod tests {
         assert_eq!(ids.len(), 2);
         assert_eq!(text_of(&editor, ids[0]), "he");
         assert_eq!(text_of(&editor, ids[1]), "llo");
-        assert_eq!(editor.doc().block(ids[1]).unwrap().kind(), TEXT);
+        assert_eq!(editor.document().block(ids[1]).unwrap().kind(), TEXT);
         assert_eq!(editor.caret(), Point { block_id: ids[1], index: GraphemeOffset::ZERO });
         assert!(editor.focus_request().is_some());
     }
@@ -533,8 +743,8 @@ mod tests {
     fn enter_in_a_continuing_kind_keeps_the_kind_and_its_attributes() {
         let list = BlockType::new("list");
         let mut schema = schema();
-        schema.insert(list, BlockRule { is_continuation: true });
-        let mut editor = DocumentEditor::new(
+        schema.insert(list, BlockRule { is_continuation: true, ..BlockRule::default() });
+        let mut editor = Editor::new(
             Document::from_blocks([(
                 list,
                 BlockAttrs::default().with_flag("ordered", true),
@@ -548,7 +758,7 @@ mod tests {
         editor.insert_newline();
 
         let created = ids(&editor)[1];
-        let block = editor.doc().block(created).unwrap();
+        let block = editor.document().block(created).unwrap();
         assert_eq!(block.kind(), list);
         assert_eq!(block.attrs().flag("ordered"), Some(true));
     }
@@ -560,8 +770,8 @@ mod tests {
 
         editor.insert_newline();
 
-        assert_eq!(editor.doc().blocks().len(), 1);
-        assert_eq!(editor.doc().block(id).unwrap().kind(), TEXT);
+        assert_eq!(editor.document().blocks().len(), 1);
+        assert_eq!(editor.document().block(id).unwrap().kind(), TEXT);
     }
 
     #[test]
@@ -571,14 +781,37 @@ mod tests {
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(2) }, false);
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
-        editor.toggle_mark_at_selection(Mark::Bold);
+        editor.toggle_mark(Mark::Bold);
 
-        let runs = editor.doc().block(id).unwrap().runs();
-        assert_eq!(runs.len(), 3);
-        assert_eq!(runs[0].text, "ab");
-        assert!(runs[1].marks.bold);
-        assert_eq!(runs[1].text, "cd");
-        assert_eq!(runs[2].text, "ef");
+        let block = editor.document().block(id).unwrap();
+        let texts: Vec<&str> = block.inlines().iter().map(Inline::text).collect();
+        assert_eq!(texts, ["ab", "cd", "ef"]);
+        assert_eq!(
+            block.inlines()[1],
+            Inline::Text(InlineText::new("cd", Marks::default().with(Mark::Bold, true)))
+        );
+    }
+
+    #[test]
+    fn replacing_a_query_with_an_atom_inserts_one_offset() {
+        let mut editor = editor(&[(TEXT, "hi @al")]);
+        let id = ids(&editor)[0];
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(6) }, false);
+
+        let Some(index) = editor.replace_range_with_atom_at(
+            id,
+            GraphemeOffset::new(3)..GraphemeOffset::new(6),
+            InlineAtom::new(AtomType::new("mention"), BlockAttrs::default(), "@Alice"),
+        ) else {
+            panic!("the block exists");
+        };
+        editor.place_caret(Point { block_id: id, index }, false);
+        editor.refocus();
+
+        assert_eq!(text_of(&editor, id), "hi @Alice");
+        assert_eq!(editor.caret(), Point { block_id: id, index: GraphemeOffset::new(4) });
+        assert_eq!(editor.document().block(id).unwrap().len_graphemes(), GraphemeOffset::new(4));
+        assert!(editor.focus_request().is_some());
     }
 
     #[test]
@@ -615,5 +848,326 @@ mod tests {
 
         assert_eq!(text_of(&editor, id), "e\u{0302}");
         assert_eq!(editor.caret().index, GraphemeOffset::new(1));
+    }
+
+    #[test]
+    fn typing_inherits_the_marks_before_the_caret() {
+        let mut editor = editor(&[(TEXT, "abc")]);
+        let id = ids(&editor)[0];
+        editor.toggle_mark_at(id, at(0)..at(3), Mark::Bold);
+
+        editor.insert_text_at(id, at(2), "X");
+
+        assert_eq!(text_of(&editor, id), "abXc");
+        assert_eq!(inlines_of(&editor, id), [Inline::Text(InlineText::new("abXc", bold()))]);
+    }
+
+    #[test]
+    fn typing_right_after_a_bold_run_stays_bold() {
+        let mut editor = editor(&[(TEXT, "bold plain")]);
+        let id = ids(&editor)[0];
+        editor.toggle_mark_at(id, at(0)..at(4), Mark::Bold);
+
+        editor.insert_text_at(id, at(4), "!");
+
+        assert_eq!(
+            inlines_of(&editor, id),
+            [
+                Inline::Text(InlineText::new("bold!", bold())),
+                Inline::Text(InlineText::new(" plain", Marks::default())),
+            ]
+        );
+    }
+
+    #[test]
+    fn deleting_across_a_run_boundary_keeps_the_remaining_marks() {
+        let mut editor = editor(&[(TEXT, "boldplain")]);
+        let id = ids(&editor)[0];
+        editor.toggle_mark_at(id, at(0)..at(4), Mark::Bold);
+
+        editor.remove_range_at(id, at(3)..at(4));
+
+        assert_eq!(
+            inlines_of(&editor, id),
+            [
+                Inline::Text(InlineText::new("bol", bold())),
+                Inline::Text(InlineText::new("plain", Marks::default())),
+            ]
+        );
+    }
+
+    #[test]
+    fn toggling_a_mark_twice_restores_the_original_runs() {
+        let mut editor = editor(&[(TEXT, "hello world")]);
+        let id = ids(&editor)[0];
+        let original = editor.document().block(id).unwrap().clone();
+
+        editor.toggle_mark_at(id, at(6)..at(11), Mark::Italic);
+        assert_ne!(editor.document().block(id).unwrap(), &original);
+
+        editor.toggle_mark_at(id, at(6)..at(11), Mark::Italic);
+        assert_eq!(editor.document().block(id).unwrap(), &original);
+    }
+
+    #[test]
+    fn toggling_over_a_partly_formatted_range_turns_the_mark_on_everywhere() {
+        let mut editor = editor(&[(TEXT, "abcdef")]);
+        let id = ids(&editor)[0];
+        editor.toggle_mark_at(id, at(0)..at(2), Mark::Bold);
+
+        editor.toggle_mark_at(id, at(1)..at(4), Mark::Bold);
+
+        assert_eq!(
+            inlines_of(&editor, id),
+            [
+                Inline::Text(InlineText::new("abcd", bold())),
+                Inline::Text(InlineText::new("ef", Marks::default())),
+            ]
+        );
+    }
+
+    #[test]
+    fn common_marks_only_reports_marks_shared_by_the_whole_range() {
+        let mut editor = editor(&[(TEXT, "abcdef")]);
+        let id = ids(&editor)[0];
+        editor.toggle_mark_at(id, at(0)..at(3), Mark::Bold);
+
+        let block = editor.document().block(id).unwrap();
+        assert_eq!(block.common_marks(at(0)..at(3)), bold());
+        assert_eq!(block.common_marks(at(0)..at(4)), Marks::default());
+        assert_eq!(block.common_marks(at(5)..at(5)), Marks::default());
+        assert_eq!(block.common_marks(at(3)..at(3)), bold());
+    }
+
+    #[test]
+    fn runs_never_end_up_adjacent_with_the_same_marks() {
+        let mut editor = editor(&[(TEXT, "abcdef")]);
+        let id = ids(&editor)[0];
+
+        editor.toggle_mark_at(id, at(0)..at(3), Mark::Bold);
+        editor.toggle_mark_at(id, at(3)..at(6), Mark::Bold);
+
+        assert_eq!(inlines_of(&editor, id), [Inline::Text(InlineText::new("abcdef", bold()))]);
+    }
+
+    #[test]
+    fn replacing_the_whole_text_starts_unformatted() {
+        let mut editor = editor(&[(TEXT, "hello")]);
+        let id = ids(&editor)[0];
+        editor.toggle_mark_at(id, at(0)..at(5), Mark::Code);
+
+        editor.remove_range_at(id, at(0)..at(5));
+        editor.insert_text_at(id, at(0), "brand new");
+
+        assert_eq!(text_of(&editor, id), "brand new");
+        assert_eq!(
+            inlines_of(&editor, id),
+            [Inline::Text(InlineText::new("brand new", Marks::default()))]
+        );
+    }
+
+    #[test]
+    fn deleting_everything_leaves_an_empty_block() {
+        let mut editor = editor(&[(TEXT, "hello")]);
+        let id = ids(&editor)[0];
+
+        editor.remove_range_at(id, at(0)..at(5));
+
+        let block = editor.document().block(id).unwrap();
+        assert!(block.is_empty());
+        assert_eq!(block.text_plain(), "");
+        assert_eq!(block.len_graphemes().get(), 0);
+    }
+
+    #[test]
+    fn inserting_text_keeps_the_marks_around_it() {
+        let mut editor = editor(&[(TEXT, "hello")]);
+        let id = ids(&editor)[0];
+        editor.toggle_mark_at(id, at(0)..at(5), Mark::Bold);
+
+        editor.insert_text_at(id, at(2), "XY");
+
+        assert_eq!(text_of(&editor, id), "heXYllo");
+        assert_eq!(inlines_of(&editor, id), [Inline::Text(InlineText::new("heXYllo", bold()))]);
+    }
+
+    #[test]
+    fn removing_a_range_keeps_the_text_outside_it() {
+        let mut editor = editor(&[(TEXT, "hello world")]);
+        let id = ids(&editor)[0];
+
+        editor.remove_range_at(id, at(5)..at(11));
+
+        assert_eq!(text_of(&editor, id), "hello");
+    }
+
+    #[test]
+    fn offsets_count_graphemes_not_code_points() {
+        let family = "👨‍👩‍👧‍👦";
+        let mut editor = editor(&[(TEXT, "ab")]);
+        let id = ids(&editor)[0];
+
+        let caret = editor.insert_text_at(id, at(1), family).unwrap();
+
+        assert_eq!(caret, at(2));
+        assert_eq!(editor.document().block(id).unwrap().len_graphemes().get(), 3);
+        assert_eq!(text_of(&editor, id), format!("a{family}b"));
+    }
+
+    #[test]
+    fn a_toggled_mark_covers_the_whole_grapheme() {
+        let mut editor = editor(&[(TEXT, "e\u{0302}x")]);
+        let id = ids(&editor)[0];
+
+        editor.toggle_mark_at(id, at(0)..at(1), Mark::Bold);
+
+        assert_eq!(
+            inlines_of(&editor, id),
+            [
+                Inline::Text(InlineText::new("e\u{0302}", bold())),
+                Inline::Text(InlineText::new("x", Marks::default())),
+            ]
+        );
+    }
+
+    #[test]
+    fn removing_a_grapheme_takes_its_combining_marks_with_it() {
+        let mut editor = editor(&[(TEXT, "ae\u{0302}b")]);
+        let id = ids(&editor)[0];
+
+        editor.remove_range_at(id, at(1)..at(2));
+
+        assert_eq!(text_of(&editor, id), "ab");
+    }
+
+    #[test]
+    fn a_combining_mark_typed_after_a_letter_joins_its_grapheme() {
+        let mut editor = editor(&[(TEXT, "e")]);
+        let id = ids(&editor)[0];
+
+        let caret = editor.insert_text_at(id, at(1), "\u{0301}").unwrap();
+
+        assert_eq!(caret, at(1));
+        assert_eq!(editor.document().block(id).unwrap().len_graphemes().get(), 1);
+    }
+
+    #[test]
+    fn an_atom_takes_one_grapheme_offset() {
+        let mut editor = editor(&[(TEXT, "ab")]);
+        let id = ids(&editor)[0];
+
+        let caret = editor.insert_atom_at(id, at(1), atom("@an")).unwrap();
+
+        let block = editor.document().block(id).unwrap();
+        assert_eq!(caret, at(2));
+        assert_eq!(block.len_graphemes(), at(3));
+        assert_eq!(block.text_plain(), "a@anb");
+        assert_eq!(block.text(), format!("a{ATOM_PLACEHOLDER}b"));
+    }
+
+    #[test]
+    fn text_typed_after_an_atom_carries_no_marks() {
+        let mut editor = editor(&[(TEXT, "ab")]);
+        let id = ids(&editor)[0];
+        editor.toggle_mark_at(id, at(0)..at(2), Mark::Bold);
+        editor.insert_atom_at(id, at(1), atom("@an"));
+
+        editor.insert_text_at(id, at(2), "x");
+
+        assert_eq!(text_of(&editor, id), "a@anxb");
+        assert_eq!(
+            inlines_of(&editor, id),
+            [
+                Inline::Text(InlineText::new("a", bold())),
+                Inline::Atom(atom("@an")),
+                Inline::Text(InlineText::new("x", Marks::default())),
+                Inline::Text(InlineText::new("b", bold())),
+            ]
+        );
+    }
+
+    #[test]
+    fn removing_a_range_containing_an_atom_drops_the_atom() {
+        let mut editor = editor(&[(TEXT, "ab")]);
+        let id = ids(&editor)[0];
+        editor.insert_atom_at(id, at(1), atom("@an"));
+
+        editor.remove_range_at(id, at(0)..at(3));
+
+        let block = editor.document().block(id).unwrap();
+        assert!(block.is_empty());
+        assert_eq!(block.text_plain(), "");
+    }
+
+    #[test]
+    fn splitting_at_an_atom_boundary_keeps_it_whole() {
+        let mut editor = editor(&[(TEXT, "ab")]);
+        let id = ids(&editor)[0];
+        editor.insert_atom_at(id, at(1), atom("@an"));
+
+        let created = editor.split_block_at(id, at(1), TEXT, BlockAttrs::default()).unwrap();
+
+        assert_eq!(text_of(&editor, id), "a");
+        assert_eq!(
+            inlines_of(&editor, created),
+            [Inline::Atom(atom("@an")), Inline::Text(InlineText::new("b", Marks::default())),]
+        );
+    }
+
+    #[test]
+    fn toggling_a_mark_leaves_atoms_alone() {
+        let mut editor = editor(&[(TEXT, "ab")]);
+        let id = ids(&editor)[0];
+        editor.insert_atom_at(id, at(1), atom("@an"));
+
+        editor.toggle_mark_at(id, at(0)..at(3), Mark::Bold);
+
+        let inlines = inlines_of(&editor, id);
+        assert!(matches!(inlines[1], Inline::Atom(_)));
+        assert_eq!(inlines[0], Inline::Text(InlineText::new("a", bold())));
+        assert_eq!(inlines[2], Inline::Text(InlineText::new("b", bold())));
+    }
+
+    #[test]
+    fn common_marks_ignores_atoms() {
+        let mut editor = editor(&[(TEXT, "a")]);
+        let id = ids(&editor)[0];
+        editor.toggle_mark_at(id, at(0)..at(1), Mark::Bold);
+        editor.insert_atom_at(id, at(1), atom("@an"));
+        editor.insert_text_at(id, at(2), "b");
+
+        let block = editor.document().block(id).unwrap();
+        assert_eq!(block.text_plain(), "a@anb");
+        assert_eq!(block.common_marks(at(0)..at(3)), Marks::default());
+        assert_eq!(block.common_marks(at(0)..at(1)), bold());
+    }
+
+    #[test]
+    fn splitting_keeps_the_marks_on_both_sides() {
+        let mut editor = editor(&[(TEXT, "hello world")]);
+        let id = ids(&editor)[0];
+        editor.toggle_mark_at(id, at(0)..at(5), Mark::Bold);
+
+        let created = editor.split_block_at(id, at(5), TEXT, BlockAttrs::default()).unwrap();
+
+        assert_eq!(inlines_of(&editor, id), [Inline::Text(InlineText::new("hello", bold()))]);
+        assert_eq!(
+            inlines_of(&editor, created),
+            [Inline::Text(InlineText::new(" world", Marks::default()))]
+        );
+    }
+
+    #[test]
+    fn splitting_gives_the_new_block_the_kind_and_attributes_it_is_handed() {
+        let mut editor = editor(&[(TEXT, "fn main")]);
+        let id = ids(&editor)[0];
+        let attrs = BlockAttrs::default().with_text("language", "rust");
+        let kind = BlockType::new("code");
+
+        let created = editor.split_block_at(id, at(7), kind, attrs.clone()).unwrap();
+
+        let block = editor.document().block(created).unwrap();
+        assert_eq!(block.kind(), kind);
+        assert_eq!(block.attrs(), &attrs);
     }
 }

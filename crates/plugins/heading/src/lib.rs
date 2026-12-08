@@ -1,6 +1,6 @@
 //! The heading block kind.
 
-use editor::{BlockChrome, BlockPlugin, BlockType};
+use editor::{BlockChrome, BlockPlugin, BlockType, Plugin};
 use freya::prelude::*;
 
 /// The kind of a heading.
@@ -11,6 +11,12 @@ pub const LEVEL: &str = "level";
 
 /// A heading: text at the size its level picks, in bold.
 pub struct Heading;
+
+impl Plugin for Heading {
+    fn block(&self) -> Option<&dyn BlockPlugin> {
+        Some(self)
+    }
+}
 
 impl BlockPlugin for Heading {
     fn kind(&self) -> BlockType {

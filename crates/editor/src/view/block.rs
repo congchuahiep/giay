@@ -2,13 +2,17 @@
 
 use std::cell::Cell;
 
+use freya::elements::paragraph::Paragraph;
 use freya::prelude::*;
 
 use super::editor::BlockLayouts;
 use super::span::run_span;
-use crate::editing::{DocumentEditor, Point};
+use crate::editing::{Editor, Point};
 use crate::input::{self, GoalColumn};
-use crate::model::{Block, BlockId, BlockType, grapheme_to_utf16, split_at_grapheme};
+use crate::model::{
+    Block, BlockId, BlockType, GraphemeOffset, Inline, InlineAtom, grapheme_to_utf16,
+    len_graphemes, split_at_grapheme,
+};
 use crate::plugin::{BlockChrome, Registry};
 
 /// A block's measured paragraph, and the width its text was laid out with.
@@ -31,7 +35,7 @@ pub(super) struct BlockLayout {
 pub struct BlockView {
     id: BlockId,
     kind: BlockType,
-    editor: State<DocumentEditor>,
+    editor: State<Editor>,
     layouts: BlockLayouts,
     goal_column: GoalColumn,
     plugins: Registry,
@@ -42,7 +46,7 @@ impl BlockView {
     pub(super) fn new(
         id: BlockId,
         kind: BlockType,
-        editor: State<DocumentEditor>,
+        editor: State<Editor>,
         layouts: BlockLayouts,
         goal_column: GoalColumn,
         plugins: Registry,
@@ -68,11 +72,12 @@ impl Component for BlockView {
         let holder = use_state(ParagraphHolder::default);
         let applied_focus = use_hook(|| Cell::new(0u64));
 
-        let (block, model_text, caret, highlights, preedit) = {
+        let (block, model_text, alt_text, caret, highlights, preedit) = {
             let state = editor.read();
-            let doc = state.doc();
+            let doc = state.document();
             let block = doc.block(id).cloned().unwrap_or_else(|| Block::new(id, self.kind));
-            let model_text = block.plain_text();
+            let model_text = block.text();
+            let alt_text = block.text_plain();
             let caret =
                 state.caret_offset_in(id).map(|offset| grapheme_to_utf16(&model_text, offset));
             let highlights = state.selection_range_in(id).map(|range| {
@@ -84,7 +89,7 @@ impl Component for BlockView {
             let preedit =
                 state.preedit_in(id).map(|(offset, composing)| (offset, composing.to_string()));
 
-            (block, model_text, caret, highlights, preedit)
+            (block, model_text, alt_text, caret, highlights, preedit)
         };
 
         use_side_effect(move || {
@@ -100,7 +105,6 @@ impl Component for BlockView {
         });
 
         let theme = theme.read();
-        let code_color = theme.color(ColorRole::SurfacePrimary);
         let text_color = theme.color(ColorRole::TextPrimary);
 
         let width = holder
@@ -112,7 +116,6 @@ impl Component for BlockView {
             .unwrap_or(0.0);
         self.layouts.set(id, BlockLayout { holder: holder.read().clone(), width });
         let caret = (focus() != Focus::Not).then_some(caret).flatten();
-        let has_preedit = preedit.is_some();
 
         let on_mouse_down = {
             let text = model_text.clone();
@@ -172,6 +175,7 @@ impl Component for BlockView {
                 let key = event.key.clone();
                 let modifiers = event.modifiers;
                 let mut editor = editor;
+
                 let holder = holder.read();
                 let neighbour =
                     |block: BlockId| layouts.get(block).map(|layout| (layout.holder, layout.width));
@@ -198,33 +202,29 @@ impl Component for BlockView {
             editor.write().set_preedit(text);
         };
 
-        let text = paragraph()
+        let mut text = paragraph()
             .holder(holder.read().clone())
             .a11y_id(a11y_id)
             .a11y_focusable(true)
             .a11y_role(AccessibilityRole::MultilineTextInput)
-            .a11y_alt(model_text.clone())
+            .a11y_alt(alt_text)
             .width(Size::fill())
             .color(text_color)
             .cursor(CursorIcon::Text)
             .cursor_color(text_color)
             .highlight_color(theme.color(ColorRole::TextHighlight))
             .cursor_index(caret)
-            .highlights(highlights.map(|range| vec![range]))
-            .maybe(has_preedit, |element| {
-                let (offset, composing) = preedit.unwrap();
-                let (before, after) = split_at_grapheme(&model_text, offset);
-                element
-                    .span(before.to_string())
-                    .span(Span::new(composing).text_decoration(TextDecoration::Underline))
-                    .span(after.to_string())
-            })
-            .maybe(!has_preedit, |element| match self.plugins.spans(&block, &theme) {
-                Some(spans) => element.spans_iter(spans.into_iter()),
-                None => element.spans_iter(
-                    block.runs().iter().map(|run| run_span(&run.text, run.marks, code_color)),
-                ),
-            })
+            .highlights(highlights.map(|range| vec![range]));
+
+        let has_atoms = block.inlines().iter().any(|inline| matches!(inline, Inline::Atom(_)));
+        let plugin_spans = if has_atoms { None } else { self.plugins.spans(&block, &theme) };
+
+        text = match (preedit.as_ref(), plugin_spans) {
+            (None, Some(spans)) => text.spans_iter(spans.into_iter()),
+            _ => fill(block.inlines(), text, &theme, &self.plugins, preedit.as_ref()),
+        };
+
+        let text = text
             .on_key_down(on_key_down)
             .on_ime_preedit(on_ime_preedit)
             .on_mouse_down(on_mouse_down)
@@ -235,6 +235,85 @@ impl Component for BlockView {
     }
 
     fn render_key(&self) -> DiffKey {
-        self.key.clone().or(self.default_key())
+        self.key.clone().or(DiffKey::U64(self.id.get()))
     }
+}
+
+/// Add the block's content to `paragraph`: one span per text run, one child per
+/// atom, and the composition where the input method is showing it.
+fn fill(
+    inlines: &[Inline],
+    mut paragraph: Paragraph,
+    theme: &Theme,
+    plugins: &Registry,
+    preedit: Option<&(GraphemeOffset, String)>,
+) -> Paragraph {
+    let code_color = theme.color(ColorRole::SurfacePrimary);
+    let atom_background = theme.color(ColorRole::SurfaceSecondary);
+    let atom_color = theme.color(ColorRole::TextPrimary);
+    let mut taken = 0;
+    let mut pending = preedit;
+
+    for inline in inlines {
+        if pending.is_some_and(|(offset, _)| offset.get() == taken) {
+            if let Some((_, composing)) = pending {
+                paragraph = paragraph.span(composing_span(composing));
+                pending = None;
+            }
+        }
+
+        match inline {
+            Inline::Text(inline) => {
+                let len = len_graphemes(&inline.text);
+                match pending {
+                    Some((offset, composing))
+                        if offset.get() > taken && offset.get() < taken + len =>
+                    {
+                        let (before, after) = split_at_grapheme(
+                            &inline.text,
+                            GraphemeOffset::new(offset.get() - taken),
+                        );
+                        paragraph = paragraph
+                            .span(run_span(before, inline.marks, code_color))
+                            .span(composing_span(composing))
+                            .span(run_span(after, inline.marks, code_color));
+                        pending = None;
+                    }
+                    _ => {
+                        paragraph = paragraph.span(run_span(&inline.text, inline.marks, code_color))
+                    }
+                }
+                taken += len;
+            }
+            Inline::Atom(atom) => {
+                paragraph = match plugins.atom(atom, theme) {
+                    Some(element) => paragraph.child(element),
+                    None => paragraph.child(atom_chip(atom, atom_background, atom_color)),
+                };
+                taken += 1;
+            }
+        }
+    }
+
+    if let Some((_, composing)) = pending {
+        paragraph = paragraph.span(composing_span(composing));
+    }
+
+    paragraph
+}
+
+/// The element an unclaimed atom is drawn as, measured by the paragraph as an
+/// inline child.
+fn atom_chip(atom: &InlineAtom, background: Color, color: Color) -> impl IntoElement {
+    rect()
+        .background(background)
+        .corner_radius(4.)
+        .padding(Gaps::new(1., 4., 1., 4.))
+        .color(color)
+        .child(atom.text().to_string())
+}
+
+/// The span the input method composition is drawn with.
+fn composing_span(text: &str) -> Span<'static> {
+    Span::new(text.to_string()).text_decoration(TextDecoration::Underline)
 }

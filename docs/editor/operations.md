@@ -1,57 +1,63 @@
-# Ba tầng thao tác: primitive, command, routing
+# Hai tầng thao tác: dữ liệu và command
 
 Mọi thao tác trong editor thuộc đúng một trong ba tầng dưới đây. Chọn sai tầng là lý do phổ biến nhất khiến logic chuỗi, logic selection hoặc logic phím trộn vào nhau.
 
 | Tầng | Nằm ở | Biết gì | Sửa gì | Ví dụ |
 | --- | --- | --- | --- | --- |
-| Primitive | `model` (`Block`, `Document`) | chỉ tham số truyền vào | đúng một đối tượng | `Block::insert_text` |
-| Command | `editing` (`DocumentEditor`) | selection, preedit | document qua primitive, và trạng thái phiên | `DocumentEditor::insert_text` |
-| Routing | `input` (`keyboard.rs`) | phím, và layout khi phím cần | không sửa gì, chỉ gọi command | `Key::Named(Enter)` |
+| Data | `model` (`Block`, `Document`) | chỉ dữ liệu | không sửa; constructor tạo dữ liệu mới | `Block::text` |
+| Command | `editing` (`Editor`) | selection, preedit, schema | document và trạng thái phiên | `Editor::insert_text` |
+| Routing | `input` (`keyboard.rs`) | phím, và layout khi phím cần | không sửa gì, chỉ gọi command | `Key::named(Enter)` |
 
-## 1. Primitive
+## 1. Data: không có mutator
 
-Một primitive sửa dữ liệu với **mọi thứ nó cần đều nằm trong tham số**:
+`Block` và `Document` chỉ có hàm đọc và constructor:
 
 ```rust
-// model/block.rs
-pub fn insert_text(&mut self, index: GraphemeOffset, text: &str) -> GraphemeOffset;
-pub fn remove_range(&mut self, range: Range<GraphemeOffset>);
-pub fn toggle_mark(&mut self, range: Range<GraphemeOffset>, mark: Mark);
-pub fn text_range(&self, range: Range<GraphemeOffset>) -> String;
-pub fn split_at_grapheme(&mut self, index: GraphemeOffset) -> Vec<(char, Marks)>;
+// model/document.rs
+pub fn from_blocks(blocks: impl IntoIterator<Item = (BlockType, BlockAttrs, String)>) -> Self;
+pub fn block(&self, id: BlockId) -> Option<&Block>;
+pub fn blocks(&self) -> &[Block];
 ```
 
-Ba tính chất của tầng này:
+Field của chúng là `pub(crate)`, nên code trong crate chạm được, nhưng **không có method `&mut self` nào**. Mọi thuật toán sửa nằm trong `editing`:
 
-- **Không đọc trạng thái ẩn**: không biết selection, preedit hay phím. Muốn bật đậm cho nửa đầu câu, bạn phải tự truyền range, primitive không tự suy ra từ caret.
-- **Mutation chỉ trên `self`**, và trả về đủ kết quả để người gọi không phải đoán: `insert_text` trả offset sau khi chèn vì nó là nơi duy nhất biết text rơi vào đâu.
-- **Giữ bất biến của dữ liệu**: run được gộp lại, marks được kế thừa, grapheme được đổi sang char/byte đúng chỗ. Đó là lý do primitive nằm trong `model`, cạnh `runs` private.
+- `editing/editor.rs` giữ các command và các helper `block_mut`, `allocate_id`.
+- `editing/inline.rs` giữ các phương thức tĩnh của `Editor` cho danh sách inline: `normalize`, `split_off`, `remove_range`, `toggle_mark_range`.
 
-Ngoại lệ có state, cần biết: `Document::split` lấy id mới từ `next_id`. Đó là state duy nhất ngoài text, và nó thuộc về `Document` chứ không phải phiên sửa.
+Ba tính chất của tầng dữ liệu:
 
-Primitive **không** phải hàm thuần theo nghĩa hàm số: nó nhận `&mut self` và sửa dữ liệu. Nó *tường minh*: đầu vào là tham số, hiệu ứng nằm trên chính đối tượng đó, đầu ra là kiểu có nghĩa.
+- **Không đọc trạng thái ẩn**: không biết selection, preedit hay phím.
+- **Không sửa tại chỗ từ bên ngoài**: chỉ `Editor` có quyền gọi các helper sửa.
+- **Constructor tạo dữ liệu hợp lệ**: importer/JSON/CRDT dùng `Document::from_blocks` và `Block::with_text`, không cần mutator.
 
 ## 2. Command
 
-Một command là một ý định của người dùng, đặt tên theo việc người ta muốn chứ không theo cách làm:
+Một command là một ý định của người dùng, đặt tên theo việc người ta muốn chứ không theo cách làm. Có hai dạng, phân biệt bằng hậu tố:
 
 ```rust
 // editing/editor.rs
-pub fn insert_text(&mut self, text: &str);      // "gõ chữ này"
-pub fn insert_newline(&mut self);               // "ngắt dòng"
-pub fn delete_backward(&mut self);              // "xoá lùi"
-pub fn toggle_mark(&mut self, mark: Mark);      // "bật/tắt đậm cho vùng đang chọn"
-pub fn select_all(&mut self);
+
+// Không hậu tố: tác động tại selection hiện tại
+pub fn insert_text(&mut self, text: &str);
+pub fn insert_newline(&mut self);
+pub fn delete_backward(&mut self);
+pub fn toggle_mark(&mut self, mark: Mark);
+pub fn set_block_kind(&mut self, kind: BlockType, attrs: BlockAttrs);
+
+// Có hậu tố _at: nhận vị trí tường minh
+pub fn insert_text_at(&mut self, block: BlockId, index: GraphemeOffset, text: &str);
+pub fn remove_range_at(&mut self, block: BlockId, range: Range<GraphemeOffset>);
+pub fn split_block_at(&mut self, block: BlockId, at: GraphemeOffset, kind: BlockType, attrs: BlockAttrs);
+pub fn toggle_mark_at(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: Mark);
 ```
 
-Khác primitive ở ba điểm, và đây là câu trả lời cho câu "nó có side effect không":
+Ba tính chất của command:
 
-- **Phụ thuộc ẩn**: nó đọc `self.selection` và `self.preedit`, thứ không có trong tham số.
+- **Phụ thuộc ẩn ở dạng không hậu tố**: nó đọc `self.selection` và `self.preedit`, thứ không có trong tham số.
 - **Hiệu ứng ẩn**: nó có thể xoá preedit, gọi `request_focus` (tăng `seq`), đổi `dragging`, và chạm nhiều block cùng lúc.
-- **Chỉ ghép primitive**: command không tự cắt chuỗi hay tự gộp run. Nếu một command phải làm việc đó, tức là thiếu primitive.
-- **Chỉ mở visibility khi cần**: command là `pub` khi ngoài crate gọi (toolbar gọi `toggle_mark_at_selection`, `set_block_kind_at_selection`, `refocus`; plugin gọi `insert_text` qua `on_key`), là `pub(crate)` khi chỉ `input` gọi (`insert_newline`, `delete_backward`, `delete_forward`, `select_all`), còn lại private. Nhờ vậy không có đường nào sửa document mà bỏ qua bảng phím.
+- **Dạng `_at` không di chuyển selection**: nó trả về vị trí sau khi sửa; caller gọi `place_caret` nếu muốn caret đi theo.
 
-Ví dụ `delete_backward`: đọc selection, nếu selection không thu gọn thì xoá vùng chọn, nếu caret đứng giữa block thì gọi `Block::remove_range`, nếu caret đứng đầu block thì gọi `Document::merge_with_previous` và xin focus cho block trên.
+Ví dụ `delete_backward`: đọc selection, nếu selection không thu gọn thì gọi `delete_across_blocks_at`; nếu caret đứng giữa block thì gọi `remove_range_at`; nếu caret đứng đầu block thì gọi `merge_block_into_previous_at` và xin focus cho block trên.
 
 ## 3. Routing
 
@@ -60,7 +66,7 @@ Routing chỉ là bảng ánh xạ, không có logic, và nó sống ở `input`
 ```rust
 // input/keyboard.rs
 pub(crate) fn handle_key(
-    editor: &mut DocumentEditor,
+    editor: &mut Editor,
     key: &Key,
     modifiers: Modifiers,
     layout: Option<CaretLayout<'_>>,
@@ -74,63 +80,62 @@ pub(crate) fn handle_key(
 }
 ```
 
-`ArrowUp` và `ArrowDown` là hai arm trong cùng match đó, không phải một đường riêng: chúng dùng `CaretLayout` để tính dòng, các phím khác bỏ qua nó. Nhờ vậy một phím chỉ có một chỗ khai báo, và `view` không phải tách riêng hai phím để chuyển cho tầng khác.
+`input` không gọi `.document()`: nó chỉ dùng các hàm đọc và command của `Editor` (`block_text`, `block_len`, `next_block`, `previous_block`). Checker chặn `.document()` trong tầng này.
 
-`CaretLayout` là `Some` khi phím đến từ một block đã đo layout; trong test hoặc khi layout chưa xong thì là `None`, và hai phím dọc không làm gì. Nó mang paragraph đã đo của block hiện tại, cùng một hàm tra paragraph của block khác do `view` truyền vào, nên `input` không cần biết sổ layout nằm ở đâu.
+`ArrowUp` và `ArrowDown` là hai arm trong cùng match đó, không phải một đường riêng: chúng dùng `CaretLayout` để tính dòng, các phím khác bỏ qua nó.
 
-Cột của caret được nhớ giữa các lần nhấn `Up`/`Down` liên tiếp (goal column, như CodeMirror và các trình duyệt làm), và chỉ bị xoá khi caret đổi cột bằng cách khác: một phím khác, click chuột, hoặc kéo chuột. Nếu không nhớ cột thì mỗi lần nhảy lại tính lại từ caret vừa đáp, và caret trôi ngang dần.
+`CaretLayout` là `Some` khi phím đến từ một block đã đo layout; trong test hoặc khi layout chưa xong thì là `None`, và hai phím dọc không làm gì.
 
-Cột được đo từ **mép trái của editor**, không phải từ chữ. Mỗi block ghi lại bề rộng mà paragraph của nó được layout; block nào thụt text vào (list marker, hay checkbox sau này) thì paragraph hẹp hơn đúng phần thụt đó. Vì vậy cột lưu dưới dạng `x − width` và được đổi lại thành `column + width` ở block đích: hiệu bề rộng đo được chính là hiệu indent, không có hằng số nào được đoán.
+Cột của caret được nhớ giữa các lần nhấn `Up`/`Down` liên tiếp (goal column), và chỉ bị xoá khi caret đổi cột bằng cách khác. Cột được đo từ mép trái của editor và lưu dưới dạng `x − width`, nên hiệu bề rộng đo được giữa hai block chính là hiệu indent.
 
 Một arm chỉ được gọi đúng một command. Nếu một arm dài hơn một dòng, logic đang bị đặt sai tầng.
 
 ### Plugin bắt phím
 
-Mỗi loại block có một plugin, và plugin của block đang giữ caret được hỏi trước toàn bộ bảng mặc định:
+Phím đi qua hai mức plugin trước khi tới bảng mặc định: mọi plugin nhận phím trước, rồi tới plugin của block đang giữ caret:
 
 ```rust
-// input/keyboard.rs
-pub(crate) trait KeyPlugin {
-    /// Whether the plugin handled the key. `false` lets the key reach the default table.
-    fn on_key(&self, editor: &mut DocumentEditor, key: &Key, modifiers: Modifiers) -> bool;
+// plugin/mod.rs
+impl KeyPlugin for Registry {
+    fn on_key(&self, editor: &mut Editor, key: &Key, modifiers: Modifiers) -> bool {
+        if self.0.iter().any(|plugin| Plugin::on_key(plugin.as_ref(), editor, key, modifiers)) {
+            return true;
+        }
+
+        match editor.block_kind_at_caret().and_then(|kind| self.block_plugin(kind)) {
+            Some(plugin) => BlockPlugin::on_key(plugin, editor, key, modifiers),
+            None => false,
+        }
+    }
 }
 ```
 
-`CaretLayout` mang thêm `plugin: Option<&dyn KeyPlugin>`, và `handle_key` hỏi nó trước mọi arm:
-
-```rust
-let plugin = layout.as_ref().and_then(|layout| layout.plugin);
-if plugin.is_some_and(|plugin| plugin.on_key(editor, key, modifiers)) {
-    return true;
-}
-```
-
-Bốn tính chất của cơ chế này:
-
-- **Thứ tự cố định**: plugin trước, bảng mặc định sau. Phím plugin đã xử lý thì không arm nào chạy, nên không có chuyện Tab vừa indent vừa di chuyển caret.
-- **Trait nằm ở `input`, không ở `plugin`**: `input` phải gọi được nó, mà `input` không được import tầng trên. `plugin` cầm `Registry`, và `Registry` implement `KeyPlugin` bằng cách tra plugin của `block_kind_at_caret()`.
-- **Không có layout thì không có plugin**: `layout = None` (test, hoặc block chưa được đo) thì bảng mặc định chạy như cũ.
-- **Plugin dựng sẵn trả `false`**: ba plugin `paragraph`, `heading`, `list` chưa bắt phím nào, nên hành vi hiện tại không đổi. Hai nhánh của cơ chế có test riêng ở `input/keyboard.rs`.
+- **Thứ tự cố định**: plugin trước, bảng mặc định sau.
+- **Hai mức là hai loại phím khác nhau**: `Plugin::on_key` là hành vi của plugin (mention bắt Enter khi menu mở); `BlockPlugin::on_key` chỉ chạy khi caret ở đúng kind đó (Tab trong code block).
+- **Trait nằm ở `input`**: `input` phải gọi được nó, mà `input` không được import tầng trên; `Registry` implement `KeyPlugin`.
+- **Không có layout thì không có plugin**: `layout = None` thì bảng mặc định chạy như cũ.
 
 ## Chọn tầng khi thêm hành vi
 
 | Muốn thêm | Đặt ở |
 | --- | --- |
-| Tổ hợp của primitive đã có (Enter, Backspace, Ctrl+B, chọn tất cả) | command mới trong `DocumentEditor` |
-| Phép biến đổi text mà primitive chưa có (paste có định dạng, chèn atom) | primitive mới trong `Block`, có test ở tầng model, rồi command gọi nó |
+| Tổ hợp command đã có (Enter, Backspace, Ctrl+B, chọn tất cả) | command mới trong `Editor` |
+| Phép sửa inline mới (paste có định dạng, thay range bằng atom) | phương thức tĩnh trong `editing/inline.rs`, rồi command `_at` trong `Editor` |
 | Phím mới cho hành vi đã có | thêm một arm vào `handle_key` |
-| Phím riêng của một loại block (Tab trong table, Enter trong code block) | `on_key` của plugin loại đó, trong crate của nó ở `crates/blocks` |
-| Loại block mới (quote, code, table) | một crate trong `crates/blocks`: `BlockType` mới cộng các khóa attrs, `BlockPlugin` (`render`, `rule`, `on_key`), rồi đăng ký nó trong `Registry` của `app` |
-| Nút mới trên toolbar | `crates/toolbar`, thanh nút biết các loại cụ thể còn `editor` thì không |
+| Phím riêng của một loại block (Tab trong table, Enter trong code block) | `BlockPlugin::on_key` của loại đó, trong crate của nó ở `crates/plugins` |
+| Loại block mới (quote, code, table) | một crate trong `crates/plugins`: `BlockType` mới cộng các khóa attrs, `BlockPlugin` (`render`, `rule`, `on_key`), `Plugin::block`, rồi đăng ký trong `Registry` của `app` |
+| Loại inline atom mới (mention, equation) | một crate trong `crates/plugins`: `AtomType` mới, `AtomPlugin` (`render`), `Plugin::atom`, rồi đăng ký trong `Registry` của `app` |
+| Hành vi và UI đi kèm plugin (menu khi gõ `@`, slash menu) | `Plugin::on_key` cho phím, `Plugin::overlay` cho popup; plugin tự vẽ và tự đặt vị trí element của nó |
+| Nút mới trên toolbar | `crates/toolbar` |
 
-## Cặp trùng tên: `toggle_mark` hai tầng
+## Cặp `_at` của cùng một ý định
 
 ```rust
-// Primitive: biết đúng range, không biết caret
-Block::toggle_mark(range, Mark::Bold)
+// Tại selection
+Editor::toggle_mark(Mark::Bold)
 
-// Command: tự lấy selection và chia theo block, rồi gọi primitive
-DocumentEditor::toggle_mark(Mark::Bold)
+// Tại vị trí tường minh
+Editor::toggle_mark_at(block, range, Mark::Bold)
 ```
 
-Trùng tên là cố ý: cùng một ý nghĩa "bật/tắt mark", khác nhau ở chỗ ai quyết định range. Nếu chỗ gọi nhầm tầng, compiler không báo, nhưng khác biệt nằm ở tham số: một bên cần range, một bên thì không.
+Cùng một ý nghĩa "bật/tắt mark", khác nhau ở chỗ ai quyết định range: selection hay caller. Hậu tố `_at` là dấu hiệu duy nhất; không có method `_at` nào tự đọc selection.

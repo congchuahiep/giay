@@ -54,8 +54,8 @@ pub const DARK_COLORS: &[(ColorRole, Color)] = &[
     (ColorRole::Error, Color::from_rgb(223, 84, 82)),    // #DF5452
     (ColorRole::Info, Color::from_rgb(82, 156, 202)),    // #529CCA
     // Surfaces
-    (ColorRole::Background, Color::from_rgb(25, 25, 25)), // #191919
-    (ColorRole::SurfacePrimary, Color::from_rgb(55, 55, 55)), // #373737
+    (ColorRole::Background, Color::from_argb(76, 58, 58, 58)), // #191919
+    (ColorRole::SurfacePrimary, Color::from_rgb(55, 55, 55)),  // #373737
     (ColorRole::SurfaceSecondary, Color::from_rgb(44, 44, 44)), // hover
     (ColorRole::SurfaceTertiary, Color::from_rgb(32, 32, 32)), // #202020 sidebar
     (ColorRole::SurfaceInverse, Color::from_rgb(90, 90, 90)),

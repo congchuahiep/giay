@@ -8,8 +8,19 @@ use super::BlockType;
 /// What a block kind makes the editor do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockRule {
-    /// Whether Enter keeps the kind instead of starting the schema's default kind.
+    /// Whether pressing `Enter` key (making a new block) keeps the kind instead of starting the
+    /// schema's default kind.
     pub is_continuation: bool,
+
+    /// Disallow block can store a Atom Inline, that is, the block text is stored as written,
+    /// not as a structured document.
+    ///
+    /// Example
+    /// -------
+    /// A code block stores its text as written, the other plugin, like `@` for mention,
+    /// can not be triggered by typing `@` in a code block. So that means code block plugin must
+    /// set `is_verbatim` to `true`.
+    pub is_verbatim: bool,
 }
 
 /// The block rules the editor knows, and the kind a kind without a rule falls
@@ -41,9 +52,17 @@ impl Schema {
         self.default_kind
     }
 
-    /// Add or replace the rule of one kind.
+    /// Add or replace the rule of `kind`.
     pub fn insert(&mut self, kind: BlockType, rule: BlockRule) {
         self.rules.insert(kind, rule);
+    }
+
+    /// Whether blocks of `kind` store their text as written.
+    pub fn is_verbatim(&self, kind: BlockType) -> bool {
+        match self.rules.get(&kind) {
+            Some(rule) => rule.is_verbatim,
+            None => false,
+        }
     }
 }
 
@@ -68,7 +87,7 @@ mod tests {
     #[test]
     fn a_continuation_rule_keeps_the_kind() {
         let mut schema = Schema::new(TEXT);
-        schema.insert(list(), BlockRule { is_continuation: true });
+        schema.insert(list(), BlockRule { is_continuation: true, ..BlockRule::default() });
 
         assert_eq!(schema.continuation(list()), list());
     }

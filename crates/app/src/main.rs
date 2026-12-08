@@ -2,11 +2,15 @@ use block_code::Code;
 use block_heading::{Heading, LEVEL as HEADING_LEVEL};
 use block_list::{List, ORDERED as LIST_ORDERED};
 use block_paragraph::Paragraph;
-use editor::{BlockAttrs, Document, DocumentEditor, Editor, Registry};
+use editor::{
+    Block, BlockAttrs, Document, Editor, EditorView, GraphemeOffset, PluginOverlays, Point,
+    Registry,
+};
 use freya::{
     prelude::*,
     winit::platform::windows::{BackdropType, WindowExtWindows},
 };
+use mention::{Mention, Person};
 use theme::use_window_theme;
 use toolbar::Toolbar;
 
@@ -15,8 +19,9 @@ fn main() {
         LaunchConfig::new().with_window(
             WindowConfig::new(|| {
                 let registry = registry();
-                let editor =
-                    DocumentEditor::new(sample_document(), registry.schema(block_paragraph::KIND));
+                let mut editor =
+                    Editor::new(sample_document(), registry.schema(block_paragraph::KIND));
+                sample_mention(&mut editor);
 
                 App { editor, registry, key: DiffKey::None }
             })
@@ -34,7 +39,7 @@ fn main() {
 /// The window: the toolbar above the block list.
 #[derive(PartialEq)]
 struct App {
-    editor: DocumentEditor,
+    editor: Editor,
     registry: Registry,
     key: DiffKey,
 }
@@ -82,13 +87,14 @@ impl Component for App {
                             .main_align(Alignment::Center)
                             .child(Toolbar::new(editor)),
                     )
+                    .child(PluginOverlays::new(editor, self.registry.clone()))
                     .child(
                         ScrollView::new()
                             .width(Size::fill())
                             .height(Size::flex(1.))
                             .spacing(12.)
                             .child(
-                                Editor::new(editor, self.registry.clone())
+                                EditorView::new(editor, self.registry.clone())
                                     .padding(24.)
                                     .margin(Gaps::new(0., 0., 88., 0.)),
                             ),
@@ -99,7 +105,23 @@ impl Component for App {
 
 /// The plugins the editor runs with.
 fn registry() -> Registry {
-    Registry::new(vec![Box::new(Paragraph), Box::new(Heading), Box::new(List), Box::new(Code)])
+    Registry::new(vec![
+        Box::new(Paragraph),
+        Box::new(Heading),
+        Box::new(List),
+        Box::new(Code),
+        Box::new(Mention::new(people())),
+    ])
+}
+
+/// The people the demo can mention.
+fn people() -> Vec<Person> {
+    vec![
+        Person { id: "u_alice".to_string(), name: "Alice".to_string() },
+        Person { id: "u_bao".to_string(), name: "Bảo".to_string() },
+        Person { id: "u_chi".to_string(), name: "Chi".to_string() },
+        Person { id: "u_dung".to_string(), name: "Dũng".to_string() },
+    ]
 }
 
 fn sample_document() -> Document {
@@ -330,4 +352,25 @@ fn sample_document() -> Document {
             "The toolbar acts on the block you edited last".to_string(),
         ),
     ])
+}
+
+/// Replace the intro paragraph with a short line that holds one mention.
+fn sample_mention(editor: &mut Editor) {
+    let Some(id) = editor.document().blocks().get(1).map(Block::id) else {
+        return;
+    };
+    let end = editor.block_len(id).unwrap_or(GraphemeOffset::ZERO);
+    let alice = Person { id: "u_alice".to_string(), name: "Alice".to_string() };
+
+    editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+    editor.place_caret(Point { block_id: id, index: end }, true);
+    editor.insert_text("Type ");
+    if let Some(index) = editor.replace_range_with_atom_at(
+        id,
+        GraphemeOffset::new(5)..GraphemeOffset::new(5),
+        mention::atom(&alice),
+    ) {
+        editor.place_caret(Point { block_id: id, index }, false);
+    }
+    editor.insert_text(" to see a mention chip, or @ to pick one.");
 }

@@ -2,20 +2,20 @@
 
 use block_heading::LEVEL as HEADING_LEVEL;
 use block_list::ORDERED as LIST_ORDERED;
-use editor::{BlockAttrs, DocumentEditor, Mark};
+use editor::{BlockAttrs, Editor, Mark};
 use freya::prelude::*;
 use ui::{Button, PressScaleExt};
 
 /// The formatting toolbar above the block list.
 #[derive(PartialEq)]
 pub struct Toolbar {
-    editor: State<DocumentEditor>,
+    editor: State<Editor>,
     key: DiffKey,
 }
 
 impl Toolbar {
     /// The toolbar acting on `editor`, the same state the block list edits.
-    pub fn new(editor: State<DocumentEditor>) -> Self {
+    pub fn new(editor: State<Editor>) -> Self {
         Self { editor, key: DiffKey::None }
     }
 }
@@ -66,7 +66,7 @@ impl Component for Toolbar {
                     .rounded_lg()
                     .on_press(move |_: Event<PressEventData>| {
                         let mut state = editor.write();
-                        state.set_block_kind_at_selection(kind, attrs.clone());
+                        state.set_block_kind(kind, attrs.clone());
                         state.refocus();
                     })
                     .child(label)
@@ -136,11 +136,11 @@ impl Component for Toolbar {
 }
 
 /// The press handler that toggles `mark` over the selection.
-fn toggles(editor: State<DocumentEditor>, mark: Mark) -> impl Fn(Event<PressEventData>) {
+fn toggles(editor: State<Editor>, mark: Mark) -> impl Fn(Event<PressEventData>) {
     move |_: Event<PressEventData>| {
         let mut editor = editor;
         let mut state = editor.write();
-        state.toggle_mark_at_selection(mark);
+        state.toggle_mark(mark);
         state.refocus();
     }
 }

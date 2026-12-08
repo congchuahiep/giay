@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use freya::prelude::*;
 
-use crate::editing::DocumentEditor;
+use crate::editing::Editor;
 use crate::input::GoalColumn;
 use crate::model::BlockId;
 use crate::plugin::Registry;
@@ -15,38 +15,38 @@ use super::block::{BlockLayout, BlockView};
 
 /// The block list: one scrolling element per block.
 #[derive(PartialEq)]
-pub struct Editor {
-    editor: State<DocumentEditor>,
+pub struct EditorView {
+    editor: State<Editor>,
     registry: Registry,
     layout: LayoutData,
     key: DiffKey,
 }
 
-impl Editor {
+impl EditorView {
     /// The block list for `editor`, drawing each block with the plugin the
     /// registry holds for its kind.
-    pub fn new(editor: State<DocumentEditor>, registry: Registry) -> Self {
+    pub fn new(editor: State<Editor>, registry: Registry) -> Self {
         let layout = LayoutData::default();
 
         Self { editor, registry, layout, key: DiffKey::None }
     }
 }
 
-impl KeyExt for Editor {
+impl KeyExt for EditorView {
     fn key_mut(&mut self) -> &mut DiffKey {
         &mut self.key
     }
 }
 
-impl LayoutExt for Editor {
+impl LayoutExt for EditorView {
     fn layout_mut(&mut self) -> &mut LayoutData {
         &mut self.layout
     }
 }
 
-impl ContainerExt for Editor {}
+impl ContainerExt for EditorView {}
 
-impl Component for Editor {
+impl Component for EditorView {
     fn render(&self) -> impl IntoElement {
         let editor = self.editor;
         let layouts = use_hook(BlockLayouts::default);
@@ -55,7 +55,12 @@ impl Component for Editor {
 
         let blocks = {
             let state = editor.read();
-            state.doc().blocks().iter().map(|block| (block.id(), block.kind())).collect::<Vec<_>>()
+            state
+                .document()
+                .blocks()
+                .iter()
+                .map(|block| (block.id(), block.kind()))
+                .collect::<Vec<_>>()
         };
 
         rect().layout(self.layout.clone()).width(Size::fill()).spacing(2.).children(
