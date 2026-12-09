@@ -21,6 +21,10 @@ pub struct BlockRule {
     /// can not be triggered by typing `@` in a code block. So that means code block plugin must
     /// set `is_verbatim` to `true`.
     pub is_verbatim: bool,
+
+    /// Whether a block holds no editable text. The caret still stops inside it,
+    /// but typing does nothing and the plugin draws the whole block.
+    pub is_void: bool,
 }
 
 /// The block rules the editor knows, and the kind a kind without a rule falls
@@ -70,6 +74,14 @@ impl Schema {
     pub fn is_verbatim(&self, kind: BlockType) -> bool {
         match self.rules.get(&kind) {
             Some(rule) => rule.is_verbatim,
+            None => false,
+        }
+    }
+
+    /// Whether blocks of `kind` hold no editable text.
+    pub fn is_void(&self, kind: BlockType) -> bool {
+        match self.rules.get(&kind) {
+            Some(rule) => rule.is_void,
             None => false,
         }
     }

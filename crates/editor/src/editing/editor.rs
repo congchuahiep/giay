@@ -167,6 +167,14 @@ impl Editor {
             return;
         }
 
+        if self.is_void_at_caret() {
+            let block = self.selection.focus.block_id;
+            if let Some(point) = self.delete_block_at(block) {
+                self.place_caret(point, false);
+            }
+            return;
+        }
+
         let caret = self.selection.focus;
         if !caret.index.is_zero() {
             self.remove_range_at(caret.block_id, caret.index - 1..caret.index);
@@ -186,10 +194,39 @@ impl Editor {
         }
     }
 
+    /// Remove `block`, returning where the caret belongs afterwards.
+    pub fn delete_block_at(&mut self, block: BlockId) -> Option<Point> {
+        let index = self.doc.block_index(block)?;
+        self.doc.blocks.remove(index);
+
+        if self.doc.blocks.is_empty() {
+            let id = self.allocate_id();
+            self.doc.blocks.push(Block::new(id, self.schema.default_kind()));
+            return Some(Point { block_id: id, index: GraphemeOffset::ZERO });
+        }
+
+        if let Some(previous) = index.checked_sub(1).and_then(|index| self.doc.blocks.get(index)) {
+            return Some(Point { block_id: previous.id(), index: previous.len_graphemes() });
+        }
+
+        self.doc
+            .blocks
+            .first()
+            .map(|block| Point { block_id: block.id(), index: GraphemeOffset::ZERO })
+    }
+
     /// Delete the selection, or the grapheme after the caret, or merge the next
     /// block into this one.
     pub fn delete_forward(&mut self) {
         if self.delete_selection() {
+            return;
+        }
+
+        if self.is_void_at_caret() {
+            let block = self.selection.focus.block_id;
+            if let Some(point) = self.delete_block_at(block) {
+                self.place_caret(point, false);
+            }
             return;
         }
 
@@ -261,6 +298,10 @@ impl Editor {
 
     /// Insert an atom at the caret, replacing the selection.
     pub fn insert_atom(&mut self, atom: InlineAtom) {
+        if self.is_void_at_caret() {
+            return;
+        }
+
         self.delete_selection();
 
         let caret = self.selection.focus;
@@ -342,6 +383,20 @@ impl Editor {
         let is_empty = block.is_empty();
         let inherited = block.attrs().clone();
 
+        if self.schema.is_void(kind) {
+            if let Some(created) = self.split_block_at(
+                caret.block_id,
+                GraphemeOffset::ZERO,
+                self.schema.default_kind(),
+                BlockAttrs::default(),
+            ) {
+                self.selection =
+                    Selection::caret(Point { block_id: created, index: GraphemeOffset::ZERO });
+                self.request_focus(created);
+            }
+            return;
+        }
+
         if is_empty && kind != self.schema.default_kind() {
             self.set_block_kind_at(
                 caret.block_id,
@@ -364,6 +419,10 @@ impl Editor {
 
     /// Insert text at the caret, replacing the selection.
     pub fn insert_text(&mut self, text: &str) {
+        if self.is_void_at_caret() {
+            return;
+        }
+
         self.delete_selection();
 
         let caret = self.selection.focus;
@@ -402,6 +461,11 @@ impl Editor {
     /// which are not stored any atom inline, so it calls as "verbatim" block
     pub fn is_verbatim_at_caret(&self) -> bool {
         self.block_kind_at_caret().is_some_and(|kind| self.schema.is_verbatim(kind))
+    }
+
+    /// Whether the block at the caret holds no editable text.
+    pub fn is_void_at_caret(&self) -> bool {
+        self.block_kind_at_caret().is_some_and(|kind| self.schema.is_void(kind))
     }
 
     /// Returns the marks that cover the entire selection, for the toolbar to
@@ -710,6 +774,25 @@ mod tests {
         Schema::new(TEXT)
     }
 
+    /// A kind that holds no editable text.
+    const VOID: BlockType = BlockType::new("divider");
+
+    /// A schema where `VOID` holds no editable text.
+    fn void_schema() -> Schema {
+        let mut schema = schema();
+        schema.insert(VOID, BlockRule { is_void: true, ..BlockRule::default() });
+        schema
+    }
+
+    fn void_editor(blocks: &[(BlockType, &str)]) -> Editor {
+        Editor::new(
+            Document::from_blocks(
+                blocks.iter().map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
+            ),
+            void_schema(),
+        )
+    }
+
     fn editor(blocks: &[(BlockType, &str)]) -> Editor {
         Editor::new(
             Document::from_blocks(
@@ -753,6 +836,73 @@ mod tests {
 
         assert_eq!(text_of(&editor, id), "heXYllo");
         assert_eq!(editor.caret(), Point { block_id: id, index: GraphemeOffset::new(4) });
+    }
+
+    #[test]
+    fn typing_in_a_void_block_does_nothing() {
+        let mut editor = void_editor(&[(VOID, "")]);
+        let id = ids(&editor)[0];
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+
+        editor.insert_text("x");
+
+        assert_eq!(text_of(&editor, id), "");
+        assert_eq!(editor.document().blocks().len(), 1);
+    }
+
+    #[test]
+    fn enter_on_a_void_block_starts_a_text_block_after_it() {
+        let mut editor = void_editor(&[(VOID, "")]);
+        let id = ids(&editor)[0];
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+
+        editor.insert_newline();
+
+        let blocks = editor.document().blocks();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].kind(), VOID);
+        assert_eq!(blocks[1].kind(), TEXT);
+        assert_eq!(editor.caret().block_id, blocks[1].id());
+    }
+
+    #[test]
+    fn backspace_on_a_void_block_deletes_it() {
+        let mut editor = void_editor(&[(TEXT, "one"), (VOID, "")]);
+        let first = ids(&editor)[0];
+        let void = ids(&editor)[1];
+        editor.place_caret(Point { block_id: void, index: GraphemeOffset::ZERO }, false);
+
+        editor.delete_backward();
+
+        assert_eq!(ids(&editor), [first]);
+        assert_eq!(editor.caret(), Point { block_id: first, index: at(3) });
+    }
+
+    #[test]
+    fn delete_forward_on_a_void_block_deletes_it() {
+        let mut editor = void_editor(&[(VOID, ""), (TEXT, "two")]);
+        let void = ids(&editor)[0];
+        let second = ids(&editor)[1];
+        editor.place_caret(Point { block_id: void, index: GraphemeOffset::ZERO }, false);
+
+        editor.delete_forward();
+
+        assert_eq!(ids(&editor), [second]);
+        assert_eq!(editor.caret(), Point { block_id: second, index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn deleting_the_only_void_block_leaves_an_empty_text_block() {
+        let mut editor = void_editor(&[(VOID, "")]);
+        let void = ids(&editor)[0];
+        editor.place_caret(Point { block_id: void, index: GraphemeOffset::ZERO }, false);
+
+        editor.delete_backward();
+
+        let blocks = editor.document().blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].kind(), TEXT);
+        assert_ne!(blocks[0].id(), void);
     }
 
     #[test]
