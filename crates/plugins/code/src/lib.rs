@@ -7,7 +7,8 @@ mod theme;
 pub use theme::CodeColor;
 
 use editor::{
-    Block, BlockChrome, BlockPlugin, BlockRule, BlockType, Editor, Key, Modifiers, NamedKey, Plugin,
+    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor,
+    HtmlElement, Key, Modifiers, NamedKey, Plugin,
 };
 use freya::prelude::*;
 
@@ -39,6 +40,18 @@ impl Plugin for Code {
 }
 
 impl BlockPlugin for Code {
+    fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
+        (element.tag == "pre").then(|| BlockData {
+            kind: KIND,
+            attrs: BlockAttrs::default(),
+            inlines: element.inlines.clone(),
+        })
+    }
+
+    fn html(&self, _block: &Block, inner: &str) -> String {
+        format!("<pre><code>{inner}</code></pre>")
+    }
+
     fn kind(&self) -> BlockType {
         KIND
     }
@@ -51,7 +64,7 @@ impl BlockPlugin for Code {
         match key {
             NamedKey::Enter if modifiers.contains(Modifiers::SHIFT) => editor.insert_newline(),
             NamedKey::Enter => editor.insert_text("\n"),
-            // A real `\t` would need the paragraph's text to differ from the
+            // TODO: A real `\t` would need the paragraph's text to differ from the
             // block's text, and the caret, the selection and hit-testing all use
             // the paragraph's offsets. Three ways to do it later:
             // 1. one space per tab, which keeps every offset but shows one column;
@@ -66,17 +79,17 @@ impl BlockPlugin for Code {
         true
     }
 
-    fn render(&self, chrome: BlockChrome<'_>) -> Element {
-        let surface: Color = theme::color(chrome.theme, CodeColor::Background)
-            .unwrap_or_else(|| chrome.theme.color(ColorRole::SurfacePrimary));
-        let id = chrome.block.id();
-        let active = chrome.block.attrs().text(LANGUAGE).unwrap_or("");
-        let state = chrome.state;
+    fn render(&self, parts: BlockParts<'_>) -> Element {
+        let surface: Color = theme::color(parts.theme, CodeColor::Background)
+            .unwrap_or_else(|| parts.theme.color(ColorRole::SurfacePrimary));
+        let id = parts.block.id();
+        let active = parts.block.attrs().text(LANGUAGE).unwrap_or("");
+        let state = parts.state;
 
         let picker = Select::new().selected_item(active.to_string()).children(
             lang::NAMES.iter().copied().map(|name| {
                 let mut state = state;
-                let next = chrome.block.attrs().clone().with_text(LANGUAGE, name);
+                let next = parts.block.attrs().clone().with_text(LANGUAGE, name);
 
                 MenuItem::new()
                     .selected(name == active)
@@ -96,11 +109,11 @@ impl BlockPlugin for Code {
                 .background(surface)
                 .corner_radius(8.)
                 .spacing(8.)
-                .border(Border::new().fill(chrome.theme.color(ColorRole::Border)).width(1.))
+                .border(Border::new().fill(parts.theme.color(ColorRole::Border)).width(1.))
                 .child(
                     rect().position(Position::new_absolute().top(-28.).right(-16.)).child(picker),
                 )
-                .child(chrome.text.font_size(15.).font_family(FONT_FAMILY)),
+                .child(parts.text.font_size(15.).font_family(FONT_FAMILY)),
         )
     }
 

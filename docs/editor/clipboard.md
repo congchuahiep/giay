@@ -9,7 +9,7 @@ Một lần copy ghi nhiều dạng cùng lúc. Một lần paste đọc theo đ
 
 Thứ tự này là hợp đồng, không phải chi tiết cài đặt: nó quyết định cái gì được coi là "đầy đủ nhất" khi nhiều nguồn cùng có mặt.
 
-> Trạng thái: tài liệu mô tả hợp đồng đích. Code hiện tại chưa có clipboard; phần này được làm sau khi inline atom xong.
+> Trạng thái: JSON trong HTML, HTML và plain text đã có, cùng parser HTML cho các tag phổ biến. Markdown và slot MIME riêng chưa có.
 
 ## Giới hạn của Freya hôm nay
 
@@ -109,5 +109,5 @@ Ngoại lệ duy nhất là block **verbatim**, tức block lưu source text nh�
 ## Việc chưa làm
 
 - Slot JSON và `text/markdown` (chờ Freya mở `DataFormat`).
-- Parser HTML và Markdown cho dòng paste từ ngoài vào.
-- Markdown writer.
+- Parser HTML đầy đủ: hôm nay chỉ đọc `h1`-`h6`, `p`, `div`, `li`, `pre`, `br`, `strong`/`b`, `em`/`i`, `code`, `s`/`del`.
+- Parser và writer Markdown.

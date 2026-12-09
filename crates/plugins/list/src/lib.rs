@@ -1,6 +1,9 @@
 //! The list block kind.
 
-use editor::{Block, BlockChrome, BlockPlugin, BlockRule, BlockType, Editor, Plugin};
+use editor::{
+    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor,
+    HtmlElement, Plugin,
+};
 use freya::prelude::*;
 
 /// The kind of a list item.
@@ -22,12 +25,28 @@ impl Plugin for List {
 }
 
 impl BlockPlugin for List {
+    fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
+        (element.tag == "li").then(|| BlockData {
+            kind: KIND,
+            attrs: BlockAttrs::from_flag(
+                ORDERED,
+                element.attrs.get("ordered").is_some_and(|ordered| ordered == "true"),
+            ),
+            inlines: element.inlines.clone(),
+        })
+    }
+
+    fn html(&self, block: &Block, inner: &str) -> String {
+        let tag = if block.attrs().flag(ORDERED).unwrap_or(false) { "ol" } else { "ul" };
+        format!("<{tag}><li>{inner}</li></{tag}>")
+    }
+
     fn kind(&self) -> BlockType {
         KIND
     }
 
-    fn render(&self, chrome: BlockChrome<'_>) -> Element {
-        let marker = marker(&chrome.state.read(), chrome.block);
+    fn render(&self, parts: BlockParts<'_>) -> Element {
+        let marker = marker(&parts.state.read(), parts.block);
 
         Element::from(
             rect()
@@ -39,12 +58,12 @@ impl BlockPlugin for List {
                 .child(
                     rect().width(Size::px(INDENT_WIDTH)).main_align(Alignment::End).child(
                         label()
-                            .color(chrome.theme.color(ColorRole::TextSecondary))
+                            .color(parts.theme.color(ColorRole::TextSecondary))
                             .font_size(16.)
                             .text(marker),
                     ),
                 )
-                .child(chrome.text),
+                .child(parts.text),
         )
     }
 

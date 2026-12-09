@@ -1,0 +1,110 @@
+//! The core plugin contract: what a plugin is, and what a block or an atom adds
+//! to it.
+
+use std::collections::BTreeMap;
+
+use freya::elements::paragraph::Paragraph;
+use freya::prelude::*;
+
+use crate::editing::Editor;
+use crate::model::{AtomType, Block, BlockData, BlockRule, BlockType, Inline, InlineAtom};
+
+/// The parts of a block a plugin draws from: the block, the state it belongs to,
+/// the theme, and the paragraph the editor already built.
+pub struct BlockParts<'a> {
+    /// The block being drawn.
+    pub block: &'a Block,
+    /// The editing state the block belongs to.
+    pub state: State<Editor>,
+    /// The theme the block is drawn with.
+    pub theme: &'a Theme,
+    /// The paragraph, with the caret, the selection and the input handlers already set.
+    pub text: Paragraph,
+}
+
+/// One HTML element a paste reads, with the runs already carrying their marks.
+pub struct HtmlElement {
+    /// The lowercase tag name.
+    pub tag: String,
+    /// The attributes of the opening tag.
+    pub attrs: BTreeMap<String, String>,
+    /// The runs inside the element.
+    pub inlines: Vec<Inline>,
+}
+
+/// What a plugin adds to the editor.
+///
+/// A plugin may draw a block kind, an inline atom kind, or both, and it may claim
+/// keys and draw UI of its own.
+pub trait Plugin {
+    /// The atom plugin this plugin provides, if it provides one.
+    fn atom(&self) -> Option<&dyn AtomPlugin> {
+        None
+    }
+
+    /// The block plugin this plugin provides, if it provides one.
+    fn block(&self) -> Option<&dyn BlockPlugin> {
+        None
+    }
+
+    /// Whether the plugin handled the key; `false` lets the key reach the block
+    /// of the caret and then the default table.
+    fn on_key(&self, _editor: &mut Editor, _key: &Key, _modifiers: Modifiers) -> bool {
+        false
+    }
+
+    /// The element the plugin draws over the block list, if it has one to draw.
+    fn overlay(&self, _editor: State<Editor>, _theme: &Theme) -> Option<Element> {
+        None
+    }
+}
+
+/// What a block kind adds to the default text block.
+pub trait BlockPlugin: Plugin {
+    /// The kind this plugin draws.
+    fn kind(&self) -> BlockType;
+
+    /// The block a pasted HTML element names, or `None` when this kind does not
+    /// read that element.
+    fn from_html(&self, _element: &HtmlElement) -> Option<BlockData> {
+        None
+    }
+
+    /// The HTML element a block of this kind is written as, around `inner`.
+    fn html(&self, _block: &Block, inner: &str) -> String {
+        format!("<p>{inner}</p>")
+    }
+
+    /// Whether the plugin handled the key; `false` lets the key reach the
+    /// default table.
+    fn on_key(&self, _editor: &mut Editor, _key: &Key, _modifiers: Modifiers) -> bool {
+        false
+    }
+
+    /// The element a block is drawn as, around the text the editor built.
+    fn render(&self, parts: BlockParts<'_>) -> Element {
+        Element::from(parts.text)
+    }
+
+    /// The rule the editor keeps for this kind.
+    fn rule(&self) -> BlockRule {
+        BlockRule::default()
+    }
+
+    /// The spans a block's text is drawn with, or `None` to draw one span per
+    /// run. The spans must cover the block's text exactly, or the caret and the
+    /// selection land on the wrong characters.
+    fn spans(&self, _block: &Block, _theme: &Theme) -> Option<Vec<Span<'static>>> {
+        None
+    }
+}
+
+/// What an inline atom kind adds to an atom.
+pub trait AtomPlugin: Plugin {
+    /// The kind this plugin draws.
+    fn kind(&self) -> AtomType;
+
+    /// The element an atom is drawn as, measured by the paragraph as an inline
+    /// child.
+    fn render(&self, atom: &InlineAtom, theme: &Theme) -> Element;
+}

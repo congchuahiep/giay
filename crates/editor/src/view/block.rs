@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use freya::clipboard::{Clipboard, DataFormat, DataValue, TransferData};
 use freya::elements::paragraph::Paragraph;
 use freya::prelude::*;
 
@@ -13,7 +14,7 @@ use crate::model::{
     Block, BlockId, BlockType, GraphemeOffset, Inline, InlineAtom, grapheme_to_utf16,
     len_graphemes, split_at_grapheme,
 };
-use crate::plugin::{BlockChrome, Registry};
+use crate::plugin::{BlockParts, Registry};
 
 /// A block's measured paragraph, and the width its text was laid out with.
 #[derive(Clone)]
@@ -168,6 +169,7 @@ impl Component for BlockView {
             let layouts = self.layouts.clone();
             let goal = self.goal_column.clone();
             let plugins = self.plugins.clone();
+            let clipboard = ViewClipboard { editor, plugins: plugins.clone() };
             move |event: Event<KeyboardEventData>| {
                 event.stop_propagation();
                 event.prevent_default();
@@ -192,6 +194,7 @@ impl Component for BlockView {
                         goal: &goal,
                         plugin: Some(&plugins),
                     }),
+                    &clipboard,
                 );
             }
         };
@@ -231,7 +234,7 @@ impl Component for BlockView {
             .on_mouse_move(on_mouse_move)
             .on_global_pointer_up(on_global_pointer_up);
 
-        self.plugins.render(BlockChrome { block: &block, state: editor, theme: &theme, text })
+        self.plugins.render(BlockParts { block: &block, state: editor, theme: &theme, text })
     }
 
     fn render_key(&self) -> DiffKey {
@@ -316,4 +319,49 @@ fn atom_chip(atom: &InlineAtom, background: Color, color: Color) -> impl IntoEle
 /// The span the input method composition is drawn with.
 fn composing_span(text: &str) -> Span<'static> {
     Span::new(text.to_string()).text_decoration(TextDecoration::Underline)
+}
+
+/// The clipboard a block view hands to the key table.
+struct ViewClipboard {
+    editor: State<Editor>,
+    plugins: Registry,
+}
+
+impl ViewClipboard {
+    fn write(&self, data: Option<(String, String)>) {
+        if let Some((plain, html)) = data {
+            Clipboard::set_deferred(
+                TransferData::text(plain).with(DataFormat::Html, DataValue::Text(html)),
+            );
+        }
+    }
+}
+
+impl input::ClipboardHost for ViewClipboard {
+    fn copy(&self, editor: &Editor) {
+        self.write(self.plugins.copy(editor));
+    }
+
+    fn cut(&self, editor: &mut Editor) {
+        let data = self.plugins.copy(editor);
+        editor.delete_selection();
+        self.write(data);
+    }
+
+    fn paste(&self) {
+        let plugins = self.plugins.clone();
+        let mut editor = self.editor;
+
+        spawn_global(async move {
+            if let Ok(DataValue::Text(html)) = Clipboard::get(DataFormat::Html).await {
+                let mut state = editor.write();
+                plugins.paste(&mut state, &html);
+                return;
+            }
+            if let Ok(text) = Clipboard::get_text().await {
+                let mut state = editor.write();
+                plugins.paste_plain(&mut state, &text);
+            }
+        });
+    }
 }

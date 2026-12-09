@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use crate::model::{
-    Block, BlockAttrs, BlockId, BlockType, Document, GraphemeOffset, Inline, InlineAtom,
+    Block, BlockAttrs, BlockData, BlockId, BlockType, Document, GraphemeOffset, Inline, InlineAtom,
     InlineText, Mark, Marks, Schema, len_graphemes,
 };
 
@@ -17,8 +17,8 @@ use super::{Point, Selection};
 /// The document, the caret and the selection, edited as one unit.
 #[derive(Clone, PartialEq)]
 pub struct Editor {
-    doc: Document,
-    schema: Schema,
+    pub(super) doc: Document,
+    pub(super) schema: Schema,
     selection: Selection,
     preedit: Option<(Point, String)>,
     dragging: bool,
@@ -53,6 +53,17 @@ impl Editor {
         self.doc.block(self.caret().block_id)
     }
 
+    /// Return all the block id in `start` and `end` blocks range
+    pub fn block_ids_between(&self, start: BlockId, end: BlockId) -> Vec<BlockId> {
+        let (Some(start_index), Some(end_index)) =
+            (self.doc.block_index(start), self.doc.block_index(end))
+        else {
+            return Vec::new();
+        };
+
+        self.doc.blocks()[start_index..=end_index].iter().map(Block::id).collect()
+    }
+
     /// Returns the kind of the current caret block, if there is one.
     pub fn block_kind_at_caret(&self) -> Option<BlockType> {
         self.block_at_caret().map(Block::kind)
@@ -66,6 +77,36 @@ impl Editor {
     /// The text `block` is measured and indexed by, if the document holds it.
     pub fn block_text(&self, block: BlockId) -> Option<String> {
         self.doc.block(block).map(Block::text)
+    }
+
+    /// The blocks the selection covers, with the boundary blocks cut down to the
+    /// selected range.
+    pub fn blocks_at_selection(&self) -> Vec<Block> {
+        let (start, end) = self.get_selection_points();
+        if start == end {
+            return Vec::new();
+        }
+
+        let mut blocks = Vec::new();
+        for id in self.block_ids_between(start.block_id, end.block_id) {
+            let Some(block) = self.doc.block(id) else {
+                continue;
+            };
+            let Some(range) = self.local_range(id, start, end) else {
+                continue;
+            };
+
+            let mut inlines = block.inlines().to_vec();
+            Self::split_off(&mut inlines, range.end);
+            let selected = Self::split_off(&mut inlines, range.start);
+
+            let mut selected_block = Block::new(block.id(), block.kind());
+            selected_block.attrs = block.attrs().clone();
+            selected_block.inlines = selected;
+            blocks.push(selected_block);
+        }
+
+        blocks
     }
 
     /// Returns the current caret position.
@@ -86,6 +127,11 @@ impl Editor {
             selection if selection.focus.block_id == block => Some(selection.focus.index),
             _ => None,
         }
+    }
+
+    /// The kind a new block gets when its kind has no rule of its own.
+    pub fn default_kind(&self) -> BlockType {
+        self.schema.default_kind()
     }
 
     /// Delete everything between two points, merging the two boundary blocks into
@@ -113,6 +159,77 @@ impl Editor {
         Some(start)
     }
 
+    /// Delete the selection, or the grapheme before the caret, or merge the caret block into the
+    /// one above it or change the block kind to Paragraph if the caret is at the start of a
+    /// special block.
+    pub fn delete_backward(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
+
+        let caret = self.selection.focus;
+        if !caret.index.is_zero() {
+            self.remove_range_at(caret.block_id, caret.index - 1..caret.index);
+            self.selection =
+                Selection::caret(Point { block_id: caret.block_id, index: caret.index - 1 });
+            return;
+        }
+
+        if self.block_kind_at_caret() != Some(self.schema.default_kind()) {
+            self.set_block_kind(self.schema.default_kind(), BlockAttrs::default());
+            return;
+        }
+
+        if let Some((previous, index)) = self.merge_block_into_previous_at(caret.block_id) {
+            self.selection = Selection::caret(Point { block_id: previous, index });
+            self.request_focus(previous);
+        }
+    }
+
+    /// Delete the selection, or the grapheme after the caret, or merge the next
+    /// block into this one.
+    pub fn delete_forward(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
+
+        let caret = self.selection.focus;
+        let Some(block) = self.doc.block(caret.block_id) else {
+            return;
+        };
+        let length = block.len_graphemes();
+
+        if caret.index < length {
+            self.remove_range_at(caret.block_id, caret.index..caret.index + 1);
+            return;
+        }
+
+        if let Some(next) = self.doc.next_block_id(caret.block_id) {
+            self.delete_across_blocks_at((caret.block_id, length), (next, GraphemeOffset::ZERO));
+        }
+    }
+
+    /// Remove the selected text, if any.
+    pub fn delete_selection(&mut self) -> bool {
+        if self.selection.is_collapsed() {
+            return false;
+        }
+
+        let (start, end) = self.get_selection_points();
+        let Some((block, index)) =
+            self.delete_across_blocks_at((start.block_id, start.index), (end.block_id, end.index))
+        else {
+            return false;
+        };
+
+        let previous = self.selection.focus.block_id;
+        self.selection = Selection::caret(Point { block_id: block, index });
+        if block != previous {
+            self.focus_caret();
+        }
+        true
+    }
+
     /// Returns the document being edited.
     pub fn document(&self) -> &Document {
         &self.doc
@@ -126,6 +243,20 @@ impl Editor {
     /// Returns the current focus request, if there is one.
     pub fn focus_request(&self) -> Option<(BlockId, u64)> {
         self.focus_request
+    }
+
+    /// The selection as `start` and `end` [`Point`]s in document order.
+    ///
+    /// Drag up or left and `focus` comes before `anchor`; every range operation
+    /// wants the ordered pair, so it is computed here once instead of at each
+    /// call site.
+    pub fn get_selection_points(&self) -> (Point, Point) {
+        let (start, end) = self.doc.order_points(
+            (self.selection.anchor.block_id, self.selection.anchor.index),
+            (self.selection.focus.block_id, self.selection.focus.index),
+        );
+
+        (Point { block_id: start.0, index: start.1 }, Point { block_id: end.0, index: end.1 })
     }
 
     /// Insert an atom at the caret, replacing the selection.
@@ -153,6 +284,49 @@ impl Editor {
         target.inlines.append(&mut tail);
         Self::normalize(&mut target.inlines);
         Some(index + 1)
+    }
+
+    /// Insert `blocks` at the caret, replacing the selection, and leave the caret
+    /// after the pasted text.
+    pub fn insert_blocks(&mut self, blocks: Vec<BlockData>) {
+        if blocks.is_empty() {
+            return;
+        }
+
+        self.delete_selection();
+        let caret = self.caret();
+        let Some(index) = self.doc.block_index(caret.block_id) else {
+            return;
+        };
+
+        let tail = Self::split_off(&mut self.doc.blocks[index].inlines, caret.index);
+        let was_empty = self.doc.blocks[index].is_empty();
+
+        let mut blocks = blocks.into_iter();
+        let first = blocks.next().expect("blocks is not empty");
+        if was_empty {
+            self.doc.blocks[index].kind = first.kind;
+            self.doc.blocks[index].attrs = first.attrs;
+        }
+        self.doc.blocks[index].inlines.extend(first.inlines);
+
+        let mut last = index;
+        for block in blocks {
+            let id = self.allocate_id();
+            let mut created = Block::new(id, block.kind);
+            created.attrs = block.attrs;
+            created.inlines = block.inlines;
+            last += 1;
+            self.doc.blocks.insert(last, created);
+        }
+
+        let length = self.doc.blocks[last].len_graphemes();
+        self.doc.blocks[last].inlines.extend(tail);
+        Self::normalize(&mut self.doc.blocks[last].inlines);
+
+        let point = Point { block_id: self.doc.blocks[last].id(), index: length };
+        self.place_caret(point, false);
+        self.request_focus(point.block_id);
     }
 
     /// Split the caret block, or leave the heading or list the caret is in when
@@ -341,6 +515,22 @@ impl Editor {
         Some(range.start + 1)
     }
 
+    /// Select the whole document.
+    pub fn select_all(&mut self) {
+        let Some(first) = self.doc.blocks().first() else {
+            return;
+        };
+        let Some(last) = self.doc.blocks().last() else {
+            return;
+        };
+
+        self.selection = Selection {
+            anchor: Point { block_id: first.id(), index: GraphemeOffset::ZERO },
+            focus: Point { block_id: last.id(), index: last.len_graphemes() },
+        };
+        self.focus_caret();
+    }
+
     /// The part of the selection that falls inside `block`, as grapheme
     /// offsets.
     ///
@@ -445,92 +635,34 @@ impl Editor {
 }
 
 impl Editor {
-    /// Delete the selection, or the grapheme before the caret, or merge the caret block into the
-    /// one above it or change the block kind to Paragraph if the caret is at the start of a
-    /// special block.
-    pub(crate) fn delete_backward(&mut self) {
-        if self.delete_selection() {
-            return;
-        }
-
-        let caret = self.selection.focus;
-        if !caret.index.is_zero() {
-            self.remove_range_at(caret.block_id, caret.index - 1..caret.index);
-            self.selection =
-                Selection::caret(Point { block_id: caret.block_id, index: caret.index - 1 });
-            return;
-        }
-
-        if self.block_kind_at_caret() != Some(self.schema.default_kind()) {
-            self.set_block_kind(self.schema.default_kind(), BlockAttrs::default());
-            return;
-        }
-
-        if let Some((previous, index)) = self.merge_block_into_previous_at(caret.block_id) {
-            self.selection = Selection::caret(Point { block_id: previous, index });
-            self.request_focus(previous);
-        }
-    }
-
-    /// Delete the selection, or the grapheme after the caret, or merge the next
-    /// block into this one.
-    pub(crate) fn delete_forward(&mut self) {
-        if self.delete_selection() {
-            return;
-        }
-
-        let caret = self.selection.focus;
-        let Some(block) = self.doc.block(caret.block_id) else {
-            return;
-        };
-        let length = block.len_graphemes();
-
-        if caret.index < length {
-            self.remove_range_at(caret.block_id, caret.index..caret.index + 1);
-            return;
-        }
-
-        if let Some(next) = self.doc.next_block_id(caret.block_id) {
-            self.delete_across_blocks_at((caret.block_id, length), (next, GraphemeOffset::ZERO));
-        }
-    }
-
-    /// Select the whole document.
-    pub(crate) fn select_all(&mut self) {
-        let Some(first) = self.doc.blocks().first() else {
-            return;
-        };
-        let Some(last) = self.doc.blocks().last() else {
-            return;
-        };
-
-        self.selection = Selection {
-            anchor: Point { block_id: first.id(), index: GraphemeOffset::ZERO },
-            focus: Point { block_id: last.id(), index: last.len_graphemes() },
-        };
-        self.focus_caret();
-    }
-}
-
-impl Editor {
     /// The next block id, with the document counter moved past it.
-    fn allocate_id(&mut self) -> BlockId {
+    pub(super) fn allocate_id(&mut self) -> BlockId {
         let id = BlockId::new(self.doc.next_id);
         self.doc.next_id += 1;
         id
     }
 
-    /// Return all the block id in `start` and `end` blocks range
-    fn block_ids_between(&self, start: BlockId, end: BlockId) -> Vec<BlockId> {
-        let (Some(start_index), Some(end_index)) =
-            (self.doc.block_index(start), self.doc.block_index(end))
-        else {
-            return Vec::new();
-        };
-
-        self.doc.blocks()[start_index..=end_index].iter().map(Block::id).collect()
+    /// Intersect an ordered selection with one block, described in that block's
+    /// own grapheme offsets.
+    pub(super) fn local_range(
+        &self,
+        block: BlockId,
+        start: Point,
+        end: Point,
+    ) -> Option<Range<GraphemeOffset>> {
+        let length = self.doc.block(block)?.len_graphemes();
+        let from = if block == start.block_id { start.index } else { GraphemeOffset::ZERO };
+        let to = if block == end.block_id { end.index } else { length };
+        (from < to).then_some(from..to)
     }
 
+    pub(super) fn request_focus(&mut self, block: BlockId) {
+        self.seq += 1;
+        self.focus_request = Some((block, self.seq));
+    }
+}
+
+impl Editor {
     /// The block with this id, mutably.
     fn block_mut(&mut self, block: BlockId) -> Option<&mut Block> {
         self.doc.blocks.iter_mut().find(|target| target.id() == block)
@@ -552,27 +684,6 @@ impl Editor {
         Point { block_id: point.block_id, index }
     }
 
-    /// Remove the selected text, if any.
-    fn delete_selection(&mut self) -> bool {
-        if self.selection.is_collapsed() {
-            return false;
-        }
-
-        let (start, end) = self.get_selection_points();
-        let Some((block, index)) =
-            self.delete_across_blocks_at((start.block_id, start.index), (end.block_id, end.index))
-        else {
-            return false;
-        };
-
-        let previous = self.selection.focus.block_id;
-        self.selection = Selection::caret(Point { block_id: block, index });
-        if block != previous {
-            self.focus_caret();
-        }
-        true
-    }
-
     /// Ask for keyboard focus on the block holding the caret.
     ///
     /// The view draws a caret only inside the focused block, so focus has to
@@ -580,39 +691,6 @@ impl Editor {
     fn focus_caret(&mut self) {
         let block = self.selection.focus.block_id;
         self.request_focus(block);
-    }
-
-    /// The selection as `start` and `end` [`Point`]s in document order.
-    ///
-    /// Drag up or left and `focus` comes before `anchor`; every range operation
-    /// wants the ordered pair, so it is computed here once instead of at each
-    /// call site.
-    fn get_selection_points(&self) -> (Point, Point) {
-        let (start, end) = self.doc.order_points(
-            (self.selection.anchor.block_id, self.selection.anchor.index),
-            (self.selection.focus.block_id, self.selection.focus.index),
-        );
-
-        (Point { block_id: start.0, index: start.1 }, Point { block_id: end.0, index: end.1 })
-    }
-
-    /// Intersect an ordered selection with one block, described in that block's
-    /// own grapheme offsets.
-    fn local_range(
-        &self,
-        block: BlockId,
-        start: Point,
-        end: Point,
-    ) -> Option<Range<GraphemeOffset>> {
-        let length = self.doc.block(block)?.len_graphemes();
-        let from = if block == start.block_id { start.index } else { GraphemeOffset::ZERO };
-        let to = if block == end.block_id { end.index } else { length };
-        (from < to).then_some(from..to)
-    }
-
-    fn request_focus(&mut self, block: BlockId) {
-        self.seq += 1;
-        self.focus_request = Some((block, self.seq));
     }
 }
 

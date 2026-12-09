@@ -114,6 +114,13 @@ impl BlockAttrs {
 }
 
 impl BlockAttrs {
+    /// Every attribute this block carries, in key order.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &AttrValue)> {
+        self.0.iter().map(|(key, value)| (key.as_str(), value))
+    }
+}
+
+impl BlockAttrs {
     fn with(mut self, key: impl Into<String>, value: AttrValue) -> Self {
         self.0.insert(key.into(), value);
         self
@@ -127,6 +134,14 @@ pub struct Block {
     pub(crate) kind: BlockType,
     pub(crate) attrs: BlockAttrs,
     pub(crate) inlines: Vec<Inline>,
+}
+
+/// One block's kind, attributes and inlines, with no id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockData {
+    pub kind: BlockType,
+    pub attrs: BlockAttrs,
+    pub inlines: Vec<Inline>,
 }
 
 impl Block {

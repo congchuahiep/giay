@@ -70,6 +70,7 @@ pub(crate) fn handle_key(
     key: &Key,
     modifiers: Modifiers,
     layout: Option<CaretLayout<'_>>,
+    clipboard: &dyn ClipboardHost,
 ) -> bool {
     match key {
         Key::Named(NamedKey::Enter) if !shift => editor.insert_newline(),
@@ -79,6 +80,8 @@ pub(crate) fn handle_key(
     }
 }
 ```
+
+`ClipboardHost` là cổng để `input` gọi copy, cut, paste mà không biết clipboard thật: `view` implement nó bằng `Clipboard` của Freya và `Registry`, test dùng một host rỗng. Nhờ vậy `view` không còn `match` trên phím, và routing chỉ nằm ở một chỗ.
 
 `input` không gọi `.document()`: nó chỉ dùng các hàm đọc và command của `Editor` (`block_text`, `block_len`, `next_block`, `previous_block`). Checker chặn `.document()` trong tầng này.
 
@@ -121,9 +124,10 @@ impl KeyPlugin for Registry {
 | --- | --- |
 | Tổ hợp command đã có (Enter, Backspace, Ctrl+B, chọn tất cả) | command mới trong `Editor` |
 | Phép sửa inline mới (paste có định dạng, thay range bằng atom) | phương thức tĩnh trong `editing/inline.rs`, rồi command `_at` trong `Editor` |
+| Copy, cut, paste | codec trong `plugin/clipboard.rs`; `view` đọc và ghi clipboard |
 | Phím mới cho hành vi đã có | thêm một arm vào `handle_key` |
 | Phím riêng của một loại block (Tab trong table, Enter trong code block) | `BlockPlugin::on_key` của loại đó, trong crate của nó ở `crates/plugins` |
-| Loại block mới (quote, code, table) | một crate trong `crates/plugins`: `BlockType` mới cộng các khóa attrs, `BlockPlugin` (`render`, `rule`, `on_key`), `Plugin::block`, rồi đăng ký trong `Registry` của `app` |
+| Loại block mới (quote, code, table) | một crate trong `crates/plugins`: `BlockType` mới cộng các khóa attrs, `BlockPlugin` (`render`, `rule`, `on_key`, `html`, `from_html`), `Plugin::block`, rồi đăng ký trong `Registry` của `app` |
 | Loại inline atom mới (mention, equation) | một crate trong `crates/plugins`: `AtomType` mới, `AtomPlugin` (`render`), `Plugin::atom`, rồi đăng ký trong `Registry` của `app` |
 | Hành vi và UI đi kèm plugin (menu khi gõ `@`, slash menu) | `Plugin::on_key` cho phím, `Plugin::overlay` cho popup; plugin tự vẽ và tự đặt vị trí element của nó |
 | Nút mới trên toolbar | `crates/toolbar` |

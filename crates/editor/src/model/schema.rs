@@ -38,6 +38,15 @@ impl Schema {
 }
 
 impl Schema {
+    /// The kind named `name`, or `None` when no rule carries that name.
+    pub fn block_type(&self, name: &str) -> Option<BlockType> {
+        if self.default_kind.name() == name {
+            return Some(self.default_kind);
+        }
+
+        self.rules.keys().copied().find(|kind| kind.name() == name)
+    }
+
     /// The kind a new block gets: the same kind for a continuation, otherwise
     /// the default kind.
     pub fn continuation(&self, kind: BlockType) -> BlockType {

@@ -42,6 +42,13 @@ pub(crate) struct CaretLayout<'a> {
     pub plugin: Option<&'a dyn KeyPlugin>,
 }
 
+/// The clipboard a key handler writes to and reads from.
+pub(crate) trait ClipboardHost {
+    fn copy(&self, editor: &Editor);
+    fn cut(&self, editor: &mut Editor);
+    fn paste(&self);
+}
+
 /// Run the command a key means, if the editor has one for it.
 ///
 /// The plugin of the block holding the caret sees the key first; a key it
@@ -52,6 +59,7 @@ pub(crate) fn handle_key(
     key: &Key,
     modifiers: Modifiers,
     layout: Option<CaretLayout<'_>>,
+    clipboard: &dyn ClipboardHost,
 ) -> bool {
     let plugin = layout.as_ref().and_then(|layout| layout.plugin);
     if plugin.is_some_and(|plugin| plugin.on_key(editor, key, modifiers)) {
@@ -104,8 +112,11 @@ pub(crate) fn handle_key(
         Key::Character(character) if is_ctrl => match character.to_ascii_lowercase().as_str() {
             "a" => editor.select_all(),
             "b" => editor.toggle_mark(Mark::Bold),
-            "i" => editor.toggle_mark(Mark::Italic),
+            "c" => clipboard.copy(editor),
             "e" => editor.toggle_mark(Mark::Code),
+            "i" => editor.toggle_mark(Mark::Italic),
+            "v" => clipboard.paste(),
+            "x" => clipboard.cut(editor),
             _ => return false,
         },
 
@@ -381,8 +392,17 @@ mod tests {
         editor.document().blocks().iter().map(Block::id).collect()
     }
 
+    /// A clipboard that reads and writes nothing.
+    struct NoClipboard;
+
+    impl ClipboardHost for NoClipboard {
+        fn copy(&self, _editor: &Editor) {}
+        fn cut(&self, _editor: &mut Editor) {}
+        fn paste(&self) {}
+    }
+
     fn press(editor: &mut Editor, key: Key, modifiers: Modifiers) {
-        handle_key(editor, &key, modifiers, None);
+        handle_key(editor, &key, modifiers, None, &NoClipboard);
     }
 
     /// The key sent to `plugin` as the plugin of `block`.
@@ -408,6 +428,7 @@ mod tests {
                 goal: &goal,
                 plugin: Some(plugin),
             }),
+            &NoClipboard,
         )
     }
 

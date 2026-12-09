@@ -3,5 +3,5 @@
 mod keyboard;
 mod pointer;
 
-pub(crate) use keyboard::{CaretLayout, GoalColumn, KeyPlugin, handle_key};
+pub(crate) use keyboard::{CaretLayout, ClipboardHost, GoalColumn, KeyPlugin, handle_key};
 pub(crate) use pointer::hit_test;

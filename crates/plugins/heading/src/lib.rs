@@ -1,6 +1,8 @@
 //! The heading block kind.
 
-use editor::{BlockChrome, BlockPlugin, BlockType, Plugin};
+use editor::{
+    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockType, HtmlElement, Plugin,
+};
 use freya::prelude::*;
 
 /// The kind of a heading.
@@ -19,15 +21,29 @@ impl Plugin for Heading {
 }
 
 impl BlockPlugin for Heading {
+    fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
+        let level = element.tag.strip_prefix('h')?.parse().ok()?;
+        (1..=6).contains(&level).then(|| BlockData {
+            kind: KIND,
+            attrs: BlockAttrs::from_number(LEVEL, level),
+            inlines: element.inlines.clone(),
+        })
+    }
+
+    fn html(&self, block: &Block, inner: &str) -> String {
+        let level = block.attrs().number(LEVEL).unwrap_or(1).clamp(1, 6);
+        format!("<h{level}>{inner}</h{level}>")
+    }
+
     fn kind(&self) -> BlockType {
         KIND
     }
 
-    fn render(&self, chrome: BlockChrome<'_>) -> Element {
-        let level = chrome.block.attrs().number(LEVEL).unwrap_or(1);
+    fn render(&self, parts: BlockParts<'_>) -> Element {
+        let level = parts.block.attrs().number(LEVEL).unwrap_or(1);
 
         Element::from(
-            chrome
+            parts
                 .text
                 .font_size(font_size(level))
                 .font_weight(FontWeight::BOLD)

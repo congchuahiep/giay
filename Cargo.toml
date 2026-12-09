@@ -9,5 +9,6 @@ edition = "2024"
 
 [workspace.dependencies]
 freya = { git = "https://github.com/freya-rs/freya", rev = "b80ba4f2d2f1983e8163a1930e274613a5ec9910" }
+serde_json = "1"
 unicode-segmentation = "1"
 bytes = "1"
