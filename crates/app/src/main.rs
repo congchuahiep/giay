@@ -25,7 +25,7 @@ fn main() {
 
                 App { editor, registry, key: DiffKey::None }
             })
-            .with_title("Freya WYSIWYG")
+            .with_title("Giấy")
             .with_transparency(true)
             .with_background(Color::TRANSPARENT)
             .with_window_handle(|window| {
@@ -129,7 +129,7 @@ fn sample_document() -> Document {
         (
             block_heading::KIND,
             BlockAttrs::from_number(HEADING_LEVEL, 1),
-            "Freya WYSIWYG".to_string(),
+            "Giấy".to_string(),
         ),
         (
             block_paragraph::KIND,
@@ -174,7 +174,7 @@ fn sample_document() -> Document {
         (
             block_heading::KIND,
             BlockAttrs::from_number(HEADING_LEVEL, 1),
-            "Freya WYSIWYG".to_string(),
+            "Giấy".to_string(),
         ),
         (
             block_paragraph::KIND,
@@ -219,7 +219,7 @@ fn sample_document() -> Document {
         (
             block_heading::KIND,
             BlockAttrs::from_number(HEADING_LEVEL, 1),
-            "Freya WYSIWYG".to_string(),
+            "Giấy".to_string(),
         ),
         (
             block_paragraph::KIND,
@@ -264,7 +264,7 @@ fn sample_document() -> Document {
         (
             block_heading::KIND,
             BlockAttrs::from_number(HEADING_LEVEL, 1),
-            "Freya WYSIWYG".to_string(),
+            "Giấy".to_string(),
         ),
         (
             block_paragraph::KIND,
@@ -309,7 +309,7 @@ fn sample_document() -> Document {
         (
             block_heading::KIND,
             BlockAttrs::from_number(HEADING_LEVEL, 1),
-            "Freya WYSIWYG".to_string(),
+            "Giấy".to_string(),
         ),
         (
             block_paragraph::KIND,
