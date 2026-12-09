@@ -206,6 +206,7 @@ name = "app"
 version = "0.1.0"
 dependencies = [
  "block-code",
+ "block-divider",
  "block-heading",
  "block-list",
  "block-paragraph",
@@ -623,6 +624,14 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "block-divider"
+version = "0.1.0"
+dependencies = [
+ "editor",
+ "freya",
 ]
 
 [[package]]

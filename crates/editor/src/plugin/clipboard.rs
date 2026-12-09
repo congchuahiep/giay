@@ -410,6 +410,12 @@ impl Parser<'_> {
     }
 
     fn open(&mut self, name: &str, attrs: BTreeMap<String, String>) {
+        if name == "hr" {
+            self.flush();
+            self.blocks.push(HtmlElement { tag: "hr".to_string(), attrs, inlines: Vec::new() });
+            return;
+        }
+
         match name {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "li" => {
                 self.flush();
@@ -641,6 +647,15 @@ mod tests {
         registry().paste(&mut editor, "<p>one &amp; two</p><p>three</p>");
 
         assert_eq!(texts(&editor), ["one & two", "three"]);
+    }
+
+    #[test]
+    fn a_divider_element_has_no_inlines() {
+        let elements = parse_html("<p>a</p><hr><p>b</p>");
+
+        assert_eq!(elements.len(), 3);
+        assert_eq!(elements[1].tag, "hr");
+        assert!(elements[1].inlines.is_empty());
     }
 
     #[test]

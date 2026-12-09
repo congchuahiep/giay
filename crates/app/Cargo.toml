@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 block-code = { path = "../plugins/code" }
+block-divider = { path = "../plugins/divider" }
 block-heading = { path = "../plugins/heading" }
 block-list = { path = "../plugins/list" }
 block-paragraph = { path = "../plugins/paragraph" }

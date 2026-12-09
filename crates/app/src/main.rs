@@ -1,4 +1,5 @@
 use block_code::Code;
+use block_divider::Divider;
 use block_heading::{Heading, LEVEL as HEADING_LEVEL};
 use block_list::{List, ORDERED as LIST_ORDERED};
 use block_paragraph::Paragraph;
@@ -110,6 +111,7 @@ fn registry() -> Registry {
         Box::new(Heading),
         Box::new(List),
         Box::new(Code),
+        Box::new(Divider),
         Box::new(Mention::new(people())),
     ])
 }
@@ -136,6 +138,7 @@ fn sample_document() -> Document {
             BlockAttrs::default(),
             "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
         ),
+        (block_divider::KIND, BlockAttrs::default(), String::new()),
         (
             block_heading::KIND,
             BlockAttrs::from_number(HEADING_LEVEL, 2),
