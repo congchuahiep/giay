@@ -372,6 +372,9 @@ impl Editor {
 
     /// Split the caret block, or leave the heading or list the caret is in when
     /// the block is empty.
+    ///
+    /// The new block keeps the kind a continuation rule names and starts with no
+    /// attributes, so `Enter` never carries the state of the block above.
     pub fn insert_newline(&mut self) {
         self.delete_selection();
 
@@ -381,7 +384,6 @@ impl Editor {
         };
         let kind = block.kind();
         let is_empty = block.is_empty();
-        let inherited = block.attrs().clone();
 
         if self.schema.is_void(kind) {
             if let Some(created) = self.split_block_at(
@@ -407,9 +409,9 @@ impl Editor {
         }
 
         let continuation = self.schema.continuation(kind);
-        let attrs = if continuation == kind { inherited } else { BlockAttrs::default() };
 
-        if let Some(created) = self.split_block_at(caret.block_id, caret.index, continuation, attrs)
+        if let Some(created) =
+            self.split_block_at(caret.block_id, caret.index, continuation, BlockAttrs::default())
         {
             self.selection =
                 Selection::caret(Point { block_id: created, index: GraphemeOffset::ZERO });
@@ -968,7 +970,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_in_a_continuing_kind_keeps_the_kind_and_its_attributes() {
+    fn enter_in_a_continuing_kind_keeps_the_kind_and_starts_without_attributes() {
         let list = BlockType::new("list");
         let mut schema = schema();
         schema.insert(list, BlockRule { is_continuation: true, ..BlockRule::default() });
@@ -988,7 +990,7 @@ mod tests {
         let created = ids(&editor)[1];
         let block = editor.document().block(created).unwrap();
         assert_eq!(block.kind(), list);
-        assert_eq!(block.attrs().flag("ordered"), Some(true));
+        assert_eq!(block.attrs(), &BlockAttrs::default());
     }
 
     #[test]

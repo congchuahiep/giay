@@ -1,7 +1,7 @@
 //! The formatting toolbar: the block kinds it offers and the marks it toggles.
 
 use block_heading::LEVEL as HEADING_LEVEL;
-use block_list::ORDERED as LIST_ORDERED;
+use block_list::{BULLET as LIST_BULLET, NUMBERED as LIST_NUMBERED, TASK as LIST_TASK};
 use editor::{BlockAttrs, Editor, Mark};
 use freya::prelude::*;
 use ui::{Button, PressScaleExt};
@@ -46,8 +46,9 @@ impl Component for Toolbar {
             ("H1", block_heading::KIND, heading(1)),
             ("H2", block_heading::KIND, heading(2)),
             ("H3", block_heading::KIND, heading(3)),
-            ("•", block_list::KIND, BlockAttrs::default()),
-            ("1.", block_list::KIND, BlockAttrs::default().with_flag(LIST_ORDERED, true)),
+            ("•", LIST_BULLET, BlockAttrs::default()),
+            ("1.", LIST_NUMBERED, BlockAttrs::default()),
+            ("☑", LIST_TASK, BlockAttrs::default()),
             ("{}", block_code::KIND, BlockAttrs::default()),
         ];
 

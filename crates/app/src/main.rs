@@ -1,7 +1,7 @@
 use block_code::Code;
 use block_divider::Divider;
 use block_heading::{Heading, LEVEL as HEADING_LEVEL};
-use block_list::{List, ORDERED as LIST_ORDERED};
+use block_list::{Bullet, CHECKED as LIST_CHECKED, Numbered, Task};
 use block_paragraph::Paragraph;
 use editor::{
     Block, BlockAttrs, Document, Editor, EditorView, GraphemeOffset, PluginOverlays, Point,
@@ -109,7 +109,9 @@ fn registry() -> Registry {
     Registry::new(vec![
         Box::new(Paragraph),
         Box::new(Heading),
-        Box::new(List),
+        Box::new(Bullet),
+        Box::new(Numbered),
+        Box::new(Task),
         Box::new(Code),
         Box::new(Divider),
         Box::new(Mention::new(people())),
@@ -150,28 +152,38 @@ fn sample_document() -> Document {
             "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "Enter splits a block, Backspace at the start merges it back".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
         ),
         (
-            block_list::KIND,
-            BlockAttrs::from_flag(LIST_ORDERED, true),
+            block_list::TASK,
+            BlockAttrs::from_flag(LIST_CHECKED, true),
+            "Click a checkbox to toggle it".to_string(),
+        ),
+        (
+            block_list::TASK,
+            BlockAttrs::default(),
+            "Enter starts the next item unchecked".to_string(),
+        ),
+        (
+            block_list::NUMBERED,
+            BlockAttrs::default(),
             "Headings and lists are block kinds".to_string(),
         ),
         (
-            block_list::KIND,
-            BlockAttrs::from_flag(LIST_ORDERED, true),
+            block_list::NUMBERED,
+            BlockAttrs::default(),
             "The toolbar acts on the block you edited last".to_string(),
         ),
         (
@@ -195,28 +207,28 @@ fn sample_document() -> Document {
             "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "Enter splits a block, Backspace at the start merges it back".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
         ),
         (
-            block_list::KIND,
-            BlockAttrs::from_flag(LIST_ORDERED, true),
+            block_list::NUMBERED,
+            BlockAttrs::default(),
             "Headings and lists are block kinds".to_string(),
         ),
         (
-            block_list::KIND,
-            BlockAttrs::from_flag(LIST_ORDERED, true),
+            block_list::NUMBERED,
+            BlockAttrs::default(),
             "The toolbar acts on the block you edited last".to_string(),
         ),
         (
@@ -240,28 +252,28 @@ fn sample_document() -> Document {
             "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "Enter splits a block, Backspace at the start merges it back".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
         ),
         (
-            block_list::KIND,
-            BlockAttrs::from_flag(LIST_ORDERED, true),
+            block_list::NUMBERED,
+            BlockAttrs::default(),
             "Headings and lists are block kinds".to_string(),
         ),
         (
-            block_list::KIND,
-            BlockAttrs::from_flag(LIST_ORDERED, true),
+            block_list::NUMBERED,
+            BlockAttrs::default(),
             "The toolbar acts on the block you edited last".to_string(),
         ),
         (
@@ -285,28 +297,28 @@ fn sample_document() -> Document {
             "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "Enter splits a block, Backspace at the start merges it back".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
         ),
         (
-            block_list::KIND,
-            BlockAttrs::from_flag(LIST_ORDERED, true),
+            block_list::NUMBERED,
+            BlockAttrs::default(),
             "Headings and lists are block kinds".to_string(),
         ),
         (
-            block_list::KIND,
-            BlockAttrs::from_flag(LIST_ORDERED, true),
+            block_list::NUMBERED,
+            BlockAttrs::default(),
             "The toolbar acts on the block you edited last".to_string(),
         ),
         (
@@ -330,28 +342,28 @@ fn sample_document() -> Document {
             "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "Enter splits a block, Backspace at the start merges it back".to_string(),
         ),
         (
-            block_list::KIND,
+            block_list::BULLET,
             BlockAttrs::default(),
             "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
         ),
         (
-            block_list::KIND,
-            BlockAttrs::from_flag(LIST_ORDERED, true),
+            block_list::NUMBERED,
+            BlockAttrs::default(),
             "Headings and lists are block kinds".to_string(),
         ),
         (
-            block_list::KIND,
-            BlockAttrs::from_flag(LIST_ORDERED, true),
+            block_list::NUMBERED,
+            BlockAttrs::default(),
             "The toolbar acts on the block you edited last".to_string(),
         ),
     ])
