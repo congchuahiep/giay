@@ -10,6 +10,7 @@ block-divider = { path = "../plugins/divider" }
 block-heading = { path = "../plugins/heading" }
 block-list = { path = "../plugins/list" }
 block-paragraph = { path = "../plugins/paragraph" }
+block-quote = { path = "../plugins/quote" }
 editor = { path = "../editor" }
 freya.workspace = true
 mention = { path = "../plugins/mention" }

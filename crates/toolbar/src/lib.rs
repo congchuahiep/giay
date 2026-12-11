@@ -43,6 +43,7 @@ impl Component for Toolbar {
 
         let block_buttons = [
             ("¶", block_paragraph::KIND, BlockAttrs::default()),
+            ("“", block_quote::KIND, BlockAttrs::default()),
             ("H1", block_heading::KIND, heading(1)),
             ("H2", block_heading::KIND, heading(2)),
             ("H3", block_heading::KIND, heading(3)),

@@ -109,5 +109,5 @@ Ngoại lệ duy nhất là block **verbatim**, tức block lưu source text nh�
 ## Việc chưa làm
 
 - Slot JSON và `text/markdown` (chờ Freya mở `DataFormat`).
-- Parser HTML đầy đủ: hôm nay chỉ đọc `h1`-`h6`, `p`, `div`, `li`, `pre`, `br`, `strong`/`b`, `em`/`i`, `code`, `s`/`del`.
+- Parser HTML đầy đủ: hôm nay chỉ đọc `h1`-`h6`, `p`, `div`, `blockquote`, `li`, `pre`, `br`, `strong`/`b`, `em`/`i`, `code`, `s`/`del`.
 - Parser và writer Markdown.

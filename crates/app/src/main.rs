@@ -3,6 +3,7 @@ use block_divider::Divider;
 use block_heading::{Heading, LEVEL as HEADING_LEVEL};
 use block_list::{Bullet, CHECKED as LIST_CHECKED, Numbered, Task};
 use block_paragraph::Paragraph;
+use block_quote::Quote;
 use editor::{
     Block, BlockAttrs, Document, Editor, EditorView, GraphemeOffset, PluginOverlays, Point,
     Registry,
@@ -109,6 +110,7 @@ fn registry() -> Registry {
     Registry::new(vec![
         Box::new(Paragraph),
         Box::new(Heading),
+        Box::new(Quote),
         Box::new(Bullet),
         Box::new(Numbered),
         Box::new(Task),
@@ -139,6 +141,11 @@ fn sample_document() -> Document {
             block_paragraph::KIND,
             BlockAttrs::default(),
             "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
+        ),
+        (
+            block_quote::KIND,
+            BlockAttrs::default(),
+            "A quote keeps a bar on its left, and Enter starts the paragraph under it.".to_string(),
         ),
         (block_divider::KIND, BlockAttrs::default(), String::new()),
         (

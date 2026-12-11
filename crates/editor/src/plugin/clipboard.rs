@@ -344,7 +344,8 @@ fn html_to_plain(html: &str) -> String {
         match name {
             "br" => text.push('\n'),
             _ if tag.starts_with('/') => match name {
-                "p" | "div" | "li" | "tr" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                "p" | "div" | "blockquote" | "li" | "tr" | "pre" | "h1" | "h2" | "h3" | "h4"
+                | "h5" | "h6" => {
                     text.push_str("\n\n");
                 }
                 _ => {}
@@ -385,7 +386,9 @@ struct Parser<'a> {
 impl Parser<'_> {
     fn close(&mut self, name: &str) {
         match name {
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "li" => self.flush(),
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "li" => {
+                self.flush()
+            }
             "ul" | "ol" => {
                 self.lists.pop();
             }
@@ -417,7 +420,7 @@ impl Parser<'_> {
         }
 
         match name {
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "li" => {
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "li" => {
                 self.flush();
                 let mut attrs = attrs;
                 if name == "li" {
@@ -656,6 +659,20 @@ mod tests {
         assert_eq!(elements.len(), 3);
         assert_eq!(elements[1].tag, "hr");
         assert!(elements[1].inlines.is_empty());
+    }
+
+    #[test]
+    fn a_blockquote_element_carries_its_runs() {
+        let elements = parse_html("<blockquote>a &amp; b</blockquote><p>c</p>");
+
+        assert_eq!(elements.len(), 2);
+        assert_eq!(elements[0].tag, "blockquote");
+        assert_eq!(elements[0].inlines, [Inline::Text(InlineText::new("a & b", Marks::default()))]);
+    }
+
+    #[test]
+    fn the_plain_fallback_breaks_between_two_quotes() {
+        assert_eq!(html_to_plain("<blockquote>a</blockquote><blockquote>b</blockquote>"), "a\n\nb");
     }
 
     #[test]
