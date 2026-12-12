@@ -1,8 +1,7 @@
 //! The bullet list item: text with a dot.
 
 use editor::{
-    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, HtmlElement,
-    Plugin,
+    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, HtmlElement, Plugin,
 };
 use freya::prelude::*;
 
@@ -16,20 +15,15 @@ pub const BULLET: BlockType = BlockType::new("bullet");
 pub struct Bullet;
 
 impl Plugin for Bullet {
-    fn block(&self) -> Option<&dyn BlockPlugin> {
+    fn block_at(&self) -> Option<&dyn BlockPlugin> {
         Some(self)
     }
 }
 
 impl BlockPlugin for Bullet {
     fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
-        (element.tag == "li" && data_checked(element).is_none() && !in_ordered_list(element)).then(
-            || BlockData {
-                kind: BULLET,
-                attrs: BlockAttrs::default(),
-                inlines: element.inlines.clone(),
-            },
-        )
+        (element.tag == "li" && data_checked(element).is_none() && !in_ordered_list(element))
+            .then(|| BlockData::new(BULLET, element.inlines.clone()))
     }
 
     fn html(&self, _block: &Block, inner: &str) -> String {
@@ -67,6 +61,7 @@ mod tests {
             tag: tag.to_string(),
             attrs: attrs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
             inlines: Vec::new(),
+            children: Vec::new(),
         }
     }
 
@@ -83,7 +78,7 @@ mod tests {
 
     #[test]
     fn a_bullet_item_is_written_as_an_unordered_list() {
-        let block = Block::new(BlockId::new(0), BULLET);
+        let block = Block::new(BlockId::new(), BULLET);
 
         assert_eq!(Bullet.html(&block, "a"), "<ul><li>a</li></ul>");
     }

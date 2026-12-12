@@ -24,8 +24,8 @@ pub struct Point {
 }
 
 // editing/editor.rs - mỗi block tự chiếu selection chung xuống block của mình
-pub fn caret_offset_in(&self, block: BlockId) -> Option<GraphemeOffset> { /* grapheme */ }
-pub fn selection_range_in(&self, block: BlockId) -> Option<Range<GraphemeOffset>> { /* grapheme */ }
+pub fn caret_offset_at(&self, block: BlockId) -> Option<GraphemeOffset> { /* grapheme */ }
+pub fn selection_range_at(&self, block: BlockId) -> Option<Range<GraphemeOffset>> { /* grapheme */ }
 ```
 
 `GraphemeOffset` là newtype chứ không phải alias, nên compiler chặn được việc truyền nhầm một `usize` đến từ byte, char hay UTF-16. Độ dài cũng là offset: `len_graphemes()` trả về offset ngay sau grapheme cuối, nên `Point::index` luôn so sánh được với nó.
@@ -113,8 +113,8 @@ Chỉ `view` và `input` chạm tới UTF-16, và chỉ để vẽ hoặc để 
 ```rust
 // view/block.rs: vẽ caret, highlight, preedit
 let text = block.text();
-let caret = state.caret_offset_in(id).map(|offset| grapheme_to_utf16(&text, offset));
-let highlights = state.selection_range_in(id).map(|range| {
+let caret = state.caret_offset_at(id).map(|offset| grapheme_to_utf16(&text, offset));
+let highlights = state.selection_range_at(id).map(|range| {
     (grapheme_to_utf16(&text, range.start), grapheme_to_utf16(&text, range.end))
 });
 

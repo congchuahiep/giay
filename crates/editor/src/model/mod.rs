@@ -6,6 +6,7 @@ mod block;
 mod document;
 mod inline;
 mod marks;
+mod path;
 mod schema;
 mod text;
 
@@ -13,5 +14,6 @@ pub use block::*;
 pub use document::*;
 pub use inline::*;
 pub use marks::*;
+pub use path::*;
 pub use schema::*;
 pub use text::*;

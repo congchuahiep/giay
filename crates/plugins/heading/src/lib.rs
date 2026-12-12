@@ -15,7 +15,7 @@ pub const LEVEL: &str = "level";
 pub struct Heading;
 
 impl Plugin for Heading {
-    fn block(&self) -> Option<&dyn BlockPlugin> {
+    fn block_at(&self) -> Option<&dyn BlockPlugin> {
         Some(self)
     }
 }
@@ -23,10 +23,9 @@ impl Plugin for Heading {
 impl BlockPlugin for Heading {
     fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
         let level = element.tag.strip_prefix('h')?.parse().ok()?;
-        (1..=6).contains(&level).then(|| BlockData {
-            kind: KIND,
-            attrs: BlockAttrs::from_number(LEVEL, level),
-            inlines: element.inlines.clone(),
+        (1..=6).contains(&level).then(|| {
+            BlockData::new(KIND, element.inlines.clone())
+                .with_attrs(BlockAttrs::from_number(LEVEL, level))
         })
     }
 

@@ -46,7 +46,7 @@ impl Registry {
         let mut schema = Schema::new(default_kind);
 
         for plugin in self.0.iter() {
-            if let Some(block) = plugin.block() {
+            if let Some(block) = plugin.block_at() {
                 schema.insert(block.kind(), block.rule());
             }
         }
@@ -64,7 +64,7 @@ impl Registry {
 impl Registry {
     pub(super) fn block_plugin(&self, kind: BlockType) -> Option<&dyn BlockPlugin> {
         self.0.iter().find_map(|plugin| {
-            let block = plugin.block()?;
+            let block = plugin.block_at()?;
             (block.kind() == kind).then_some(block)
         })
     }
@@ -110,7 +110,7 @@ mod tests {
     struct Continues;
 
     impl Plugin for Continues {
-        fn block(&self) -> Option<&dyn BlockPlugin> {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
             Some(self)
         }
     }
@@ -129,7 +129,7 @@ mod tests {
     struct DrawsCode;
 
     impl Plugin for DrawsCode {
-        fn block(&self) -> Option<&dyn BlockPlugin> {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
             Some(self)
         }
     }

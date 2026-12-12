@@ -1,7 +1,7 @@
 //! The quote block kind: a line of text behind a vertical bar.
 
 use editor::{
-    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockType, HtmlElement, Plugin,
+    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, HtmlElement, Plugin,
 };
 use freya::prelude::*;
 
@@ -18,18 +18,14 @@ const TEXT_INDENT: f32 = 14.0;
 pub struct Quote;
 
 impl Plugin for Quote {
-    fn block(&self) -> Option<&dyn BlockPlugin> {
+    fn block_at(&self) -> Option<&dyn BlockPlugin> {
         Some(self)
     }
 }
 
 impl BlockPlugin for Quote {
     fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
-        (element.tag == "blockquote").then(|| BlockData {
-            kind: KIND,
-            attrs: BlockAttrs::default(),
-            inlines: element.inlines.clone(),
-        })
+        (element.tag == "blockquote").then(|| BlockData::new(KIND, element.inlines.clone()))
     }
 
     fn html(&self, _block: &Block, inner: &str) -> String {
@@ -48,8 +44,14 @@ impl BlockPlugin for Quote {
                 .width(Size::fill())
                 .border(Border::left(bar, BAR_WIDTH))
                 .padding(Gaps::new(0., 0., 0., TEXT_INDENT))
-                .child(parts.text),
+                .spacing(2.)
+                .child(parts.text)
+                .children(parts.children),
         )
+    }
+
+    fn rule(&self) -> BlockRule {
+        BlockRule { is_container: true, ..BlockRule::default() }
     }
 }
 
@@ -59,7 +61,12 @@ mod tests {
     use editor::{BlockId, Inline, InlineText, Marks};
 
     fn element(tag: &str, inlines: Vec<Inline>) -> HtmlElement {
-        HtmlElement { tag: tag.to_string(), attrs: Default::default(), inlines }
+        HtmlElement {
+            tag: tag.to_string(),
+            attrs: Default::default(),
+            inlines,
+            children: Vec::new(),
+        }
     }
 
     #[test]
@@ -69,8 +76,13 @@ mod tests {
     }
 
     #[test]
+    fn a_quote_holds_blocks_inside_it() {
+        assert!(Quote.rule().is_container);
+    }
+
+    #[test]
     fn a_quote_round_trips_through_html() {
-        let block = Block::new(BlockId::new(0), KIND);
+        let block = Block::new(BlockId::new(), KIND);
         assert_eq!(Quote.html(&block, "a"), "<blockquote>a</blockquote>");
 
         let runs = vec![Inline::Text(InlineText::new("a", Marks::default()))];

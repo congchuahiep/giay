@@ -1,8 +1,7 @@
 //! The numbered list item: text with its number in the run above it.
 
 use editor::{
-    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor,
-    HtmlElement, Plugin,
+    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor, HtmlElement, Plugin,
 };
 use freya::prelude::*;
 
@@ -16,20 +15,15 @@ pub const NUMBERED: BlockType = BlockType::new("numbered");
 pub struct Numbered;
 
 impl Plugin for Numbered {
-    fn block(&self) -> Option<&dyn BlockPlugin> {
+    fn block_at(&self) -> Option<&dyn BlockPlugin> {
         Some(self)
     }
 }
 
 impl BlockPlugin for Numbered {
     fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
-        (element.tag == "li" && data_checked(element).is_none() && in_ordered_list(element)).then(
-            || BlockData {
-                kind: NUMBERED,
-                attrs: BlockAttrs::default(),
-                inlines: element.inlines.clone(),
-            },
-        )
+        (element.tag == "li" && data_checked(element).is_none() && in_ordered_list(element))
+            .then(|| BlockData::new(NUMBERED, element.inlines.clone()))
     }
 
     fn html(&self, _block: &Block, inner: &str) -> String {
@@ -57,14 +51,20 @@ impl BlockPlugin for Numbered {
     }
 }
 
-/// The number `block` shows, counted back over the numbered items above it.
+/// The number `block` shows, counted back over the numbered siblings above it.
 fn number(editor: &Editor, block: &Block) -> usize {
     let doc = editor.document();
-    let Some(index) = doc.block_index(block.id()) else {
-        return 1;
-    };
+    let mut count = 1;
+    let mut current = block.id();
+    while let Some(previous) = doc.previous_block_sibling(current) {
+        if doc.block(previous).map(Block::kind) != Some(NUMBERED) {
+            break;
+        }
+        count += 1;
+        current = previous;
+    }
 
-    doc.blocks()[..=index].iter().rev().take_while(|block| block.kind() == NUMBERED).count()
+    count
 }
 
 #[cfg(test)]
@@ -80,7 +80,7 @@ mod tests {
     fn editor(blocks: &[(BlockType, &str)]) -> Editor {
         Editor::new(
             Document::from_blocks(
-                blocks.iter().map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
+                blocks.iter().map(|(kind, text)| BlockData::from_text(*kind, text)),
             ),
             Schema::new(TEXT),
         )
@@ -91,6 +91,7 @@ mod tests {
             tag: tag.to_string(),
             attrs: attrs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
             inlines: Vec::new(),
+            children: Vec::new(),
         }
     }
 
@@ -107,7 +108,7 @@ mod tests {
 
     #[test]
     fn a_numbered_item_is_written_as_an_ordered_list() {
-        let block = Block::new(BlockId::new(0), NUMBERED);
+        let block = Block::new(BlockId::new(), NUMBERED);
 
         assert_eq!(Numbered.html(&block, "a"), "<ol><li>a</li></ol>");
     }

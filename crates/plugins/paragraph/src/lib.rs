@@ -9,7 +9,7 @@ pub const KIND: BlockType = BlockType::new("paragraph");
 pub struct Paragraph;
 
 impl Plugin for Paragraph {
-    fn block(&self) -> Option<&dyn BlockPlugin> {
+    fn block_at(&self) -> Option<&dyn BlockPlugin> {
         Some(self)
     }
 }

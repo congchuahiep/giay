@@ -1,12 +1,13 @@
 //! The clipboard codecs: a block list as JSON, HTML or plain text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
 use crate::editing::Editor;
 use crate::model::{
-    AttrValue, Block, BlockAttrs, BlockData, BlockType, Inline, InlineText, Mark, Marks, Schema,
+    AttrValue, Block, BlockAttrs, BlockData, BlockId, BlockType, Inline, InlineText, Mark, Marks,
+    Schema,
 };
 
 use super::{HtmlElement, Registry};
@@ -14,7 +15,7 @@ use super::{HtmlElement, Registry};
 impl Registry {
     /// The selection as plain text and HTML, or `None` when it is empty.
     pub fn copy(&self, editor: &Editor) -> Option<(String, String)> {
-        let blocks = editor.blocks_at_selection();
+        let blocks = self.selection_tree(editor);
         if blocks.is_empty() {
             return None;
         }
@@ -56,16 +57,33 @@ impl Registry {
     /// The block a parsed element names, or the default kind when no plugin
     /// reads it.
     fn block_from_element(&self, element: HtmlElement, default_kind: BlockType) -> BlockData {
-        for plugin in self.0.iter() {
-            let Some(block) = plugin.block() else {
-                continue;
-            };
-            if let Some(data) = block.from_html(&element) {
-                return data;
-            }
+        let data = self
+            .0
+            .iter()
+            .filter_map(|plugin| plugin.block_at())
+            .find_map(|block| block.from_html(&element));
+        let mut data =
+            data.unwrap_or_else(|| BlockData::new(default_kind, element.inlines.clone()));
+        data.children = element
+            .children
+            .into_iter()
+            .map(|child| self.block_from_element(child, default_kind))
+            .collect();
+
+        data
+    }
+
+    /// The HTML of `block`, with the blocks inside it written inside its element.
+    fn block_html(&self, block: &Block) -> String {
+        let mut inner = inlines_to_html(block.inlines());
+        for child in block.children() {
+            inner.push_str(&self.block_html(child));
         }
 
-        BlockData { kind: default_kind, attrs: BlockAttrs::default(), inlines: element.inlines }
+        match self.block_plugin(block.kind()) {
+            Some(plugin) => plugin.html(block, &inner),
+            None => format!("<p>{inner}</p>"),
+        }
     }
 
     /// The blocks `html` carries: the envelope when it has one, the elements
@@ -95,24 +113,50 @@ impl Registry {
     /// reader sees as the body.
     fn html_of(&self, blocks: &[Block]) -> Option<String> {
         let json = blocks_to_json(blocks)?;
-        let body = blocks
-            .iter()
-            .map(|block| {
-                let inner = inlines_to_html(block.inlines());
-                match self.block_plugin(block.kind()) {
-                    Some(plugin) => plugin.html(block, &inner),
-                    None => format!("<p>{inner}</p>"),
-                }
-            })
-            .collect::<String>();
+        let body = blocks.iter().map(|block| self.block_html(block)).collect::<String>();
 
         Some(format!("<div data-wysiwyg=\"{}\">{body}</div>", escape_attribute(&json)))
     }
+
+    /// The selection as a tree: the blocks the selection covers, with a block that
+    /// another covered block carries nested inside it.
+    fn selection_tree(&self, editor: &Editor) -> Vec<Block> {
+        let document = editor.document();
+        let blocks = editor.blocks_at_selection();
+        let ids = blocks.iter().map(Block::id).collect::<HashSet<_>>();
+
+        let mut roots = Vec::new();
+        let mut children: HashMap<BlockId, Vec<Block>> = HashMap::new();
+        for mut block in blocks.into_iter().rev() {
+            let nested = children.remove(&block.id()).unwrap_or_default();
+            block.children = nested.into_iter().rev().collect();
+            match document.parent_of(block.id()).filter(|parent| ids.contains(parent)) {
+                Some(parent) => children.entry(parent).or_default().push(block),
+                None => roots.push(block),
+            }
+        }
+        roots.reverse();
+
+        roots
+    }
 }
 
-/// The plain text of `blocks`, with a blank line between two blocks.
+/// The plain text of `blocks`, children included, with a blank line between two
+/// blocks.
 fn plain_of(blocks: &[Block]) -> String {
-    blocks.iter().map(Block::text_plain).collect::<Vec<_>>().join("\n\n")
+    fn collect(block: &Block, texts: &mut Vec<String>) {
+        texts.push(block.text_plain());
+        for child in block.children() {
+            collect(child, texts);
+        }
+    }
+
+    let mut texts = Vec::new();
+    for block in blocks {
+        collect(block, &mut texts);
+    }
+
+    texts.join("\n\n")
 }
 
 /// The blocks `text` describes: a blank line starts a block, a single newline
@@ -143,7 +187,7 @@ fn block_of(kind: BlockType, text: &str) -> BlockData {
         vec![Inline::Text(InlineText::new(text, Marks::default()))]
     };
 
-    BlockData { kind, attrs: BlockAttrs::default(), inlines }
+    BlockData::new(kind, inlines)
 }
 
 /// The HTML of one block's runs, with a tag per mark.
@@ -180,40 +224,30 @@ fn wrap_marks(text: &str, marks: Marks) -> String {
 
 /// The blocks `blocks` holds, as one JSON envelope.
 fn blocks_to_json(blocks: &[Block]) -> Option<String> {
-    let blocks = blocks
-        .iter()
-        .map(|block| {
-            block_to_json(
-                block.id().get().to_string(),
-                block.kind(),
-                block.attrs(),
-                block.inlines(),
-            )
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let blocks = blocks.iter().map(block_to_json).collect::<Option<Vec<_>>>()?;
 
     Some(json!({ "v": 1, "blocks": blocks }).to_string())
 }
 
 /// One block as an envelope object, or `None` when it holds an atom.
-fn block_to_json(
-    id: String,
-    kind: BlockType,
-    attrs: &BlockAttrs,
-    inlines: &[Inline],
-) -> Option<Value> {
-    let attrs = attrs
+fn block_to_json(block: &Block) -> Option<Value> {
+    let attrs = block
+        .attrs()
         .entries()
         .map(|(key, value)| (key.to_string(), attr_to_json(value)))
         .collect::<Map<String, Value>>();
-    let content = inlines.iter().map(inline_to_json).collect::<Option<Vec<_>>>()?;
+    let content = block.inlines().iter().map(inline_to_json).collect::<Option<Vec<_>>>()?;
+    let mut object = Map::new();
+    object.insert("id".to_string(), Value::String(block.id().get().to_string()));
+    object.insert("kind".to_string(), Value::String(block.kind().name().to_string()));
+    object.insert("attrs".to_string(), Value::Object(attrs));
+    object.insert("content".to_string(), Value::Array(content));
+    if !block.children().is_empty() {
+        let children = block.children().iter().map(block_to_json).collect::<Option<Vec<_>>>()?;
+        object.insert("children".to_string(), Value::Array(children));
+    }
 
-    Some(json!({
-        "id": id,
-        "kind": kind.name(),
-        "attrs": attrs,
-        "content": content,
-    }))
+    Some(Value::Object(object))
 }
 
 /// The blocks a JSON envelope holds, or `None` when the text is not one.
@@ -236,8 +270,19 @@ fn block_from_json(value: &Value, schema: &Schema) -> Option<BlockData> {
         .iter()
         .map(inline_from_json)
         .collect::<Option<Vec<_>>>()?;
+    let children = match value.get("children") {
+        Some(children) => children
+            .as_array()?
+            .iter()
+            .map(|child| block_from_json(child, schema))
+            .collect::<Option<Vec<_>>>()?,
+        None => Vec::new(),
+    };
 
-    Some(BlockData { kind, attrs, inlines })
+    let mut data = BlockData::new(kind, inlines).with_attrs(attrs);
+    data.children = children;
+
+    Some(data)
 }
 
 /// One attribute value in its native JSON shape.
@@ -364,30 +409,40 @@ fn html_to_plain(html: &str) -> String {
 fn parse_html(html: &str) -> Vec<HtmlElement> {
     let mut parser = Parser {
         rest: html,
-        blocks: Vec::new(),
-        current: None,
+        roots: Vec::new(),
+        open: Vec::new(),
         marks: Vec::new(),
         lists: Vec::new(),
     };
     parser.run();
-    parser.flush();
-    parser.blocks
+    parser.finish();
+    parser.roots
 }
 
 /// The state one HTML fragment is read with.
 struct Parser<'a> {
     rest: &'a str,
-    blocks: Vec<HtmlElement>,
-    current: Option<HtmlElement>,
+    roots: Vec<HtmlElement>,
+    open: Vec<HtmlElement>,
     marks: Vec<Mark>,
     lists: Vec<bool>,
 }
 
 impl Parser<'_> {
+    /// Attach `element` to the element holding it, or to the top level, dropping
+    /// an element that carries nothing.
+    fn attach(&mut self, element: HtmlElement) {
+        if element.inlines.is_empty() && element.children.is_empty() {
+            return;
+        }
+
+        self.push(element);
+    }
+
     fn close(&mut self, name: &str) {
         match name {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "li" => {
-                self.flush()
+                self.close_element(name)
             }
             "ul" | "ol" => {
                 self.lists.pop();
@@ -400,40 +455,55 @@ impl Parser<'_> {
         }
     }
 
+    /// Close every open block-level element that cannot hold blocks.
+    fn close_blocks(&mut self) {
+        while self.open.last().is_some_and(|element| element.tag != "blockquote") {
+            if let Some(element) = self.open.pop() {
+                self.attach(element);
+            }
+        }
+    }
+
+    /// Close the innermost element when it carries `name`.
+    fn close_element(&mut self, name: &str) {
+        if self.open.last().is_some_and(|element| element.tag == name) {
+            if let Some(element) = self.open.pop() {
+                self.attach(element);
+            }
+        }
+    }
+
     fn current_marks(&self) -> Marks {
         self.marks.iter().fold(Marks::default(), |marks, mark| marks.with(*mark, true))
     }
 
-    fn flush(&mut self) {
-        if let Some(current) = self.current.take() {
-            if !current.inlines.is_empty() {
-                self.blocks.push(current);
-            }
+    /// Close every element still open, innermost first.
+    fn finish(&mut self) {
+        while let Some(element) = self.open.pop() {
+            self.attach(element);
         }
     }
 
     fn open(&mut self, name: &str, attrs: BTreeMap<String, String>) {
         if name == "hr" {
-            self.flush();
-            self.blocks.push(HtmlElement { tag: "hr".to_string(), attrs, inlines: Vec::new() });
+            self.close_blocks();
+            self.push(HtmlElement {
+                tag: "hr".to_string(),
+                attrs,
+                inlines: Vec::new(),
+                children: Vec::new(),
+            });
             return;
         }
 
         match name {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "li" => {
-                self.flush();
-                let mut attrs = attrs;
-                if name == "li" {
-                    let ordered = self.lists.last().copied().unwrap_or(false);
-                    attrs.insert("ordered".to_string(), ordered.to_string());
-                }
-                self.current =
-                    Some(HtmlElement { tag: name.to_string(), attrs, inlines: Vec::new() });
+                self.open_element(name, attrs);
             }
             "ul" => self.lists.push(false),
             "ol" => self.lists.push(true),
             "br" => {
-                if let Some(current) = &mut self.current {
+                if let Some(current) = self.open.last_mut() {
                     current.inlines.push(Inline::Text(InlineText::new("\n", Marks::default())));
                 }
             }
@@ -445,8 +515,26 @@ impl Parser<'_> {
         }
     }
 
+    /// Open a block-level element. Only a quote holds blocks inside it, so any
+    /// other open block-level element is closed first.
+    fn open_element(&mut self, name: &str, attrs: BTreeMap<String, String>) {
+        self.close_blocks();
+
+        let mut attrs = attrs;
+        if name == "li" {
+            let ordered = self.lists.last().copied().unwrap_or(false);
+            attrs.insert("ordered".to_string(), ordered.to_string());
+        }
+        self.open.push(HtmlElement {
+            tag: name.to_string(),
+            attrs,
+            inlines: Vec::new(),
+            children: Vec::new(),
+        });
+    }
+
     fn open_pre(&mut self, attrs: BTreeMap<String, String>) {
-        self.flush();
+        self.close_blocks();
         let end = self.rest.find("</pre>").unwrap_or(self.rest.len());
         let text = decode_entities(&self.rest[..end]);
         let inlines = if text.is_empty() {
@@ -454,10 +542,18 @@ impl Parser<'_> {
         } else {
             vec![Inline::Text(InlineText::new(text, Marks::default()))]
         };
-        self.blocks.push(HtmlElement { tag: "pre".to_string(), attrs, inlines });
+        self.push(HtmlElement { tag: "pre".to_string(), attrs, inlines, children: Vec::new() });
 
         let skip = (end + "</pre>".len()).min(self.rest.len());
         self.rest = &self.rest[skip..];
+    }
+
+    /// Attach `element` to the element holding it, or to the top level.
+    fn push(&mut self, element: HtmlElement) {
+        match self.open.last_mut() {
+            Some(parent) => parent.children.push(element),
+            None => self.roots.push(element),
+        }
     }
 
     fn push_text(&mut self, text: &str) {
@@ -471,7 +567,7 @@ impl Parser<'_> {
         }
 
         let marks = self.current_marks();
-        let Some(current) = &mut self.current else {
+        let Some(current) = self.open.last_mut() else {
             return;
         };
         current.inlines.push(Inline::Text(InlineText::new(text, marks)));
@@ -573,17 +669,20 @@ fn decode_entities(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::editing::Point;
-    use crate::model::{Document, GraphemeOffset};
+    use crate::model::{BlockId, BlockRule, Document, GraphemeOffset};
     use crate::plugin::{BlockPlugin, Plugin};
 
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
 
+    /// A kind that holds other blocks.
+    const QUOTE: BlockType = BlockType::new("quote");
+
     /// A plugin that draws the default text block.
     struct Text;
 
     impl Plugin for Text {
-        fn block(&self) -> Option<&dyn BlockPlugin> {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
             Some(self)
         }
     }
@@ -594,15 +693,38 @@ mod tests {
         }
     }
 
+    /// A plugin that holds other blocks and writes itself as a quote.
+    struct Quote;
+
+    impl Plugin for Quote {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
+            Some(self)
+        }
+    }
+
+    impl BlockPlugin for Quote {
+        fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
+            (element.tag == "blockquote").then(|| BlockData::new(QUOTE, element.inlines.clone()))
+        }
+
+        fn html(&self, _block: &Block, inner: &str) -> String {
+            format!("<blockquote>{inner}</blockquote>")
+        }
+
+        fn kind(&self) -> BlockType {
+            QUOTE
+        }
+    }
+
     fn registry() -> Registry {
-        Registry::new(vec![Box::new(Text)])
+        Registry::new(vec![Box::new(Text), Box::new(Quote)])
     }
 
     fn make_editor(blocks: &[(BlockType, BlockAttrs, &str)]) -> Editor {
         Editor::new(
-            Document::from_blocks(
-                blocks.iter().map(|(kind, attrs, text)| (*kind, attrs.clone(), text.to_string())),
-            ),
+            Document::from_blocks(blocks.iter().map(|(kind, attrs, text)| {
+                BlockData::from_text(*kind, text).with_attrs(attrs.clone())
+            })),
             Schema::new(TEXT),
         )
     }
@@ -616,8 +738,8 @@ mod tests {
         let mut editor = make_editor(&[(TEXT, BlockAttrs::from_number("level", 2), "Body")]);
         let id = editor.document().blocks()[0].id();
         editor.toggle_mark_at(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), Mark::Bold);
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
         let (plain, html) = registry().copy(&editor).unwrap();
         assert_eq!(plain, "Body");
@@ -702,5 +824,72 @@ mod tests {
         let Inline::Text(second) = &inlines[1] else { panic!() };
         assert!(!first.marks.bold);
         assert!(second.marks.bold);
+    }
+
+    #[test]
+    fn a_blockquote_fragment_pastes_its_children() {
+        let blocks =
+            registry().blocks_from_html("<blockquote>own<p>child</p></blockquote>", TEXT).unwrap();
+
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].kind, QUOTE);
+        assert_eq!(blocks[0].inlines, [Inline::Text(InlineText::new("own", Marks::default()))]);
+        assert_eq!(blocks[0].children.len(), 1);
+        assert_eq!(blocks[0].children[0].kind, TEXT);
+    }
+
+    #[test]
+    fn a_block_writes_the_blocks_inside_it() {
+        let mut quote = Block::with_text(BlockId::new(), QUOTE, "own");
+        quote.children.push(Block::with_text(BlockId::new(), TEXT, "child"));
+
+        let html = registry().html_of(&[quote]).unwrap();
+
+        assert!(html.contains("<blockquote>own<p>child</p></blockquote>"));
+    }
+
+    #[test]
+    fn a_json_envelope_round_trips_children() {
+        let mut quote = Block::with_text(BlockId::new(), QUOTE, "own");
+        quote.children.push(Block::with_text(BlockId::new(), TEXT, "child"));
+
+        let json = blocks_to_json(&[quote]).unwrap();
+        let mut schema = Schema::new(TEXT);
+        schema.insert(QUOTE, BlockRule::default());
+        let blocks = blocks_from_json(&json, &schema).unwrap();
+
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].kind, QUOTE);
+        assert_eq!(blocks[0].children.len(), 1);
+        assert_eq!(blocks[0].children[0].kind, TEXT);
+    }
+
+    #[test]
+    fn a_div_still_yields_sibling_blocks() {
+        let elements = parse_html("<div><p>a</p></div><p>b</p>");
+
+        assert_eq!(elements.len(), 2);
+        assert_eq!(elements[0].tag, "p");
+        assert!(elements[0].children.is_empty());
+        assert_eq!(elements[1].tag, "p");
+    }
+
+    #[test]
+    fn a_copied_quote_carries_its_child_and_leaves_the_rest_out() {
+        let mut quote = Block::with_text(BlockId::new(), QUOTE, "own");
+        let child = Block::with_text(BlockId::new(), TEXT, "child");
+        let after = Block::with_text(BlockId::new(), TEXT, "after");
+        let (quote_id, child_id) = (quote.id(), child.id());
+        quote.children.push(child);
+        quote.children.push(after);
+        let mut editor = Editor::new(Document::from_tree(vec![quote]), Schema::new(TEXT));
+        editor.place_caret_at(Point { block_id: quote_id, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: child_id, index: GraphemeOffset::new(5) }, true);
+
+        let (plain, html) = registry().copy(&editor).unwrap();
+
+        assert_eq!(plain, "own\n\nchild");
+        assert!(html.contains("<blockquote>own<p>child</p></blockquote>"));
+        assert!(!html.contains("after"));
     }
 }

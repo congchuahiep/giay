@@ -19,7 +19,7 @@ pub const CHECKED: &str = "checked";
 pub struct Task;
 
 impl Plugin for Task {
-    fn block(&self) -> Option<&dyn BlockPlugin> {
+    fn block_at(&self) -> Option<&dyn BlockPlugin> {
         Some(self)
     }
 }
@@ -28,10 +28,9 @@ impl BlockPlugin for Task {
     fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
         let checked = data_checked(element)?;
 
-        (element.tag == "li").then(|| BlockData {
-            kind: TASK,
-            attrs: BlockAttrs::from_flag(CHECKED, checked),
-            inlines: element.inlines.clone(),
+        (element.tag == "li").then(|| {
+            BlockData::new(TASK, element.inlines.clone())
+                .with_attrs(BlockAttrs::from_flag(CHECKED, checked))
         })
     }
 
@@ -94,9 +93,9 @@ mod tests {
         schema.insert(TASK, Task.rule());
 
         Editor::new(
-            Document::from_blocks(
-                blocks.iter().map(|(kind, attrs, text)| (*kind, attrs.clone(), text.to_string())),
-            ),
+            Document::from_blocks(blocks.iter().map(|(kind, attrs, text)| {
+                BlockData::from_text(*kind, text).with_attrs(attrs.clone())
+            })),
             schema,
         )
     }
@@ -106,6 +105,7 @@ mod tests {
             tag: tag.to_string(),
             attrs: attrs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
             inlines: Vec::new(),
+            children: Vec::new(),
         }
     }
 
@@ -136,7 +136,7 @@ mod tests {
     fn enter_below_a_checked_task_starts_an_unchecked_one() {
         let mut editor = editor(&[(TASK, BlockAttrs::from_flag(CHECKED, true), "done")]);
         let id = editor.document().blocks()[0].id();
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(4) }, false);
 
         editor.insert_newline();
 
@@ -150,15 +150,15 @@ mod tests {
     fn a_checked_task_keeps_its_state_through_copy_and_paste() {
         let mut source = editor(&[(TASK, BlockAttrs::from_flag(CHECKED, true), "done")]);
         let id = source.document().blocks()[0].id();
-        source.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
-        source.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
+        source.place_caret_at(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+        source.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
         let registry = Registry::new(vec![Box::new(Task)]);
         let (plain, html) = registry.copy(&source).unwrap();
 
         let mut pasted = editor(&[(TASK, BlockAttrs::default(), "")]);
         let target = pasted.document().blocks()[0].id();
-        pasted.place_caret(Point { block_id: target, index: GraphemeOffset::ZERO }, false);
+        pasted.place_caret_at(Point { block_id: target, index: GraphemeOffset::ZERO }, false);
         registry.paste(&mut pasted, &html);
 
         let block = &pasted.document().blocks()[0];

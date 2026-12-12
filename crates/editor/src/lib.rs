@@ -15,7 +15,7 @@ pub use editing::{Editor, Point};
 pub use freya::prelude::{Key, Modifiers, NamedKey};
 pub use model::{
     AtomType, Block, BlockAttrs, BlockData, BlockId, BlockRule, BlockType, Document,
-    GraphemeOffset, Inline, InlineAtom, InlineText, Mark, Marks, Schema, len_graphemes,
+    GraphemeOffset, Inline, InlineAtom, InlineText, Mark, Marks, Path, Schema, len_graphemes,
     slice_graphemes,
 };
 pub use plugin::{AtomPlugin, BlockParts, BlockPlugin, HtmlElement, Plugin, Registry};

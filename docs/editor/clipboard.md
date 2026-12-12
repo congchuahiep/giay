@@ -64,12 +64,13 @@ Bỏ JSON khỏi HTML thì paste nội bộ mất `lang` của code block, mất
 }
 ```
 
-Bốn quy ước:
+Năm quy ước:
 
 - `attrs` biểu diễn **native**: `bool`, `number`, `string`, đúng ba shape của `AttrValue`.
 - `marks` là mảng object có `type`, để sau này `link` mang thêm `href`, `color` mang thêm giá trị.
 - `content` là mảng item, chừa sẵn nhánh `atom` cho inline node (mention, inline equation). Bản hiện tại chỉ ghi và đọc item `text`; gặp `atom` thì từ chối cả envelope để caller rơi xuống dạng thấp hơn.
 - `v` là version. Version lạ thì từ chối, không đoán.
+- `children` là mảng block con, cùng shape với một phần tử của `blocks`. Block không có con thì bỏ hẳn khóa, và khi đọc thì thiếu khóa nghĩa là không có con.
 
 `id` có trên wire, nhưng paste phải **sinh id mới**: copy rồi paste trong cùng document sẽ trùng id nếu dùng lại.
 
@@ -109,5 +110,5 @@ Ngoại lệ duy nhất là block **verbatim**, tức block lưu source text nh�
 ## Việc chưa làm
 
 - Slot JSON và `text/markdown` (chờ Freya mở `DataFormat`).
-- Parser HTML đầy đủ: hôm nay chỉ đọc `h1`-`h6`, `p`, `div`, `blockquote`, `li`, `pre`, `br`, `strong`/`b`, `em`/`i`, `code`, `s`/`del`.
+- Parser HTML đầy đủ: hôm nay chỉ đọc `h1`-`h6`, `p`, `div`, `blockquote`, `li`, `pre`, `br`, `strong`/`b`, `em`/`i`, `code`, `s`/`del`. Chỉ `blockquote` được lồng: một element block mở bên trong nó thành block con, còn mở bên trong một element block khác thì đóng element đó lại, nên `<div><p>a</p></div>` vẫn ra hai block như trước.
 - Parser và writer Markdown.

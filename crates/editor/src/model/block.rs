@@ -11,22 +11,25 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use uuid::Uuid;
+
 use super::text::{GraphemeOffset, grapheme_to_char};
 use super::{ATOM_PLACEHOLDER, Inline, InlineText, Marks};
 
 /// Identifies a block for the lifetime of a document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct BlockId(u64);
+pub struct BlockId(Uuid);
 
 impl BlockId {
-    pub fn new(index: u64) -> Self {
-        Self(index)
+    /// Create a fresh Block ID
+    pub fn new() -> Self {
+        Self(Uuid::now_v7())
     }
 }
 
 impl BlockId {
-    /// The number this id holds, which stays the same for the life of the document.
-    pub fn get(self) -> u64 {
+    /// The UUID this id holds, which stays the same for the life of the block.
+    pub fn get(self) -> Uuid {
         self.0
     }
 }
@@ -127,26 +130,40 @@ impl BlockAttrs {
     }
 }
 
-/// One paragraph, heading or list item.
+/// One paragraph, heading or list item, and the blocks inside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     pub(crate) id: BlockId,
     pub(crate) kind: BlockType,
     pub(crate) attrs: BlockAttrs,
     pub(crate) inlines: Vec<Inline>,
+    pub(crate) children: Vec<Block>,
 }
 
-/// One block's kind, attributes and inlines, with no id.
+/// One block's kind, attributes, inlines and children, with no id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlockData {
     pub kind: BlockType,
     pub attrs: BlockAttrs,
     pub inlines: Vec<Inline>,
+    pub(crate) children: Vec<BlockData>,
 }
 
 impl Block {
+    /// The block `data` describes, with a fresh id for it and for every block
+    /// inside it.
+    pub(crate) fn from_data(mut data: BlockData) -> Self {
+        let children = std::mem::take(&mut data.children);
+        let mut block = Self::new(BlockId::new(), data.kind);
+        block.attrs = data.attrs;
+        block.inlines = data.inlines;
+        block.children = children.into_iter().map(Self::from_data).collect();
+
+        block
+    }
+
     pub fn new(id: BlockId, kind: BlockType) -> Self {
-        Self { id, kind, attrs: BlockAttrs::default(), inlines: Vec::new() }
+        Self { id, kind, attrs: BlockAttrs::default(), inlines: Vec::new(), children: Vec::new() }
     }
 
     pub fn with_text(id: BlockId, kind: BlockType, text: &str) -> Self {
@@ -162,6 +179,11 @@ impl Block {
     /// The attributes this block carries, as its kind names them.
     pub fn attrs(&self) -> &BlockAttrs {
         &self.attrs
+    }
+
+    /// The blocks inside this one, in order.
+    pub fn children(&self) -> &[Block] {
+        &self.children
     }
 
     /// Marks shared by every character in the grapheme `range`, or the marks at
@@ -269,6 +291,30 @@ impl Block {
     }
 }
 
+impl BlockData {
+    /// A block of `kind` holding `text` with no marks, no attributes and no children.
+    pub fn from_text(kind: BlockType, text: &str) -> Self {
+        let inlines = if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![Inline::Text(InlineText::new(text, Marks::default()))]
+        };
+
+        Self::new(kind, inlines)
+    }
+
+    /// A block of `kind` holding `inlines`, with no attributes and no children.
+    pub fn new(kind: BlockType, inlines: Vec<Inline>) -> Self {
+        Self { kind, attrs: BlockAttrs::default(), inlines, children: Vec::new() }
+    }
+
+    /// The same block, carrying `attrs`.
+    pub fn with_attrs(mut self, attrs: BlockAttrs) -> Self {
+        self.attrs = attrs;
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,7 +324,7 @@ mod tests {
 
     #[test]
     fn a_text_block_starts_as_one_inline() {
-        let block = Block::with_text(BlockId::new(0), TEXT, "hello");
+        let block = Block::with_text(BlockId::new(), TEXT, "hello");
 
         assert_eq!(block.text_plain(), "hello");
         assert_eq!(block.inlines().len(), 1);
@@ -287,7 +333,7 @@ mod tests {
 
     #[test]
     fn an_empty_text_block_has_no_inlines() {
-        let block = Block::with_text(BlockId::new(0), TEXT, "");
+        let block = Block::with_text(BlockId::new(), TEXT, "");
 
         assert!(block.is_empty());
         assert_eq!(block.text_plain(), "");

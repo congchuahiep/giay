@@ -13,7 +13,13 @@ Các khái niệm của dự án
 
 - **Block** - Một khối trong document, nó có nhiều dạng khác nhau như: khối văn bản, khối heading, khối code, khối image,... Đối với các Block có chứa văn bản, nó sẽ chứa tập hợp các Inline
 
+- **Id** - `BlockId` là UUID v7 sinh ra khi block được tạo và không đổi suốt đời block. Id không dùng để sắp thứ tự; thứ tự là thứ tự block trong cây.
+
 - **BlockType** - Tên của loại block, ví dụ `paragraph`, `heading`, `list`. Là chuỗi chứ không phải enum, nên thêm một loại block không phải sửa `model`; `Document` không so tên loại nào, `view` so tên để chọn style.
+
+- **Container** - Kind có `BlockRule::is_container`, tức là block chứa được block con bên trong. Con nằm trong `Block::children`, và thứ tự hiển thị là thứ tự trong cây. `quote` là container đầu tiên. Kind không phải container thì `Document::normalize` đưa các con ra ngoài, ngay sau block đó.
+
+- **Path** - Vị trí của một block trong cây: mỗi cấp một chỉ số con, ví dụ `[0, 0]` là block con đầu của block gốc đầu. Hai path so sánh được theo thứ tự tài liệu, vì path của cha đứng trước path của con.
 
 - **Attributes** - Dữ liệu riêng của từng block do loại block quy định, lưu trong `BlockAttrs` với ba dạng giá trị: cờ, số, chuỗi. Heading giữ `level`, list giữ `ordered`. Khóa do loại block đặt, nên một loại mới thêm khóa mà không phải sửa `model`.
 

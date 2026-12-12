@@ -5,8 +5,8 @@ use block_list::{Bullet, CHECKED as LIST_CHECKED, Numbered, Task};
 use block_paragraph::Paragraph;
 use block_quote::Quote;
 use editor::{
-    Block, BlockAttrs, Document, Editor, EditorView, GraphemeOffset, PluginOverlays, Point,
-    Registry,
+    Block, BlockAttrs, BlockData, Document, Editor, EditorView, GraphemeOffset, PluginOverlays,
+    Point, Registry,
 };
 use freya::{
     prelude::*,
@@ -24,6 +24,7 @@ fn main() {
                 let mut editor =
                     Editor::new(sample_document(), registry.schema(block_paragraph::KIND));
                 sample_mention(&mut editor);
+                sample_quote(&mut editor);
 
                 App { editor, registry, key: DiffKey::None }
             })
@@ -130,250 +131,63 @@ fn people() -> Vec<Person> {
     ]
 }
 
-fn sample_document() -> Document {
-    Document::from_blocks([
-        (
-            block_heading::KIND,
-            BlockAttrs::from_number(HEADING_LEVEL, 1),
-            "Giấy".to_string(),
-        ),
-        (
+/// One section of the sample document, repeated to fill the scroll view.
+fn section() -> Vec<BlockData> {
+    vec![
+        heading(1, "Giấy"),
+        BlockData::from_text(
             block_paragraph::KIND,
-            BlockAttrs::default(),
-            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
+            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.",
         ),
-        (
+        BlockData::from_text(
             block_quote::KIND,
-            BlockAttrs::default(),
-            "A quote keeps a bar on its left, and Enter starts the paragraph under it.".to_string(),
+            "A quote keeps a bar on its left, and Enter starts the paragraph under it.",
         ),
-        (block_divider::KIND, BlockAttrs::default(), String::new()),
-        (
-            block_heading::KIND,
-            BlockAttrs::from_number(HEADING_LEVEL, 2),
-            "Try it".to_string(),
-        ),
-        (
-            block_code::KIND,
-            BlockAttrs::from_text(block_code::LANGUAGE, "rust"),
-            "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
-        ),
-        (
+        BlockData::from_text(
             block_list::BULLET,
-            BlockAttrs::default(),
-            "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
+            "Tab moves a block into the quote above it, Shift+Tab moves it out",
         ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "Enter splits a block, Backspace at the start merges it back".to_string(),
-        ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
-        ),
-        (
-            block_list::TASK,
-            BlockAttrs::from_flag(LIST_CHECKED, true),
-            "Click a checkbox to toggle it".to_string(),
-        ),
-        (
-            block_list::TASK,
-            BlockAttrs::default(),
-            "Enter starts the next item unchecked".to_string(),
-        ),
-        (
-            block_list::NUMBERED,
-            BlockAttrs::default(),
-            "Headings and lists are block kinds".to_string(),
-        ),
-        (
-            block_list::NUMBERED,
-            BlockAttrs::default(),
-            "The toolbar acts on the block you edited last".to_string(),
-        ),
-        (
-            block_heading::KIND,
-            BlockAttrs::from_number(HEADING_LEVEL, 1),
-            "Giấy".to_string(),
-        ),
-        (
+        BlockData::from_text(
             block_paragraph::KIND,
-            BlockAttrs::default(),
-            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
+            "A quote holds any block, and Enter on its empty last line leaves it",
         ),
-        (
-            block_heading::KIND,
-            BlockAttrs::from_number(HEADING_LEVEL, 2),
-            "Try it".to_string(),
-        ),
-        (
-            block_code::KIND,
-            BlockAttrs::from_text(block_code::LANGUAGE, "rust"),
-            "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
-        ),
-        (
+        BlockData::new(block_divider::KIND, Vec::new()),
+        heading(2, "Try it"),
+        BlockData::from_text(block_code::KIND, "fn main() {\n    println!(\"xin chào\");\n}")
+            .with_attrs(BlockAttrs::from_text(block_code::LANGUAGE, "rust")),
+        BlockData::from_text(
             block_list::BULLET,
-            BlockAttrs::default(),
-            "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
+            "Select text across two blocks: press Shift+Down, then Shift+Right",
         ),
-        (
+        BlockData::from_text(
             block_list::BULLET,
-            BlockAttrs::default(),
-            "Enter splits a block, Backspace at the start merges it back".to_string(),
+            "Enter splits a block, Backspace at the start merges it back",
         ),
-        (
+        BlockData::from_text(
             block_list::BULLET,
-            BlockAttrs::default(),
-            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
+            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each",
         ),
-        (
-            block_list::NUMBERED,
-            BlockAttrs::default(),
-            "Headings and lists are block kinds".to_string(),
-        ),
-        (
-            block_list::NUMBERED,
-            BlockAttrs::default(),
-            "The toolbar acts on the block you edited last".to_string(),
-        ),
-        (
-            block_heading::KIND,
-            BlockAttrs::from_number(HEADING_LEVEL, 1),
-            "Giấy".to_string(),
-        ),
-        (
-            block_paragraph::KIND,
-            BlockAttrs::default(),
-            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
-        ),
-        (
-            block_heading::KIND,
-            BlockAttrs::from_number(HEADING_LEVEL, 2),
-            "Try it".to_string(),
-        ),
-        (
-            block_code::KIND,
-            BlockAttrs::from_text(block_code::LANGUAGE, "rust"),
-            "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
-        ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
-        ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "Enter splits a block, Backspace at the start merges it back".to_string(),
-        ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
-        ),
-        (
-            block_list::NUMBERED,
-            BlockAttrs::default(),
-            "Headings and lists are block kinds".to_string(),
-        ),
-        (
-            block_list::NUMBERED,
-            BlockAttrs::default(),
-            "The toolbar acts on the block you edited last".to_string(),
-        ),
-        (
-            block_heading::KIND,
-            BlockAttrs::from_number(HEADING_LEVEL, 1),
-            "Giấy".to_string(),
-        ),
-        (
-            block_paragraph::KIND,
-            BlockAttrs::default(),
-            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
-        ),
-        (
-            block_heading::KIND,
-            BlockAttrs::from_number(HEADING_LEVEL, 2),
-            "Try it".to_string(),
-        ),
-        (
-            block_code::KIND,
-            BlockAttrs::from_text(block_code::LANGUAGE, "rust"),
-            "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
-        ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
-        ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "Enter splits a block, Backspace at the start merges it back".to_string(),
-        ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
-        ),
-        (
-            block_list::NUMBERED,
-            BlockAttrs::default(),
-            "Headings and lists are block kinds".to_string(),
-        ),
-        (
-            block_list::NUMBERED,
-            BlockAttrs::default(),
-            "The toolbar acts on the block you edited last".to_string(),
-        ),
-        (
-            block_heading::KIND,
-            BlockAttrs::from_number(HEADING_LEVEL, 1),
-            "Giấy".to_string(),
-        ),
-        (
-            block_paragraph::KIND,
-            BlockAttrs::default(),
-            "A block based editor built with Freya. Every line is its own block, and inline formatting lives on runs inside the block.".to_string(),
-        ),
-        (
-            block_heading::KIND,
-            BlockAttrs::from_number(HEADING_LEVEL, 2),
-            "Try it".to_string(),
-        ),
-        (
-            block_code::KIND,
-            BlockAttrs::from_text(block_code::LANGUAGE, "rust"),
-            "fn main() {\n    println!(\"xin chào\");\n}".to_string(),
-        ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "Select text across two blocks: press Shift+Down, then Shift+Right".to_string(),
-        ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "Enter splits a block, Backspace at the start merges it back".to_string(),
-        ),
-        (
-            block_list::BULLET,
-            BlockAttrs::default(),
-            "The caret steps over ế, 👨‍👩‍👧‍👦 and 🇻🇳 as one character each".to_string(),
-        ),
-        (
-            block_list::NUMBERED,
-            BlockAttrs::default(),
-            "Headings and lists are block kinds".to_string(),
-        ),
-        (
-            block_list::NUMBERED,
-            BlockAttrs::default(),
-            "The toolbar acts on the block you edited last".to_string(),
-        ),
-    ])
+        BlockData::from_text(block_list::TASK, "Click a checkbox to toggle it")
+            .with_attrs(BlockAttrs::from_flag(LIST_CHECKED, true)),
+        BlockData::from_text(block_list::TASK, "Enter starts the next item unchecked"),
+        BlockData::from_text(block_list::NUMBERED, "Headings and lists are block kinds"),
+        BlockData::from_text(block_list::NUMBERED, "The toolbar acts on the block you edited last"),
+    ]
+}
+
+/// A heading of `level` holding `text`.
+fn heading(level: i64, text: &str) -> BlockData {
+    BlockData::from_text(block_heading::KIND, text)
+        .with_attrs(BlockAttrs::from_number(HEADING_LEVEL, level))
+}
+
+fn sample_document() -> Document {
+    let mut blocks = Vec::new();
+    for _ in 0..5 {
+        blocks.extend(section());
+    }
+
+    Document::from_blocks(blocks)
 }
 
 /// Replace the intro paragraph with a short line that holds one mention.
@@ -381,18 +195,39 @@ fn sample_mention(editor: &mut Editor) {
     let Some(id) = editor.document().blocks().get(1).map(Block::id) else {
         return;
     };
-    let end = editor.block_len(id).unwrap_or(GraphemeOffset::ZERO);
+    let end = editor.block_len_at(id).unwrap_or(GraphemeOffset::ZERO);
     let alice = Person { id: "u_alice".to_string(), name: "Alice".to_string() };
 
-    editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
-    editor.place_caret(Point { block_id: id, index: end }, true);
+    editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+    editor.place_caret_at(Point { block_id: id, index: end }, true);
     editor.insert_text("Type ");
     if let Some(index) = editor.replace_range_with_atom_at(
         id,
         GraphemeOffset::new(5)..GraphemeOffset::new(5),
         mention::atom(&alice),
     ) {
-        editor.place_caret(Point { block_id: id, index }, false);
+        editor.place_caret_at(Point { block_id: id, index }, false);
     }
     editor.insert_text(" to see a mention chip, or @ to pick one.");
+}
+
+/// Move the two blocks under the first quote into it, so the sample shows a
+/// container.
+fn sample_quote(editor: &mut Editor) {
+    let Some(index) =
+        editor.document().blocks().iter().position(|block| block.kind() == block_quote::KIND)
+    else {
+        return;
+    };
+    let Some(first) = editor.document().blocks().get(index + 1).map(Block::id) else {
+        return;
+    };
+    let Some(second) = editor.document().blocks().get(index + 2).map(Block::id) else {
+        return;
+    };
+
+    editor.place_caret_at(Point { block_id: first, index: GraphemeOffset::ZERO }, false);
+    editor.indent();
+    editor.place_caret_at(Point { block_id: second, index: GraphemeOffset::ZERO }, false);
+    editor.indent();
 }

@@ -14,14 +14,14 @@ Mọi thao tác trong editor thuộc đúng một trong ba tầng dưới đây.
 
 ```rust
 // model/document.rs
-pub fn from_blocks(blocks: impl IntoIterator<Item = (BlockType, BlockAttrs, String)>) -> Self;
-pub fn block(&self, id: BlockId) -> Option<&Block>;
+pub fn from_blocks(blocks: impl IntoIterator<Item = BlockData>) -> Self;
+pub fn block_at(&self, id: BlockId) -> Option<&Block>;
 pub fn blocks(&self) -> &[Block];
 ```
 
 Field của chúng là `pub(crate)`, nên code trong crate chạm được, nhưng **không có method `&mut self` nào**. Mọi thuật toán sửa nằm trong `editing`:
 
-- `editing/editor.rs` giữ các command và các helper `block_mut`, `allocate_id`.
+- `editing/editor.rs` giữ các command và các helper sửa cây block: `block_mut`, `insert_block_at`, `insert_child`, `normalize_tree`, `take_block`.
 - `editing/inline.rs` giữ các phương thức tĩnh của `Editor` cho danh sách inline: `normalize`, `split_off`, `remove_range`, `toggle_mark_range`.
 
 Ba tính chất của tầng dữ liệu:
@@ -32,7 +32,7 @@ Ba tính chất của tầng dữ liệu:
 
 ## 2. Command
 
-Một command là một ý định của người dùng, đặt tên theo việc người ta muốn chứ không theo cách làm. Có hai dạng, phân biệt bằng hậu tố:
+Một command là một ý định của người dùng, đặt tên theo việc người ta muốn chứ không theo cách làm. Có ba dạng, phân biệt bằng hậu tố:
 
 ```rust
 // editing/editor.rs
@@ -49,13 +49,26 @@ pub fn insert_text_at(&mut self, block: BlockId, index: GraphemeOffset, text: &s
 pub fn remove_range_at(&mut self, block: BlockId, range: Range<GraphemeOffset>);
 pub fn split_block_at(&mut self, block: BlockId, at: GraphemeOffset, kind: BlockType, attrs: BlockAttrs);
 pub fn toggle_mark_at(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: Mark);
+
+// Có hậu tố _at_path: nhận Path (model/document.rs)
+pub fn block_at_path(&self, path: &Path) -> Option<&Block>;
 ```
+
+Quy tắc hậu tố áp cho method của `Editor`:
+
+- Không hậu tố: block được xác định từ selection hiện tại (`indent`, `insert_text`, `blocks_at_selection`).
+- `_at`: tham số vào có `BlockId` hoặc `GraphemeOffset` (`delete_block_at`, `block_text_at`, `next_block_at`).
+- `_at_path`: tham số vào là `Path` (`block_mut_at_path`).
+
+`Document` không đọc selection, nên tên của nó mô tả phép đọc: đọc chỉ trong một cha mang `_sibling` (`previous_block_sibling`), và method nhận `Path` mang `_at_path` (`block_at_path`).
+
+Method mới của `Editor` phải theo quy tắc này.
 
 Ba tính chất của command:
 
 - **Phụ thuộc ẩn ở dạng không hậu tố**: nó đọc `self.selection` và `self.preedit`, thứ không có trong tham số.
-- **Hiệu ứng ẩn**: nó có thể xoá preedit, gọi `request_focus` (tăng `seq`), đổi `dragging`, và chạm nhiều block cùng lúc.
-- **Dạng `_at` không di chuyển selection**: nó trả về vị trí sau khi sửa; caller gọi `place_caret` nếu muốn caret đi theo.
+- **Hiệu ứng ẩn**: nó có thể xoá preedit, gọi `request_focus_at` (tăng `seq`), đổi `dragging`, và chạm nhiều block cùng lúc.
+- **Dạng `_at` không di chuyển selection**: nó trả về vị trí sau khi sửa; caller gọi `place_caret_at` nếu muốn caret đi theo.
 
 Ví dụ `delete_backward`: đọc selection, nếu selection không thu gọn thì gọi `delete_across_blocks_at`; nếu caret đứng giữa block thì gọi `remove_range_at`; nếu caret đứng đầu block thì gọi `merge_block_into_previous_at` và xin focus cho block trên.
 
@@ -83,7 +96,7 @@ pub(crate) fn handle_key(
 
 `ClipboardHost` là cổng để `input` gọi copy, cut, paste mà không biết clipboard thật: `view` implement nó bằng `Clipboard` của Freya và `Registry`, test dùng một host rỗng. Nhờ vậy `view` không còn `match` trên phím, và routing chỉ nằm ở một chỗ.
 
-`input` không gọi `.document()`: nó chỉ dùng các hàm đọc và command của `Editor` (`block_text`, `block_len`, `next_block`, `previous_block`). Checker chặn `.document()` trong tầng này.
+`input` không gọi `.document()`: nó chỉ dùng các hàm đọc và command của `Editor` (`block_text_at`, `block_len_at`, `next_block_at`, `previous_block_at`). Checker chặn `.document()` trong tầng này.
 
 `ArrowUp` và `ArrowDown` là hai arm trong cùng match đó, không phải một đường riêng: chúng dùng `CaretLayout` để tính dòng, các phím khác bỏ qua nó.
 

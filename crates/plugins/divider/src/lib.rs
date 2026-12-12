@@ -1,8 +1,7 @@
 //! The divider block kind: a horizontal line with no editable text.
 
 use editor::{
-    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, HtmlElement,
-    Plugin,
+    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, HtmlElement, Plugin,
 };
 use freya::prelude::*;
 
@@ -13,18 +12,14 @@ pub const KIND: BlockType = BlockType::new("divider");
 pub struct Divider;
 
 impl Plugin for Divider {
-    fn block(&self) -> Option<&dyn BlockPlugin> {
+    fn block_at(&self) -> Option<&dyn BlockPlugin> {
         Some(self)
     }
 }
 
 impl BlockPlugin for Divider {
     fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
-        (element.tag == "hr").then(|| BlockData {
-            kind: KIND,
-            attrs: BlockAttrs::default(),
-            inlines: Vec::new(),
-        })
+        (element.tag == "hr").then(|| BlockData::new(KIND, Vec::new()))
     }
 
     fn html(&self, _block: &Block, _inner: &str) -> String {
@@ -70,10 +65,14 @@ mod tests {
 
     #[test]
     fn a_divider_round_trips_through_html() {
-        assert_eq!(Divider.html(&Block::new(BlockId::new(0), KIND), ""), "<hr>");
+        assert_eq!(Divider.html(&Block::new(BlockId::new(), KIND), ""), "<hr>");
 
-        let element =
-            HtmlElement { tag: "hr".to_string(), attrs: Default::default(), inlines: Vec::new() };
+        let element = HtmlElement {
+            tag: "hr".to_string(),
+            attrs: Default::default(),
+            inlines: Vec::new(),
+            children: Vec::new(),
+        };
         let block = Divider.from_html(&element).unwrap();
 
         assert_eq!(block.kind, KIND);

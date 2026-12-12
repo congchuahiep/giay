@@ -68,7 +68,7 @@ impl Plugin for Mention {
             return false;
         };
 
-        editor.place_caret(Point { block_id: query.block, index }, false);
+        editor.place_caret_at(Point { block_id: query.block, index }, false);
         editor.refocus();
         true
     }
@@ -127,8 +127,8 @@ fn query(editor: &Editor) -> Option<Query> {
     }
 
     let caret = editor.caret();
-    let index = editor.caret_offset_in(caret.block_id)?;
-    let text = editor.block_text(caret.block_id)?;
+    let index = editor.caret_offset_at(caret.block_id)?;
+    let text = editor.block_text_at(caret.block_id)?;
     let before = slice_graphemes(&text, GraphemeOffset::ZERO..index);
     let at = before.rfind('@')?;
     let word = &before[at + '@'.len_utf8()..];
@@ -200,7 +200,7 @@ impl Component for MentionMenu {
                                 range.clone(),
                                 atom(&person),
                             ) {
-                                state.place_caret(Point { block_id: block, index }, false);
+                                state.place_caret_at(Point { block_id: block, index }, false);
                             }
                             state.refocus();
                         })
@@ -225,7 +225,7 @@ impl Component for MentionMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor::{BlockRule, BlockType, Document, Point, Schema};
+    use editor::{BlockData, BlockRule, BlockType, Document, Point, Schema};
 
     /// A kind the editor knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
@@ -235,15 +235,12 @@ mod tests {
     }
 
     fn editor(text: &str) -> Editor {
-        Editor::new(
-            Document::from_blocks([(TEXT, BlockAttrs::default(), text.to_string())]),
-            Schema::new(TEXT),
-        )
+        Editor::new(Document::from_blocks([BlockData::from_text(TEXT, text)]), Schema::new(TEXT))
     }
 
     fn caret_at_end(editor: &mut Editor, text: &str) {
         let block_id = editor.caret().block_id;
-        editor.place_caret(
+        editor.place_caret_at(
             Point { block_id, index: GraphemeOffset::new(len_graphemes(text)) },
             false,
         );
@@ -303,8 +300,8 @@ mod tests {
     fn a_selection_closes_the_query() {
         let mut state = editor("@al");
         let block_id = state.caret().block_id;
-        state.place_caret(Point { block_id, index: GraphemeOffset::ZERO }, false);
-        state.place_caret(Point { block_id, index: GraphemeOffset::new(3) }, true);
+        state.place_caret_at(Point { block_id, index: GraphemeOffset::ZERO }, false);
+        state.place_caret_at(Point { block_id, index: GraphemeOffset::new(3) }, true);
 
         assert_eq!(query(&state), None);
     }
@@ -314,10 +311,8 @@ mod tests {
         let code = BlockType::new("code");
         let mut schema = Schema::new(TEXT);
         schema.insert(code, BlockRule { is_verbatim: true, ..BlockRule::default() });
-        let mut state = Editor::new(
-            Document::from_blocks([(code, BlockAttrs::default(), "@al".to_string())]),
-            schema,
-        );
+        let mut state =
+            Editor::new(Document::from_blocks([BlockData::from_text(code, "@al")]), schema);
         caret_at_end(&mut state, "@al");
 
         assert_eq!(query(&state), None);

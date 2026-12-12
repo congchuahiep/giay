@@ -7,8 +7,8 @@ mod theme;
 pub use theme::CodeColor;
 
 use editor::{
-    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor,
-    HtmlElement, Key, Modifiers, NamedKey, Plugin,
+    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor, HtmlElement, Key,
+    Modifiers, NamedKey, Plugin,
 };
 use freya::prelude::*;
 
@@ -34,18 +34,14 @@ const FONT_FAMILY: &str = if cfg!(target_os = "windows") {
 pub struct Code;
 
 impl Plugin for Code {
-    fn block(&self) -> Option<&dyn BlockPlugin> {
+    fn block_at(&self) -> Option<&dyn BlockPlugin> {
         Some(self)
     }
 }
 
 impl BlockPlugin for Code {
     fn from_html(&self, element: &HtmlElement) -> Option<BlockData> {
-        (element.tag == "pre").then(|| BlockData {
-            kind: KIND,
-            attrs: BlockAttrs::default(),
-            inlines: element.inlines.clone(),
-        })
+        (element.tag == "pre").then(|| BlockData::new(KIND, element.inlines.clone()))
     }
 
     fn html(&self, _block: &Block, inner: &str) -> String {

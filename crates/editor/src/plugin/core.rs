@@ -10,7 +10,8 @@ use crate::editing::Editor;
 use crate::model::{AtomType, Block, BlockData, BlockRule, BlockType, Inline, InlineAtom};
 
 /// The parts of a block a plugin draws from: the block, the state it belongs to,
-/// the theme, and the paragraph the editor already built.
+/// the theme, the paragraph the editor already built, and the elements the
+/// block's children are drawn as.
 pub struct BlockParts<'a> {
     /// The block being drawn.
     pub block: &'a Block,
@@ -20,6 +21,8 @@ pub struct BlockParts<'a> {
     pub theme: &'a Theme,
     /// The paragraph, with the caret, the selection and the input handlers already set.
     pub text: Paragraph,
+    /// The elements the block's children are drawn as, in order.
+    pub children: Vec<Element>,
 }
 
 /// One HTML element a paste reads, with the runs already carrying their marks.
@@ -30,6 +33,8 @@ pub struct HtmlElement {
     pub attrs: BTreeMap<String, String>,
     /// The runs inside the element.
     pub inlines: Vec<Inline>,
+    /// The block-level elements inside this one.
+    pub children: Vec<HtmlElement>,
 }
 
 /// What a plugin adds to the editor.
@@ -43,7 +48,7 @@ pub trait Plugin {
     }
 
     /// The block plugin this plugin provides, if it provides one.
-    fn block(&self) -> Option<&dyn BlockPlugin> {
+    fn block_at(&self) -> Option<&dyn BlockPlugin> {
         None
     }
 

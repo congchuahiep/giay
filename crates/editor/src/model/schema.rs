@@ -8,6 +8,9 @@ use super::BlockType;
 /// What a block kind makes the editor do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockRule {
+    /// Whether a block of this kind holds other blocks inside it.
+    pub is_container: bool,
+
     /// Whether pressing `Enter` key (making a new block) keeps the kind instead of starting the
     /// schema's default kind.
     pub is_continuation: bool,
@@ -70,6 +73,14 @@ impl Schema {
         self.rules.insert(kind, rule);
     }
 
+    /// Whether blocks of `kind` hold other blocks inside them.
+    pub fn is_container(&self, kind: BlockType) -> bool {
+        match self.rules.get(&kind) {
+            Some(rule) => rule.is_container,
+            None => false,
+        }
+    }
+
     /// Whether blocks of `kind` store their text as written.
     pub fn is_verbatim(&self, kind: BlockType) -> bool {
         match self.rules.get(&kind) {
@@ -103,6 +114,15 @@ mod tests {
         let schema = Schema::new(TEXT);
 
         assert_eq!(schema.continuation(list()), TEXT);
+    }
+
+    #[test]
+    fn a_container_rule_lets_a_kind_hold_children() {
+        let mut schema = Schema::new(TEXT);
+        schema.insert(list(), BlockRule { is_container: true, ..BlockRule::default() });
+
+        assert!(schema.is_container(list()));
+        assert!(!schema.is_container(TEXT));
     }
 
     #[test]

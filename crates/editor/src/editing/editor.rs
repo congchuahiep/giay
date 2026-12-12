@@ -4,12 +4,17 @@
 //! the keys it handles all belong to a single block. A block editor needs the
 //! opposite, one caret and one selection over the whole document, so that state
 //! lives here instead, next to the document model.
+//!
+//! Every method names how it finds the block it works on. No suffix reads the
+//! current selection (`indent`, `insert_text`); `_at` takes a `BlockId` or a
+//! `GraphemeOffset` (`delete_block_at`, `block_text_at`); `_at_path` takes a
+//! `Path` (`block_mut_at_path`). A new method must follow this rule.
 
 use std::ops::Range;
 
 use crate::model::{
     Block, BlockAttrs, BlockData, BlockId, BlockType, Document, GraphemeOffset, Inline, InlineAtom,
-    InlineText, Mark, Marks, Schema, len_graphemes,
+    InlineText, Mark, Marks, Path, Schema, len_graphemes,
 };
 
 use super::{Point, Selection};
@@ -53,15 +58,19 @@ impl Editor {
         self.doc.block(self.caret().block_id)
     }
 
-    /// Return all the block id in `start` and `end` blocks range
-    pub fn block_ids_between(&self, start: BlockId, end: BlockId) -> Vec<BlockId> {
+    /// Return every block id from `start` to `end` in document order.
+    pub fn block_ids_between_at(&self, start: BlockId, end: BlockId) -> Vec<BlockId> {
+        let order = self.doc.block_ids();
         let (Some(start_index), Some(end_index)) =
-            (self.doc.block_index(start), self.doc.block_index(end))
+            (order.iter().position(|id| *id == start), order.iter().position(|id| *id == end))
         else {
             return Vec::new();
         };
+        if start_index > end_index {
+            return Vec::new();
+        }
 
-        self.doc.blocks()[start_index..=end_index].iter().map(Block::id).collect()
+        order[start_index..=end_index].to_vec()
     }
 
     /// Returns the kind of the current caret block, if there is one.
@@ -70,29 +79,25 @@ impl Editor {
     }
 
     /// The grapheme length of `block`, if the document holds it.
-    pub fn block_len(&self, block: BlockId) -> Option<GraphemeOffset> {
+    pub fn block_len_at(&self, block: BlockId) -> Option<GraphemeOffset> {
         self.doc.block(block).map(Block::len_graphemes)
     }
 
     /// The text `block` is measured and indexed by, if the document holds it.
-    pub fn block_text(&self, block: BlockId) -> Option<String> {
+    pub fn block_text_at(&self, block: BlockId) -> Option<String> {
         self.doc.block(block).map(Block::text)
     }
 
-    /// The blocks the selection covers, with the boundary blocks cut down to the
-    /// selected range.
+    /// The blocks the selection covers, in the order they are drawn, each cut down
+    /// to the part the selection covers.
     pub fn blocks_at_selection(&self) -> Vec<Block> {
         let (start, end) = self.get_selection_points();
-        if start == end {
-            return Vec::new();
-        }
-
         let mut blocks = Vec::new();
-        for id in self.block_ids_between(start.block_id, end.block_id) {
+        for id in self.block_ids_between_at(start.block_id, end.block_id) {
             let Some(block) = self.doc.block(id) else {
                 continue;
             };
-            let Some(range) = self.local_range(id, start, end) else {
+            let Some(range) = self.local_range_at(id, start, end) else {
                 continue;
             };
 
@@ -121,7 +126,7 @@ impl Editor {
     /// it, `None` otherwise (the caret is in another block, or the selection is
     /// not collapsed and the block should draw highlights instead). Returning
     /// the whole `Point` would just repeat the block the caller already holds.
-    pub fn caret_offset_in(&self, block: BlockId) -> Option<GraphemeOffset> {
+    pub fn caret_offset_at(&self, block: BlockId) -> Option<GraphemeOffset> {
         match self.selection {
             Selection { .. } if !self.selection.is_collapsed() => None,
             selection if selection.focus.block_id == block => Some(selection.focus.index),
@@ -142,19 +147,27 @@ impl Editor {
         end: (BlockId, GraphemeOffset),
     ) -> Option<(BlockId, GraphemeOffset)> {
         let (start, end) = self.doc.order_points(start, end);
-        let start_index = self.doc.block_index(start.0)?;
-        let end_index = self.doc.block_index(end.0)?;
 
-        if start_index == end_index {
-            Self::remove_range(&mut self.doc.blocks[start_index].inlines, start.1..end.1);
+        if start.0 == end.0 {
+            let target = self.block_mut_at(start.0)?;
+            Self::remove_range(&mut target.inlines, start.1..end.1);
             return Some(start);
         }
 
-        let tail = Self::split_off(&mut self.doc.blocks[end_index].inlines, end.1);
-        Self::remove_range(&mut self.doc.blocks[start_index].inlines, start.1..GraphemeOffset::END);
-        self.doc.blocks[start_index].inlines.extend(tail);
-        Self::normalize(&mut self.doc.blocks[start_index].inlines);
-        self.doc.blocks.drain(start_index + 1..=end_index);
+        let tail = {
+            let target = self.block_mut_at(end.0)?;
+            Self::split_off(&mut target.inlines, end.1)
+        };
+        {
+            let target = self.block_mut_at(start.0)?;
+            Self::remove_range(&mut target.inlines, start.1..GraphemeOffset::END);
+            target.inlines.extend(tail);
+            Self::normalize(&mut target.inlines);
+        }
+
+        for id in self.block_ids_between_at(start.0, end.0).into_iter().skip(1) {
+            let _ = self.take_block_at(id);
+        }
 
         Some(start)
     }
@@ -170,7 +183,7 @@ impl Editor {
         if self.is_void_at_caret() {
             let block = self.selection.focus.block_id;
             if let Some(point) = self.delete_block_at(block) {
-                self.place_caret(point, false);
+                self.place_caret_at(point, false);
             }
             return;
         }
@@ -190,27 +203,28 @@ impl Editor {
 
         if let Some((previous, index)) = self.merge_block_into_previous_at(caret.block_id) {
             self.selection = Selection::caret(Point { block_id: previous, index });
-            self.request_focus(previous);
+            self.request_focus_at(previous);
         }
     }
 
     /// Remove `block`, returning where the caret belongs afterwards.
     pub fn delete_block_at(&mut self, block: BlockId) -> Option<Point> {
-        let index = self.doc.block_index(block)?;
-        self.doc.blocks.remove(index);
+        self.doc.path_of(block)?;
+        let previous = self.doc.previous_block(block);
+        let _ = self.take_block_at(block);
 
-        if self.doc.blocks.is_empty() {
-            let id = self.allocate_id();
+        if self.doc.blocks().is_empty() {
+            let id = BlockId::new();
             self.doc.blocks.push(Block::new(id, self.schema.default_kind()));
             return Some(Point { block_id: id, index: GraphemeOffset::ZERO });
         }
 
-        if let Some(previous) = index.checked_sub(1).and_then(|index| self.doc.blocks.get(index)) {
+        if let Some(previous) = previous.and_then(|id| self.doc.block(id)) {
             return Some(Point { block_id: previous.id(), index: previous.len_graphemes() });
         }
 
         self.doc
-            .blocks
+            .blocks()
             .first()
             .map(|block| Point { block_id: block.id(), index: GraphemeOffset::ZERO })
     }
@@ -225,7 +239,7 @@ impl Editor {
         if self.is_void_at_caret() {
             let block = self.selection.focus.block_id;
             if let Some(point) = self.delete_block_at(block) {
-                self.place_caret(point, false);
+                self.place_caret_at(point, false);
             }
             return;
         }
@@ -241,7 +255,7 @@ impl Editor {
             return;
         }
 
-        if let Some(next) = self.doc.next_block_id(caret.block_id) {
+        if let Some(next) = self.doc.next_block(caret.block_id) {
             self.delete_across_blocks_at((caret.block_id, length), (next, GraphemeOffset::ZERO));
         }
     }
@@ -296,6 +310,43 @@ impl Editor {
         (Point { block_id: start.0, index: start.1 }, Point { block_id: end.0, index: end.1 })
     }
 
+    /// Move the caret block, or every block the selection covers, into the
+    /// children of the container right above it.
+    pub fn indent(&mut self) {
+        let mut blocks =
+            self.blocks_at_selection().into_iter().map(|block| block.id()).collect::<Vec<_>>();
+        if blocks.is_empty() {
+            blocks.extend(self.block_at_caret().map(|block| block.id()));
+        }
+
+        let mut moved = Vec::new();
+        for block in blocks {
+            // A block inside one that already moved travels with it.
+            if moved.iter().any(|moved_block| self.doc.is_inside(block, *moved_block)) {
+                continue;
+            }
+            let Some(previous_block) = self.doc.previous_block_sibling(block) else {
+                continue;
+            };
+            let Some(previous_block_kind) = self.doc.block(previous_block).map(Block::kind) else {
+                continue;
+            };
+            if !self.schema.is_container(previous_block_kind) {
+                continue;
+            }
+            let Some(taken) = self.take_block_at(block) else {
+                continue;
+            };
+            let index =
+                self.doc.block(previous_block).map(|block| block.children().len()).unwrap_or(0);
+
+            if self.insert_child_at(previous_block, index, taken) {
+                moved.push(block);
+            }
+        }
+        self.refocus();
+    }
+
     /// Insert an atom at the caret, replacing the selection.
     pub fn insert_atom(&mut self, atom: InlineAtom) {
         if self.is_void_at_caret() {
@@ -319,12 +370,31 @@ impl Editor {
         index: GraphemeOffset,
         atom: InlineAtom,
     ) -> Option<GraphemeOffset> {
-        let target = self.block_mut(block)?;
+        let target = self.block_mut_at(block)?;
         let mut tail = Self::split_off(&mut target.inlines, index);
         target.inlines.push(Inline::Atom(atom));
         target.inlines.append(&mut tail);
         Self::normalize(&mut target.inlines);
         Some(index + 1)
+    }
+
+    /// Insert `blocks` right after the block `id`, as its siblings.
+    pub fn insert_block_at(&mut self, id: BlockId, blocks: impl IntoIterator<Item = Block>) {
+        let Some(path) = self.doc.path_of(id) else {
+            return;
+        };
+        let Some(index) = path.last().copied() else {
+            return;
+        };
+        let Some(siblings) = self.siblings_mut_at_path(&path) else {
+            return;
+        };
+
+        let mut at = index + 1;
+        for block in blocks {
+            siblings.insert(at, block);
+            at += 1;
+        }
     }
 
     /// Insert `blocks` at the caret, replacing the selection, and leave the caret
@@ -336,42 +406,45 @@ impl Editor {
 
         self.delete_selection();
         let caret = self.caret();
-        let Some(index) = self.doc.block_index(caret.block_id) else {
+        let Some(target) = self.block_mut_at(caret.block_id) else {
             return;
         };
+        let was_empty = target.is_empty();
+        let tail = Self::split_off(&mut target.inlines, caret.index);
 
-        let tail = Self::split_off(&mut self.doc.blocks[index].inlines, caret.index);
-        let was_empty = self.doc.blocks[index].is_empty();
+        let mut pasted = blocks.into_iter().map(Block::from_data).collect::<Vec<_>>();
+        let last_index = pasted.last().map(Block::len_graphemes).unwrap_or(GraphemeOffset::ZERO);
 
-        let mut blocks = blocks.into_iter();
-        let first = blocks.next().expect("blocks is not empty");
+        // The text after the caret joins the last pasted block, so the caret lands
+        // between the pasted text and the text it was cut from.
+        if let Some(last) = pasted.last_mut() {
+            last.inlines.extend(tail);
+            Self::normalize(&mut last.inlines);
+        }
+
         if was_empty {
-            self.doc.blocks[index].kind = first.kind;
-            self.doc.blocks[index].attrs = first.attrs;
-        }
-        self.doc.blocks[index].inlines.extend(first.inlines);
-
-        let mut last = index;
-        for block in blocks {
-            let id = self.allocate_id();
-            let mut created = Block::new(id, block.kind);
-            created.attrs = block.attrs;
-            created.inlines = block.inlines;
-            last += 1;
-            self.doc.blocks.insert(last, created);
+            let first = pasted.remove(0);
+            let target = self.block_mut_at(caret.block_id).expect("the caret block exists");
+            target.kind = first.kind;
+            target.attrs = first.attrs;
+            target.inlines = first.inlines;
+            let mut children = first.children;
+            children.append(&mut target.children);
+            target.children = children;
         }
 
-        let length = self.doc.blocks[last].len_graphemes();
-        self.doc.blocks[last].inlines.extend(tail);
-        Self::normalize(&mut self.doc.blocks[last].inlines);
+        let last_id = pasted.last().map(Block::id).unwrap_or(caret.block_id);
+        if !pasted.is_empty() {
+            self.insert_block_at(caret.block_id, pasted);
+        }
 
-        let point = Point { block_id: self.doc.blocks[last].id(), index: length };
-        self.place_caret(point, false);
-        self.request_focus(point.block_id);
+        let point = Point { block_id: last_id, index: last_index };
+        self.place_caret_at(point, false);
+        self.request_focus_at(last_id);
     }
 
-    /// Split the caret block, or leave the heading or list the caret is in when
-    /// the block is empty.
+    /// Split the caret block, or leave the heading, list or container the caret
+    /// is in when the block is empty.
     ///
     /// The new block keeps the kind a continuation rule names and starts with no
     /// attributes, so `Enter` never carries the state of the block above.
@@ -394,17 +467,38 @@ impl Editor {
             ) {
                 self.selection =
                     Selection::caret(Point { block_id: created, index: GraphemeOffset::ZERO });
-                self.request_focus(created);
+                self.request_focus_at(created);
             }
             return;
         }
 
-        if is_empty && kind != self.schema.default_kind() {
+        if self.schema.is_container(kind) && !block.children().is_empty() {
+            let Some(target) = self.block_mut_at(caret.block_id) else {
+                return;
+            };
+            let tail = Self::split_off(&mut target.inlines, caret.index);
+            let mut created = Block::new(BlockId::new(), self.schema.continuation(kind));
+            created.inlines = tail;
+            Self::normalize(&mut created.inlines);
+            let created_id = created.id();
+            self.insert_child_at(caret.block_id, 0, created);
+            self.selection =
+                Selection::caret(Point { block_id: created_id, index: GraphemeOffset::ZERO });
+            self.request_focus_at(created_id);
+            return;
+        }
+
+        if is_empty && block.children().is_empty() && kind != self.schema.default_kind() {
             self.set_block_kind_at(
                 caret.block_id,
                 self.schema.default_kind(),
                 BlockAttrs::default(),
             );
+            return;
+        }
+
+        if is_empty && self.doc.is_last_child(caret.block_id) {
+            self.outdent();
             return;
         }
 
@@ -415,7 +509,7 @@ impl Editor {
         {
             self.selection =
                 Selection::caret(Point { block_id: created, index: GraphemeOffset::ZERO });
-            self.request_focus(created);
+            self.request_focus_at(created);
         }
     }
 
@@ -448,7 +542,7 @@ impl Editor {
             return Some(index);
         }
 
-        let target = self.block_mut(block)?;
+        let target = self.block_mut_at(block)?;
         let marks = target.marks_before_offset(index);
         let mut tail = Self::split_off(&mut target.inlines, index);
         let caret = GraphemeOffset::new(len_graphemes(&format!("{}{text}", target.text())));
@@ -481,37 +575,74 @@ impl Editor {
             return Marks::default();
         }
 
-        self.block_ids_between(start.block_id, end.block_id)
+        self.block_ids_between_at(start.block_id, end.block_id)
             .into_iter()
             .filter_map(|id| {
                 let block = self.doc.block(id)?;
-                let range = self.local_range(id, start, end)?;
+                let range = self.local_range_at(id, start, end)?;
                 Some(block.common_marks(range))
             })
             .reduce(Marks::intersect)
             .unwrap_or_default()
     }
 
-    /// The block after `block`, if there is one.
     /// Merge `block` into the block above it, returning the surviving block and
     /// the offset where the two texts joined.
     pub fn merge_block_into_previous_at(
         &mut self,
         block: BlockId,
     ) -> Option<(BlockId, GraphemeOffset)> {
-        let index = self.doc.block_index(block)?;
-        let previous = index.checked_sub(1)?;
+        let previous = self.doc.previous_block(block)?;
+        let caret = self.doc.block(previous)?.len_graphemes();
 
-        let caret = self.doc.blocks[previous].len_graphemes();
-        let removed = self.doc.blocks.remove(index);
-        self.doc.blocks[previous].inlines.extend(removed.inlines);
-        Self::normalize(&mut self.doc.blocks[previous].inlines);
+        let mut removed = self.take_block_at(block)?;
+        let children = std::mem::take(&mut removed.children);
+        {
+            let target = self.block_mut_at(previous)?;
+            target.inlines.extend(removed.inlines);
+            Self::normalize(&mut target.inlines);
+        }
+        if !children.is_empty() {
+            self.insert_block_at(previous, children);
+        }
 
-        Some((self.doc.blocks[previous].id(), caret))
+        Some((previous, caret))
     }
 
-    pub fn next_block(&self, block: BlockId) -> Option<BlockId> {
-        self.doc.next_block_id(block)
+    /// The block after `block`, if there is one.
+    pub fn next_block_at(&self, block: BlockId) -> Option<BlockId> {
+        self.doc.next_block(block)
+    }
+
+    /// Move the caret block, or every block the selection covers, out of its
+    /// parent as the parent's next sibling.
+    pub fn outdent(&mut self) {
+        let mut blocks =
+            self.blocks_at_selection().into_iter().map(|block| block.id()).collect::<Vec<_>>();
+        if blocks.is_empty() {
+            blocks.extend(self.block_at_caret().map(|block| block.id()));
+        }
+
+        let mut moves = Vec::new();
+        for block in blocks {
+            // A block inside one that already moved travels with it.
+            if moves.iter().any(|(moved, _)| self.doc.is_inside(block, *moved)) {
+                continue;
+            }
+            let Some(parent) = self.doc.parent_of(block) else {
+                continue;
+            };
+            moves.push((block, parent));
+        }
+
+        // Applying the moves bottom up keeps the siblings in their order.
+        for (block, parent) in moves.into_iter().rev() {
+            let Some(taken) = self.take_block_at(block) else {
+                continue;
+            };
+            self.insert_block_at(parent, [taken]);
+        }
+        self.refocus();
     }
 
     /// Put the caret at `point`, the only way a selection is created or moved.
@@ -524,9 +655,9 @@ impl Editor {
     /// `extend` keeps the other end of the selection (Shift+arrow), otherwise
     /// the selection collapses onto `point`. The composition is dropped because
     /// it describes what the input method is writing at the previous caret.
-    pub fn place_caret(&mut self, point: Point, extend: bool) {
+    pub fn place_caret_at(&mut self, point: Point, extend: bool) {
         let previous = self.selection.focus.block_id;
-        let point = self.clamped(point);
+        let point = self.clamped_at(point);
         if extend {
             self.selection.focus = point;
         } else {
@@ -540,26 +671,26 @@ impl Editor {
 
     /// The composition an input method is showing, as a grapheme offset, when
     /// it belongs to `block`.
-    pub fn preedit_in(&self, block: BlockId) -> Option<(GraphemeOffset, &str)> {
+    pub fn preedit_at(&self, block: BlockId) -> Option<(GraphemeOffset, &str)> {
         self.preedit.as_ref().and_then(|(point, text)| {
             (point.block_id == block).then_some((point.index, text.as_str()))
         })
     }
 
     /// The block before `block`, if there is one.
-    pub fn previous_block(&self, block: BlockId) -> Option<BlockId> {
-        self.doc.previous_block_id(block)
+    pub fn previous_block_at(&self, block: BlockId) -> Option<BlockId> {
+        self.doc.previous_block(block)
     }
 
     /// Ask for keyboard focus back on the caret block, after a toolbar press.
     pub fn refocus(&mut self) {
         let block = self.selection.focus.block_id;
-        self.request_focus(block);
+        self.request_focus_at(block);
     }
 
     /// Remove a grapheme range from `block`.
     pub fn remove_range_at(&mut self, block: BlockId, range: Range<GraphemeOffset>) {
-        if let Some(target) = self.block_mut(block) {
+        if let Some(target) = self.block_mut_at(block) {
             Self::remove_range(&mut target.inlines, range);
         }
     }
@@ -572,7 +703,7 @@ impl Editor {
         range: Range<GraphemeOffset>,
         atom: InlineAtom,
     ) -> Option<GraphemeOffset> {
-        let target = self.block_mut(block)?;
+        let target = self.block_mut_at(block)?;
         Self::remove_range(&mut target.inlines, range.clone());
         let mut tail = Self::split_off(&mut target.inlines, range.start);
         target.inlines.push(Inline::Atom(atom));
@@ -583,16 +714,19 @@ impl Editor {
 
     /// Select the whole document.
     pub fn select_all(&mut self) {
-        let Some(first) = self.doc.blocks().first() else {
+        let Some(first) = self.doc.blocks().first().map(Block::id) else {
             return;
         };
-        let Some(last) = self.doc.blocks().last() else {
+        let Some(last) = self.doc.block_ids().last().copied() else {
+            return;
+        };
+        let Some(length) = self.doc.block(last).map(Block::len_graphemes) else {
             return;
         };
 
         self.selection = Selection {
-            anchor: Point { block_id: first.id(), index: GraphemeOffset::ZERO },
-            focus: Point { block_id: last.id(), index: last.len_graphemes() },
+            anchor: Point { block_id: first, index: GraphemeOffset::ZERO },
+            focus: Point { block_id: last, index: length },
         };
         self.focus_caret();
     }
@@ -605,32 +739,30 @@ impl Editor {
     /// non-empty range for a block the selection touches, `None` for a block it
     /// does not. This is the per-block projection of the one selection, not a
     /// second selection.
-    pub fn selection_range_in(&self, block: BlockId) -> Option<Range<GraphemeOffset>> {
+    pub fn selection_range_at(&self, block: BlockId) -> Option<Range<GraphemeOffset>> {
         if self.selection.is_collapsed() {
             return None;
         }
 
         let (start, end) = self.get_selection_points();
-        let index = self.doc.block_index(block)?;
-        if index < self.doc.block_index(start.block_id)?
-            || index > self.doc.block_index(end.block_id)?
-        {
+        let path = self.doc.path_of(block)?;
+        if path < self.doc.path_of(start.block_id)? || path > self.doc.path_of(end.block_id)? {
             return None;
         }
 
-        self.local_range(block, start, end)
+        self.local_range_at(block, start, end)
     }
 
     /// Replace the attributes of `block`.
     pub fn set_block_attrs_at(&mut self, block: BlockId, attrs: BlockAttrs) {
-        if let Some(target) = self.block_mut(block) {
+        if let Some(target) = self.block_mut_at(block) {
             target.attrs = attrs;
         }
     }
 
     /// Change the kind and the attributes of every block the selection touches.
     pub fn set_block_kind(&mut self, kind: BlockType, attrs: BlockAttrs) {
-        for id in self.block_ids_between(
+        for id in self.block_ids_between_at(
             self.get_selection_points().0.block_id,
             self.get_selection_points().1.block_id,
         ) {
@@ -640,10 +772,11 @@ impl Editor {
 
     /// Change the kind and the attributes of `block`.
     pub fn set_block_kind_at(&mut self, block: BlockId, kind: BlockType, attrs: BlockAttrs) {
-        if let Some(target) = self.block_mut(block) {
+        if let Some(target) = self.block_mut_at(block) {
             target.kind = kind;
             target.attrs = attrs;
         }
+        self.normalize_tree();
     }
 
     /// Sets whether the editor is currently dragging.
@@ -664,15 +797,17 @@ impl Editor {
         kind: BlockType,
         attrs: BlockAttrs,
     ) -> Option<BlockId> {
-        let index = self.doc.block_index(block)?;
-        let tail = Self::split_off(&mut self.doc.blocks[index].inlines, at);
+        let tail = {
+            let target = self.block_mut_at(block)?;
+            Self::split_off(&mut target.inlines, at)
+        };
 
-        let new_id = self.allocate_id();
+        let new_id = BlockId::new();
         let mut created = Block::new(new_id, kind);
         created.attrs = attrs;
         created.inlines = tail;
         Self::normalize(&mut created.inlines);
-        self.doc.blocks.insert(index + 1, created);
+        self.insert_block_at(block, [created]);
 
         Some(new_id)
     }
@@ -684,8 +819,8 @@ impl Editor {
             return;
         }
 
-        for id in self.block_ids_between(start.block_id, end.block_id) {
-            let Some(range) = self.local_range(id, start, end) else {
+        for id in self.block_ids_between_at(start.block_id, end.block_id) {
+            let Some(range) = self.local_range_at(id, start, end) else {
                 continue;
             };
             self.toggle_mark_at(id, range, mark);
@@ -694,23 +829,16 @@ impl Editor {
 
     /// Toggle a mark over a grapheme range in `block`.
     pub fn toggle_mark_at(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: Mark) {
-        if let Some(target) = self.block_mut(block) {
+        if let Some(target) = self.block_mut_at(block) {
             Self::toggle_mark_range(&mut target.inlines, range, mark);
         }
     }
 }
 
 impl Editor {
-    /// The next block id, with the document counter moved past it.
-    pub(super) fn allocate_id(&mut self) -> BlockId {
-        let id = BlockId::new(self.doc.next_id);
-        self.doc.next_id += 1;
-        id
-    }
-
     /// Intersect an ordered selection with one block, described in that block's
     /// own grapheme offsets.
-    pub(super) fn local_range(
+    pub(super) fn local_range_at(
         &self,
         block: BlockId,
         start: Point,
@@ -722,7 +850,7 @@ impl Editor {
         (from < to).then_some(from..to)
     }
 
-    pub(super) fn request_focus(&mut self, block: BlockId) {
+    pub(super) fn request_focus_at(&mut self, block: BlockId) {
         self.seq += 1;
         self.focus_request = Some((block, self.seq));
     }
@@ -730,8 +858,30 @@ impl Editor {
 
 impl Editor {
     /// The block with this id, mutably.
-    fn block_mut(&mut self, block: BlockId) -> Option<&mut Block> {
-        self.doc.blocks.iter_mut().find(|target| target.id() == block)
+    fn block_mut_at(&mut self, block: BlockId) -> Option<&mut Block> {
+        fn find(blocks: &mut [Block], id: BlockId) -> Option<&mut Block> {
+            for block in blocks {
+                if block.id == id {
+                    return Some(block);
+                }
+                if let Some(found) = find(&mut block.children, id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+
+        find(&mut self.doc.blocks, block)
+    }
+
+    fn block_mut_at_path(&mut self, path: &Path) -> Option<&mut Block> {
+        let (first, rest) = path.split_first()?;
+        let mut block = self.doc.blocks.get_mut(*first)?;
+        for index in rest {
+            block = block.children.get_mut(*index)?;
+        }
+
+        Some(block)
     }
 
     /// Clamp `point.index` to the length of the block it names.
@@ -740,7 +890,7 @@ impl Editor {
     /// long line and the user presses Up into a shorter one, or the block shrank
     /// because text was deleted. Without clamping, the next slice of the block
     /// by that offset would be out of bounds.
-    fn clamped(&self, point: Point) -> Point {
+    fn clamped_at(&self, point: Point) -> Point {
         let index = self
             .doc
             .block(point.block_id)
@@ -756,7 +906,76 @@ impl Editor {
     /// follow the caret whenever a command moves it to another block.
     fn focus_caret(&mut self) {
         let block = self.selection.focus.block_id;
-        self.request_focus(block);
+        self.request_focus_at(block);
+    }
+
+    /// Put `block` at `index` among the children of `parent`, or after the last
+    /// child when `index` is past them.
+    fn insert_child_at(&mut self, parent: BlockId, index: usize, block: Block) -> bool {
+        let Some(path) = self.doc.path_of(parent) else {
+            return false;
+        };
+        let Some(target) = self.block_mut_at_path(&path) else {
+            return false;
+        };
+
+        let index = index.min(target.children.len());
+        target.children.insert(index, block);
+        true
+    }
+
+    /// Enforce the rules a document keeps: a kind that cannot hold children has
+    /// none, and the document keeps at least one block.
+    ///
+    /// Use when a container block change to none-container kind, it must enforce
+    /// all of it children to be outdent.
+    fn normalize_tree(&mut self) {
+        /// Enforce the rules on `block` and everything inside it, returning the
+        /// children it cannot keep because its kind is not a container.
+        fn normalize(block: &mut Block, schema: &Schema) -> Vec<Block> {
+            let mut kept = Vec::new();
+            for mut child in std::mem::take(&mut block.children) {
+                let detached = normalize(&mut child, schema);
+                kept.push(child);
+                kept.extend(detached);
+            }
+
+            if schema.is_container(block.kind) {
+                block.children = kept;
+                Vec::new()
+            } else {
+                kept
+            }
+        }
+
+        let mut normalized = Vec::new();
+        for mut block in std::mem::take(&mut self.doc.blocks) {
+            let detached = normalize(&mut block, &self.schema);
+            normalized.push(block);
+            normalized.extend(detached);
+        }
+
+        if normalized.is_empty() {
+            normalized.push(Block::new(BlockId::new(), self.schema.default_kind()));
+        }
+
+        self.doc.blocks = normalized;
+    }
+
+    fn siblings_mut_at_path(&mut self, path: &Path) -> Option<&mut Vec<Block>> {
+        match path.len() {
+            1 => Some(&mut self.doc.blocks),
+            _ => self.block_mut_at_path(&path.parent()?).map(|block| &mut block.children),
+        }
+    }
+
+    /// Remove `id` block with its subtree, returning the block.
+    fn take_block_at(&mut self, id: BlockId) -> Option<Block> {
+        let path = self.doc.path_of(id)?;
+        let index = *path.last()?;
+        let siblings = self.siblings_mut_at_path(&path)?;
+
+        Some(siblings.remove(index))
     }
 }
 
@@ -789,7 +1008,7 @@ mod tests {
     fn void_editor(blocks: &[(BlockType, &str)]) -> Editor {
         Editor::new(
             Document::from_blocks(
-                blocks.iter().map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
+                blocks.iter().map(|(kind, text)| BlockData::from_text(*kind, text)),
             ),
             void_schema(),
         )
@@ -798,7 +1017,7 @@ mod tests {
     fn editor(blocks: &[(BlockType, &str)]) -> Editor {
         Editor::new(
             Document::from_blocks(
-                blocks.iter().map(|(kind, text)| (*kind, BlockAttrs::default(), text.to_string())),
+                blocks.iter().map(|(kind, text)| BlockData::from_text(*kind, text)),
             ),
             schema(),
         )
@@ -832,7 +1051,7 @@ mod tests {
     fn typing_lands_at_the_caret_and_moves_it() {
         let mut editor = editor(&[(TEXT, "hello")]);
         let id = ids(&editor)[0];
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(2) }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(2) }, false);
 
         editor.insert_text("XY");
 
@@ -844,7 +1063,7 @@ mod tests {
     fn typing_in_a_void_block_does_nothing() {
         let mut editor = void_editor(&[(VOID, "")]);
         let id = ids(&editor)[0];
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
 
         editor.insert_text("x");
 
@@ -856,7 +1075,7 @@ mod tests {
     fn enter_on_a_void_block_starts_a_text_block_after_it() {
         let mut editor = void_editor(&[(VOID, "")]);
         let id = ids(&editor)[0];
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
 
         editor.insert_newline();
 
@@ -872,7 +1091,7 @@ mod tests {
         let mut editor = void_editor(&[(TEXT, "one"), (VOID, "")]);
         let first = ids(&editor)[0];
         let void = ids(&editor)[1];
-        editor.place_caret(Point { block_id: void, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: void, index: GraphemeOffset::ZERO }, false);
 
         editor.delete_backward();
 
@@ -885,7 +1104,7 @@ mod tests {
         let mut editor = void_editor(&[(VOID, ""), (TEXT, "two")]);
         let void = ids(&editor)[0];
         let second = ids(&editor)[1];
-        editor.place_caret(Point { block_id: void, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: void, index: GraphemeOffset::ZERO }, false);
 
         editor.delete_forward();
 
@@ -897,7 +1116,7 @@ mod tests {
     fn deleting_the_only_void_block_leaves_an_empty_text_block() {
         let mut editor = void_editor(&[(VOID, "")]);
         let void = ids(&editor)[0];
-        editor.place_caret(Point { block_id: void, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: void, index: GraphemeOffset::ZERO }, false);
 
         editor.delete_backward();
 
@@ -911,16 +1130,16 @@ mod tests {
     fn shift_extends_the_selection_into_the_next_block() {
         let mut editor = editor(&[(TEXT, "one"), (TEXT, "two")]);
         let ids = ids(&editor);
-        editor.place_caret(Point { block_id: ids[0], index: GraphemeOffset::new(1) }, false);
+        editor.place_caret_at(Point { block_id: ids[0], index: GraphemeOffset::new(1) }, false);
 
-        editor.place_caret(Point { block_id: ids[1], index: GraphemeOffset::new(1) }, true);
+        editor.place_caret_at(Point { block_id: ids[1], index: GraphemeOffset::new(1) }, true);
 
         assert_eq!(
-            editor.selection_range_in(ids[0]),
+            editor.selection_range_at(ids[0]),
             Some(GraphemeOffset::new(1)..GraphemeOffset::new(3))
         );
         assert_eq!(
-            editor.selection_range_in(ids[1]),
+            editor.selection_range_at(ids[1]),
             Some(GraphemeOffset::ZERO..GraphemeOffset::new(1))
         );
     }
@@ -929,7 +1148,7 @@ mod tests {
     fn backspace_at_the_start_merges_into_the_block_above() {
         let mut editor = editor(&[(TEXT, "one"), (TEXT, "two")]);
         let ids = ids(&editor);
-        editor.place_caret(Point { block_id: ids[1], index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: ids[1], index: GraphemeOffset::ZERO }, false);
 
         editor.delete_backward();
 
@@ -942,8 +1161,8 @@ mod tests {
     fn deleting_a_selection_across_blocks_removes_it() {
         let mut editor = editor(&[(TEXT, "one"), (TEXT, "two"), (TEXT, "three")]);
         let ids = ids(&editor);
-        editor.place_caret(Point { block_id: ids[0], index: GraphemeOffset::new(1) }, false);
-        editor.place_caret(Point { block_id: ids[2], index: GraphemeOffset::new(2) }, true);
+        editor.place_caret_at(Point { block_id: ids[0], index: GraphemeOffset::new(1) }, false);
+        editor.place_caret_at(Point { block_id: ids[2], index: GraphemeOffset::new(2) }, true);
 
         editor.delete_backward();
 
@@ -956,7 +1175,7 @@ mod tests {
     fn enter_splits_the_block_and_asks_for_focus() {
         let mut editor = editor(&[(BlockType::new("heading"), "hello")]);
         let id = ids(&editor)[0];
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(2) }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(2) }, false);
 
         editor.insert_newline();
 
@@ -975,15 +1194,12 @@ mod tests {
         let mut schema = schema();
         schema.insert(list, BlockRule { is_continuation: true, ..BlockRule::default() });
         let mut editor = Editor::new(
-            Document::from_blocks([(
-                list,
-                BlockAttrs::default().with_flag("ordered", true),
-                "one".to_string(),
-            )]),
+            Document::from_blocks([BlockData::from_text(list, "one")
+                .with_attrs(BlockAttrs::default().with_flag("ordered", true))]),
             schema,
         );
         let id = ids(&editor)[0];
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(3) }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(3) }, false);
 
         editor.insert_newline();
 
@@ -1008,8 +1224,8 @@ mod tests {
     fn a_mark_only_covers_the_selection() {
         let mut editor = editor(&[(TEXT, "abcdef")]);
         let id = ids(&editor)[0];
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(2) }, false);
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(2) }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
         editor.toggle_mark(Mark::Bold);
 
@@ -1026,7 +1242,7 @@ mod tests {
     fn replacing_a_query_with_an_atom_inserts_one_offset() {
         let mut editor = editor(&[(TEXT, "hi @al")]);
         let id = ids(&editor)[0];
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(6) }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(6) }, false);
 
         let Some(index) = editor.replace_range_with_atom_at(
             id,
@@ -1035,7 +1251,7 @@ mod tests {
         ) else {
             panic!("the block exists");
         };
-        editor.place_caret(Point { block_id: id, index }, false);
+        editor.place_caret_at(Point { block_id: id, index }, false);
         editor.refocus();
 
         assert_eq!(text_of(&editor, id), "hi @Alice");
@@ -1048,8 +1264,8 @@ mod tests {
     fn typing_replaces_the_selection() {
         let mut editor = editor(&[(TEXT, "hello world")]);
         let id = ids(&editor)[0];
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(6) }, false);
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(11) }, true);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(6) }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(11) }, true);
 
         editor.insert_text("there");
 
@@ -1060,7 +1276,7 @@ mod tests {
     fn backspace_removes_a_whole_grapheme() {
         let mut editor = editor(&[(TEXT, "a👨‍👩‍👧‍👦")]);
         let id = ids(&editor)[0];
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(2) }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(2) }, false);
 
         editor.delete_backward();
 
@@ -1072,7 +1288,7 @@ mod tests {
     fn typing_a_combining_mark_leaves_the_caret_inside_its_grapheme() {
         let mut editor = editor(&[(TEXT, "e")]);
         let id = ids(&editor)[0];
-        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(1) }, false);
+        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(1) }, false);
 
         editor.insert_text("\u{0302}");
 
@@ -1399,5 +1615,299 @@ mod tests {
         let block = editor.document().block(created).unwrap();
         assert_eq!(block.kind(), kind);
         assert_eq!(block.attrs(), &attrs);
+    }
+
+    /// A kind that holds other blocks.
+    const QUOTE: BlockType = BlockType::new("quote");
+
+    /// A schema where `QUOTE` holds other blocks.
+    fn container_schema() -> Schema {
+        let mut schema = schema();
+        schema.insert(QUOTE, BlockRule { is_container: true, ..BlockRule::default() });
+
+        schema
+    }
+
+    /// A quote holding one block per `children`, followed by a paragraph.
+    fn quote_editor(children: &[&str]) -> (Editor, BlockId, Vec<BlockId>, BlockId) {
+        let quote_id = BlockId::new();
+        let mut quote = Block::with_text(quote_id, QUOTE, "quote");
+        let mut child_ids = Vec::new();
+        for text in children {
+            let id = BlockId::new();
+            quote.children.push(Block::with_text(id, TEXT, text));
+            child_ids.push(id);
+        }
+        let after_id = BlockId::new();
+        let after = Block::with_text(after_id, TEXT, "after");
+
+        (
+            Editor::new(Document::from_tree(vec![quote, after]), container_schema()),
+            quote_id,
+            child_ids,
+            after_id,
+        )
+    }
+
+    #[test]
+    fn enter_on_a_quote_with_children_opens_a_first_child() {
+        let (mut editor, quote, children, _) = quote_editor(&["child"]);
+        editor.place_caret_at(Point { block_id: quote, index: at(3) }, false);
+
+        editor.insert_newline();
+
+        let created = editor.caret().block_id;
+        let block = editor.document().block(quote).unwrap();
+        assert_eq!(block.children().len(), 2);
+        assert_eq!(block.children()[0].id(), created);
+        assert_eq!(block.children()[1].id(), children[0]);
+        assert_eq!(text_of(&editor, quote), "quo");
+        assert_eq!(text_of(&editor, created), "te");
+        assert_eq!(editor.document().parent_of(created), Some(quote));
+    }
+
+    #[test]
+    fn enter_at_the_end_of_a_container_line_opens_an_empty_first_child() {
+        let (mut editor, quote, children, _) = quote_editor(&["child"]);
+        editor.place_caret_at(Point { block_id: quote, index: at(5) }, false);
+
+        editor.insert_newline();
+
+        let created = editor.caret().block_id;
+        let block = editor.document().block(quote).unwrap();
+        assert_eq!(block.children()[0].id(), created);
+        assert_eq!(text_of(&editor, created), "");
+        assert_eq!(block.children()[1].id(), children[0]);
+    }
+
+    #[test]
+    fn enter_in_a_child_stays_inside_the_quote() {
+        let (mut editor, quote, children, _) = quote_editor(&["one"]);
+        editor.place_caret_at(Point { block_id: children[0], index: at(1) }, false);
+
+        editor.insert_newline();
+
+        assert_eq!(editor.document().block(quote).unwrap().children().len(), 2);
+        assert_eq!(editor.document().parent_of(editor.caret().block_id), Some(quote));
+    }
+
+    #[test]
+    fn enter_on_the_empty_last_child_leaves_the_quote() {
+        let (mut editor, quote, children, after) = quote_editor(&[""]);
+        editor.place_caret_at(Point { block_id: children[0], index: GraphemeOffset::ZERO }, false);
+
+        editor.insert_newline();
+
+        assert!(editor.document().block(quote).unwrap().children().is_empty());
+        assert_eq!(editor.caret().block_id, children[0]);
+        assert_eq!(editor.document().block_ids(), [quote, children[0], after]);
+    }
+
+    #[test]
+    fn backspace_at_the_start_of_the_quote_moves_its_children_out() {
+        let (mut editor, quote, children, after) = quote_editor(&["child"]);
+        editor.place_caret_at(Point { block_id: quote, index: GraphemeOffset::ZERO }, false);
+
+        editor.delete_backward();
+
+        let block = editor.document().block(quote).unwrap();
+        assert_eq!(block.kind(), TEXT);
+        assert!(block.children().is_empty());
+        assert_eq!(editor.document().block_ids(), [quote, children[0], after]);
+    }
+
+    #[test]
+    fn backspace_at_the_start_of_the_first_child_merges_it_into_the_quote() {
+        let (mut editor, quote, children, _) = quote_editor(&["child"]);
+        editor.place_caret_at(Point { block_id: children[0], index: GraphemeOffset::ZERO }, false);
+
+        editor.delete_backward();
+
+        assert_eq!(text_of(&editor, quote), "quotechild");
+        assert_eq!(editor.caret(), Point { block_id: quote, index: at(5) });
+        assert!(editor.document().block(quote).unwrap().children().is_empty());
+    }
+
+    #[test]
+    fn delete_at_the_end_of_the_quote_pulls_the_first_child_up() {
+        let (mut editor, quote, children, _) = quote_editor(&["child"]);
+        editor.place_caret_at(Point { block_id: quote, index: at(5) }, false);
+
+        editor.delete_forward();
+
+        assert_eq!(text_of(&editor, quote), "quotechild");
+        assert!(editor.document().block(children[0]).is_none());
+    }
+
+    #[test]
+    fn tab_moves_the_block_into_the_previous_block_sibling() {
+        let (mut editor, quote, _, after) = quote_editor(&[]);
+        editor.place_caret_at(Point { block_id: after, index: GraphemeOffset::ZERO }, false);
+
+        editor.indent();
+
+        assert_eq!(editor.document().parent_of(after), Some(quote));
+        assert_eq!(editor.document().block(quote).unwrap().children().len(), 1);
+    }
+
+    #[test]
+    fn tab_moves_a_sibling_into_the_same_quote() {
+        let (mut editor, quote, _, after) = quote_editor(&["first"]);
+        editor.place_caret_at(Point { block_id: after, index: GraphemeOffset::ZERO }, false);
+
+        editor.indent();
+
+        let children = editor.document().block(quote).unwrap().children();
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[1].id(), after);
+    }
+
+    #[test]
+    fn shift_tab_moves_the_block_out_after_the_quote() {
+        let (mut editor, quote, children, after) = quote_editor(&["one", "two"]);
+        editor.place_caret_at(Point { block_id: children[0], index: GraphemeOffset::ZERO }, false);
+
+        editor.outdent();
+
+        assert_eq!(editor.document().parent_of(children[0]), None);
+        assert_eq!(editor.document().block_ids(), [quote, children[1], children[0], after]);
+    }
+
+    #[test]
+    fn deleting_a_quote_takes_its_subtree() {
+        let lead_id = BlockId::new();
+        let quote_id = BlockId::new();
+        let child_id = BlockId::new();
+        let after_id = BlockId::new();
+        let mut quote = Block::with_text(quote_id, QUOTE, "q");
+        quote.children.push(Block::with_text(child_id, TEXT, "c"));
+        let lead = Block::with_text(lead_id, TEXT, "lead");
+        let after = Block::with_text(after_id, TEXT, "after");
+        let mut editor =
+            Editor::new(Document::from_tree(vec![lead, quote, after]), container_schema());
+        editor.place_caret_at(Point { block_id: lead_id, index: at(4) }, false);
+        editor.place_caret_at(Point { block_id: child_id, index: at(1) }, true);
+
+        editor.delete_backward();
+
+        assert!(editor.document().block(quote_id).is_none());
+        assert!(editor.document().block(child_id).is_none());
+        assert_eq!(editor.document().blocks().len(), 2);
+        assert_eq!(text_of(&editor, lead_id), "lead");
+    }
+
+    #[test]
+    fn a_selected_quote_returns_its_child_as_a_separate_block() {
+        let (mut editor, quote, children, after) = quote_editor(&["child"]);
+        editor.place_caret_at(Point { block_id: quote, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: after, index: at(5) }, true);
+
+        let blocks = editor.blocks_at_selection();
+
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].id(), quote);
+        assert_eq!(blocks[1].id(), children[0]);
+        assert_eq!(blocks[2].id(), after);
+        assert!(blocks.iter().all(|block| block.children().is_empty()));
+    }
+
+    #[test]
+    fn pasting_a_tree_keeps_the_children() {
+        let mut editor = editor(&[(TEXT, "")]);
+        let child =
+            BlockData::new(TEXT, vec![Inline::Text(InlineText::new("child", Marks::default()))]);
+        let mut quote = BlockData::new(QUOTE, Vec::new());
+        quote.children.push(child);
+
+        editor.insert_blocks(vec![quote]);
+
+        let block = &editor.document().blocks()[0];
+        assert_eq!(block.kind(), QUOTE);
+        assert_eq!(block.children().len(), 1);
+        assert_eq!(block.children()[0].text_plain(), "child");
+    }
+
+    #[test]
+    fn select_all_ends_at_the_last_child() {
+        let (mut editor, quote, _, after) = quote_editor(&["child"]);
+
+        editor.select_all();
+
+        let (start, end) = editor.get_selection_points();
+        assert_eq!(start, Point { block_id: quote, index: GraphemeOffset::ZERO });
+        assert_eq!(end, Point { block_id: after, index: at(5) });
+    }
+
+    #[test]
+    fn tab_moves_every_selected_block_into_the_container() {
+        let quote = Block::with_text(BlockId::new(), QUOTE, "q");
+        let first = Block::with_text(BlockId::new(), TEXT, "one");
+        let second = Block::with_text(BlockId::new(), TEXT, "two");
+        let (quote_id, first_id, second_id) = (quote.id(), first.id(), second.id());
+        let mut editor =
+            Editor::new(Document::from_tree(vec![quote, first, second]), container_schema());
+        editor.place_caret_at(Point { block_id: first_id, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: second_id, index: at(3) }, true);
+
+        editor.indent();
+
+        let children = editor.document().block(quote_id).unwrap().children();
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].id(), first_id);
+        assert_eq!(children[1].id(), second_id);
+    }
+
+    #[test]
+    fn shift_tab_moves_every_selected_block_out_in_order() {
+        let mut quote = Block::with_text(BlockId::new(), QUOTE, "q");
+        let first = Block::with_text(BlockId::new(), TEXT, "one");
+        let second = Block::with_text(BlockId::new(), TEXT, "two");
+        let after = Block::with_text(BlockId::new(), TEXT, "after");
+        let (quote_id, first_id, second_id, after_id) =
+            (quote.id(), first.id(), second.id(), after.id());
+        quote.children.push(first);
+        quote.children.push(second);
+        let mut editor = Editor::new(Document::from_tree(vec![quote, after]), container_schema());
+        editor.place_caret_at(Point { block_id: first_id, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: second_id, index: at(3) }, true);
+
+        editor.outdent();
+
+        assert_eq!(editor.document().block_ids(), [quote_id, first_id, second_id, after_id]);
+        assert_eq!(editor.document().parent_of(first_id), None);
+        assert_eq!(editor.document().parent_of(second_id), None);
+    }
+
+    #[test]
+    fn tab_leaves_children_inside_their_container() {
+        let (mut editor, quote, children, _) = quote_editor(&["one", "two"]);
+        editor.place_caret_at(Point { block_id: children[0], index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: children[1], index: at(3) }, true);
+
+        editor.indent();
+
+        let block = editor.document().block(quote).unwrap();
+        assert_eq!(block.children().len(), 2);
+        assert_eq!(block.children()[0].id(), children[0]);
+        assert_eq!(block.children()[1].id(), children[1]);
+    }
+
+    #[test]
+    fn shift_tab_moves_a_block_out_and_leaves_the_blocks_inside_it() {
+        let mut outer = Block::with_text(BlockId::new(), QUOTE, "a");
+        let mut inner = Block::with_text(BlockId::new(), QUOTE, "b");
+        let child = Block::with_text(BlockId::new(), TEXT, "c");
+        let (outer_id, inner_id, child_id) = (outer.id(), inner.id(), child.id());
+        inner.children.push(child);
+        outer.children.push(inner);
+        let mut editor = Editor::new(Document::from_tree(vec![outer]), container_schema());
+        editor.place_caret_at(Point { block_id: outer_id, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret_at(Point { block_id: child_id, index: at(1) }, true);
+
+        editor.outdent();
+
+        assert_eq!(editor.document().parent_of(outer_id), None);
+        assert_eq!(editor.document().parent_of(inner_id), None);
+        assert_eq!(editor.document().parent_of(child_id), Some(inner_id));
     }
 }

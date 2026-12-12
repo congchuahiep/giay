@@ -24,14 +24,14 @@ Workspace chia theo plugin: `crates/editor` giữ năm tầng và các trait `Pl
 
 | Tầng | Sở hữu | Chỉ được làm | Không biết |
 | --- | --- | --- | --- |
-| `Block` | nội dung một block: inlines, kind, attrs | hàm đọc và constructor | selection, schema, block khác |
-| `Document` | danh sách block, id, thứ tự | hàm đọc và constructor | selection, schema, focus |
+| `Block` | id, nội dung một block: inlines, kind, attrs | hàm đọc và constructor | selection, schema, block khác |
+| `Document` | cây block, thứ tự | hàm đọc và constructor | selection, schema, focus |
 | `Editor` | Document + selection + schema + preedit + focus | command, cả theo selection lẫn `_at`; giữ mọi thuật toán sửa | layout, element |
 
 Ba luật:
 
 1. `Block` và `Document` không có mutator. Field của chúng là `pub(crate)`, nên chỉ code trong crate chạm được, và chỉ `Editor` dùng. Public của `model` là kiểu dữ liệu, hàm đọc và constructor.
-2. Command không hậu tố lấy đích từ selection (`toggle_mark`, `set_block_kind`); command có hậu tố `_at` nhận vị trí tường minh (`toggle_mark_at(block, range, mark)`, `set_block_attrs_at(block, attrs)`). Command `_at` không tự di chuyển selection: nó trả về vị trí sau khi sửa, caller gọi `place_caret` nếu muốn caret đi theo.
+2. Command không hậu tố lấy đích từ selection (`toggle_mark`, `set_block_kind`); command có hậu tố `_at` nhận vị trí tường minh (`toggle_mark_at(block, range, mark)`, `set_block_attrs_at(block, attrs)`). Command `_at` không tự di chuyển selection: nó trả về vị trí sau khi sửa, caller gọi `place_caret_at` nếu muốn caret đi theo.
 3. `input` chỉ gọi `Editor` (checker chặn `.document()`). `view` và plugin chỉ đọc, nên đọc qua `.document()` là hợp lệ.
 
 Ba luồng đi xuyên năm tầng, vẽ theo dạng sequence cho dễ đọc.
@@ -48,7 +48,7 @@ sequenceDiagram
     participant Skia as Freya / Skia
 
     User->>Ed: gõ một ký tự
-    Ed->>Ed: place_caret kẹp offset theo grapheme
+    Ed->>Ed: place_caret_at kẹp offset theo grapheme
     Ed->>Doc: insert_text ở offset grapheme
     Doc->>Doc: đổi sang byte để chèn, sang char để gắn Marks
     Doc-->>Ed: offset mới sau khi chèn
@@ -72,7 +72,7 @@ sequenceDiagram
 
     Root->>View: mỗi block một BlockView
     View->>Ed: read(), lấy block của mình
-    Ed-->>View: caret_offset_in, selection_range_in, preedit_in
+    Ed-->>View: caret_offset_at, selection_range_at, preedit_at
     View->>Doc: text và inlines
     Doc-->>View: text và Inline của từng item
     View->>Text: grapheme_to_utf16
@@ -101,8 +101,8 @@ sequenceDiagram
     In->>Text: utf16_to_grapheme
     Text-->>In: offset grapheme
     In-->>View: offset grapheme
-    View->>Ed: write() rồi place_caret(Point, extend)
-    Ed->>Ed: clamped: kẹp index theo len_graphemes
+    View->>Ed: write() rồi place_caret_at(Point, extend)
+    Ed->>Ed: clamped_at: kẹp index theo len_graphemes
     Ed-->>View: selection mới, preedit bị xoá
 ```
 

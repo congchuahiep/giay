@@ -80,15 +80,15 @@ impl Component for BlockView {
             let model_text = block.text();
             let alt_text = block.text_plain();
             let caret =
-                state.caret_offset_in(id).map(|offset| grapheme_to_utf16(&model_text, offset));
-            let highlights = state.selection_range_in(id).map(|range| {
+                state.caret_offset_at(id).map(|offset| grapheme_to_utf16(&model_text, offset));
+            let highlights = state.selection_range_at(id).map(|range| {
                 (
                     grapheme_to_utf16(&model_text, range.start),
                     grapheme_to_utf16(&model_text, range.end),
                 )
             });
             let preedit =
-                state.preedit_in(id).map(|(offset, composing)| (offset, composing.to_string()));
+                state.preedit_at(id).map(|(offset, composing)| (offset, composing.to_string()));
 
             (block, model_text, alt_text, caret, highlights, preedit)
         };
@@ -134,7 +134,7 @@ impl Component for BlockView {
                 {
                     let mut state = editor.write();
                     state.set_dragging(true);
-                    state.place_caret(Point { block_id: id, index }, false);
+                    state.place_caret_at(Point { block_id: id, index }, false);
                 }
                 a11y_id.request_focus();
             }
@@ -156,7 +156,7 @@ impl Component for BlockView {
                     event.element_location.y,
                     &text,
                 );
-                editor.write().place_caret(Point { block_id: id, index }, true);
+                editor.write().place_caret_at(Point { block_id: id, index }, true);
             }
         };
 
@@ -234,11 +234,34 @@ impl Component for BlockView {
             .on_mouse_move(on_mouse_move)
             .on_global_pointer_up(on_global_pointer_up);
 
-        self.plugins.render(BlockParts { block: &block, state: editor, theme: &theme, text })
+        let children = block
+            .children()
+            .iter()
+            .map(|child| {
+                Element::from(BlockView::new(
+                    child.id(),
+                    child.kind(),
+                    editor,
+                    self.layouts.clone(),
+                    self.goal_column.clone(),
+                    self.plugins.clone(),
+                ))
+            })
+            .collect::<Vec<Element>>();
+
+        self.plugins.render(BlockParts {
+            block: &block,
+            state: editor,
+            theme: &theme,
+            text,
+            children,
+        })
     }
 
     fn render_key(&self) -> DiffKey {
-        self.key.clone().or(DiffKey::U64(self.id.get()))
+        // A v7 id starts with a timestamp, so the diff key takes the random
+        // half.
+        self.key.clone().or(DiffKey::U64(self.id.get().as_u64_pair().1))
     }
 }
 
