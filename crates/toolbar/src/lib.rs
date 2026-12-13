@@ -68,8 +68,8 @@ impl Component for Toolbar {
                     .rounded_lg()
                     .on_press(move |_: Event<PressEventData>| {
                         let mut state = editor.write();
-                        state.set_block_kind(kind, attrs.clone());
-                        state.refocus();
+                        state.set_block_kind_at_selection(kind, attrs.clone());
+                        state.refocus_at_selection();
                     })
                     .child(label)
                     .press_scale()
@@ -142,8 +142,8 @@ fn toggles(editor: State<Editor>, mark: Mark) -> impl Fn(Event<PressEventData>) 
     move |_: Event<PressEventData>| {
         let mut editor = editor;
         let mut state = editor.write();
-        state.toggle_mark(mark);
-        state.refocus();
+        state.toggle_mark_at_selection(mark);
+        state.refocus_at_selection();
     }
 }
 

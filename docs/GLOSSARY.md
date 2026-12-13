@@ -1,65 +1,65 @@
 # Glossary
 
-Các khái niệm của dự án
+The concepts of the project.
 
 ## Editor
 
-- **Caret** - Con trỏ văn bản của người dùng, dùng để di chuyển và chọn văn bản.
+- **Caret** - The user's text cursor, used to move and to select text.
 
-- **Selection** - Trạng thái của con trỏ, bao gồm `anchor` và `focus`.
-    - **`anchor`/`focus`.** - `anchor` là nơi bắt đầu kéo chọn, `focus` là nơi con trỏ nhấp nháy đang đứng
-    - **Highlight** - Con trỏ đang chọn 1 vùng văn bản (tiếng Việt còn gọi là bôi đen), lúc này `focus` != `anchor`
-    - **Collapse** - Con trỏ tại 1 vị trí, không có vùng văn bản nào được chọn (ngược lại với Hightlight), lúc này `focus` == `anchor`
+- **Selection** - The cursor's state, made of `anchor` and `focus`.
+    - **`anchor` / `focus`** - `anchor` is where the drag started; `focus` is where the blinking cursor is.
+    - **Highlight** - The cursor selects a region of text, so `focus` != `anchor`.
+    - **Collapse** - The cursor sits at one position with no region selected (the opposite of a highlight), so `focus` == `anchor`.
 
-- **Block** - Một khối trong document, nó có nhiều dạng khác nhau như: khối văn bản, khối heading, khối code, khối image,... Đối với các Block có chứa văn bản, nó sẽ chứa tập hợp các Inline
+- **Block** - A unit of the document, with kinds such as text, heading, code or image. A block that holds text holds a list of inlines.
 
-- **Id** - `BlockId` là UUID v7 sinh ra khi block được tạo và không đổi suốt đời block. Id không dùng để sắp thứ tự; thứ tự là thứ tự block trong cây.
+- **Id** - `BlockId` is the UUID v7 created with the block and never changes during its life. It does not order blocks; the order is the position in the tree.
 
-- **BlockType** - Tên của loại block, ví dụ `paragraph`, `heading`, `list`. Là chuỗi chứ không phải enum, nên thêm một loại block không phải sửa `model`; `Document` không so tên loại nào, `view` so tên để chọn style.
+- **BlockType** - The name of a block kind, for example `paragraph`, `heading`, `list`. It is a string, not an enum, so adding a kind does not touch `model`; `Document` never compares kind names, `view` compares them to pick a style.
 
-- **Container** - Kind có `BlockRule::is_container`, tức là block chứa được block con bên trong. Con nằm trong `Block::children`, và thứ tự hiển thị là thứ tự trong cây. `quote` là container đầu tiên. Kind không phải container thì `Document::normalize` đưa các con ra ngoài, ngay sau block đó.
+- **Container** - A kind with `BlockRule::is_container`, meaning a block can hold child blocks. Children live in `Block::children`, and the order on screen is the order in the tree. `quote` is the first container. For a kind that is not a container, `Document::normalize` moves the children out, right after the block.
 
-- **Path** - Vị trí của một block trong cây: mỗi cấp một chỉ số con, ví dụ `[0, 0]` là block con đầu của block gốc đầu. Hai path so sánh được theo thứ tự tài liệu, vì path của cha đứng trước path của con.
+- **Path** - A block's position in the tree: one child index per level, for example `[0, 0]` is the first child of the first root block. Two paths compare in document order, because a parent's path comes before its children's.
 
-- **Attributes** - Dữ liệu riêng của từng block do loại block quy định, lưu trong `BlockAttrs` với ba dạng giá trị: cờ, số, chuỗi. Heading giữ `level`, list giữ `ordered`. Khóa do loại block đặt, nên một loại mới thêm khóa mà không phải sửa `model`.
+- **Attributes** - Per-block data defined by the block kind, stored in `BlockAttrs` with three value shapes: flag, number and string. A heading keeps `level`, a list keeps `ordered`. Keys belong to the kind, so a new kind adds keys without touching `model`.
 
-- **Verbatim** - Kind lưu text nguyên văn: mọi ký tự trong block là dữ liệu, không phải cấu trúc. Code, math, mermaid, terminal output, YAML frontmatter và verse là verbatim. `BlockRule::is_verbatim` giữ thuộc tính này, nên `Schema` trả lời được câu "block này có nhận inline atom không": block verbatim thì không, vì một `@` trong đó chỉ là ký tự. Luật paste plain text sau này (xem [editor/clipboard.md](editor/clipboard.md)) cũng dùng cùng thuộc tính để không tách block verbatim ở dòng trống.
+- **Verbatim** - A kind that stores raw text: every character in the block is data, not structure. Code, math, mermaid, terminal output, YAML frontmatter and verse are verbatim. `BlockRule::is_verbatim` holds the property, so `Schema` answers "does this block accept inline atoms": a verbatim block does not, because an `@` there is just a character. The plain-text paste rule (see [editor/clipboard.md](editor/clipboard.md)) uses the same property to avoid splitting a verbatim block on an empty line.
 
-- **Schema** - Bảng luật của từng loại block, hiện chỉ có một luật: Enter giữ nguyên loại hay mở loại mặc định. Là dữ liệu trong `model`, `Editor` giữ nó, nên `editing` không phải `match` trên tên loại.
+- **Schema** - The rule table for each block kind; currently one rule: Enter keeps the kind or opens the default kind. It is data in `model`; `Editor` holds it, so `editing` never matches on kind names.
 
-- **Block plugin** - Phần của một loại block nằm ngoài `editor`: element mà block được vẽ thành (`BlockPlugin::render`, bọc lấy paragraph mà editor đã gắn caret, selection và handler), luật `Schema` của loại đó (`BlockPlugin::rule`) và phím riêng (`BlockPlugin::on_key`). Mỗi loại một crate trong `crates/plugins`; `Registry` ở tầng `plugin` giữ một danh sách plugin và tra theo `BlockType`, loại không có plugin được vẽ như text trơn.
+- **Block plugin** - The part of a block kind that lives outside `editor`: the element the block renders as (`BlockPlugin::render`, wrapping the paragraph the editor already attached the caret, the selection and the handlers to), the kind's `Schema` rule (`BlockPlugin::rule`) and its own keys (`BlockPlugin::on_key`). One crate per kind in `crates/plugins`; the `Registry` in the `plugin` layer holds the list and looks up by `BlockType`; a kind without a plugin is drawn as plain text.
 
-- **Atom plugin** - Phần của một loại inline atom nằm ngoài `editor`: element mà atom được vẽ thành (`AtomPlugin::render`), và `AtomType` mà nó nhận. Atom plugin cũng là một `Plugin`, nên cùng một plugin có thể vừa cung cấp atom, vừa nhận phím và vẽ overlay của riêng nó (mention làm cả ba).
+- **Atom plugin** - The part of an inline atom kind that lives outside `editor`: the element the atom renders as (`AtomPlugin::render`) and the `AtomType` it accepts. An atom plugin is also a `Plugin`, so one plugin can provide an atom, handle keys and draw its own overlay (mention does all three).
 
-- **Toolbar** - Crate `crates/toolbar`, thanh nút đặt trên block list. Nó biết các loại block cụ thể để đặt nút, còn tầng `editor` thì không biết loại nào.
+- **Toolbar** - The `crates/toolbar` crate, the button bar above the block list. It knows concrete block kinds to place buttons; the `editor` layer knows no kind.
 
-- **Key plugin** - Trait `KeyPlugin` ở `input` cho phép plugin của block đang giữ caret xử lý phím trước bảng mặc định; plugin trả `false` thì phím rơi xuống bảng. Trait nằm ở `input` vì `input` không được import tầng trên, còn tầng `plugin` thì implement được nó.
+- **Key plugin** - The `KeyPlugin` trait in `input` that lets the plugin of the caret block handle keys before the default table; when the plugin returns `false`, the key falls through to the table. The trait lives in `input` because `input` may not import upper layers, while the `plugin` layer can implement it.
 
-- **Inline** - Một phần tử của block: hoặc `Inline::Text` (một `Run`), hoặc `Inline::Atom`. Block giữ `Vec<Inline>` theo thứ tự hiển thị.
+- **Inline** - An element of a block: either `Inline::Text` (a `Run`) or `Inline::Atom`. A block holds `Vec<Inline>` in display order.
 
-- **Run** - Một Run là một đoạn văn bản trong model kèm các Mark, block gồm nhiều run, và không bao giờ có hai run cạnh nhau cùng marks. Trong code, một run là `InlineText`.
+- **Run** - A stretch of text in the model with its marks; a block is many runs, and two adjacent runs never share marks. In code, a run is `InlineText`.
 
-- **Atom** - Nội dung inline không có char riêng: mention, inline equation, footnote. Atom chiếm đúng một grapheme offset, trong `text` nó là `U+FFFC`, và trong `text_plain` nó là text mà người đọc thấy. Trong code, một atom là `InlineAtom`.
-    - **Span** - Một đoạn text có style cố định (weight, slant, màu, gạch chân) mà `paragraph()` vẽ. Đổi `InlineText` thành `Span` bằng `run_span`.
+- **Atom** - Inline content with no characters of its own: mention, inline equation, footnote. An atom takes exactly one grapheme offset; in `text` it is `U+FFFC`, in `text_plain` it is the text the reader sees. In code, an atom is `InlineAtom`.
+    - **Span** - A stretch of text with a fixed style (weight, slant, colour, underline) that `paragraph()` draws. An `InlineText` turns into a `Span` through `run_span`.
 
-    - **Mark** - Định dạng inline cho Run, ví dụ như **bold**, _italic_, <ins>underline</ins>,...
+    - **Mark** - Inline formatting for a run: **bold**, _italic_, <ins>underline</ins>, ...
 
-- **Document** - Document là một cấu trúc dữ liệu chứa các Block, là nguồn dữ liệu duy nhất của một lần sửa.
+- **Document** - The data structure that holds the blocks; the single source of data for one edit.
 
-- **Preedit** - Chuỗi mà IME đang soạn dở (khi gõ Telex, bộ gõ đưa chữ nháp cho app), nó chỉ sống trong `Editor::preedit`, và **không bao giờ** vào `Document`
+- **Preedit** - The string an IME is composing (when typing Telex, the IME hands draft text to the app); it lives only in `Editor::preedit` and **never** enters `Document`.
 
-- **Editor** - Nguồn sự thật duy nhất của một phiên sửa: document, một selection, preedit, và cờ yêu cầu focus. Không có state selection riêng cho từng block, mỗi `BlockView` chỉ chiếu selection chung xuống block của mình.
+- **Editor** - The single source of truth for an editing session: the document, one selection, the preedit and the focus request flag. There is no per-block selection; each `BlockView` projects the one selection onto its own block.
 
-- **Byte / char / grapheme / UTF-16 code unit** - Bốn cách đếm chuỗi ký tự, tham khảo thêm tại [editor/char-unit.md](editor/char-unit.md)
+- **Byte / char / grapheme / UTF-16 code unit** - Four ways to count a string; see [editor/char-unit.md](editor/char-unit.md).
 
-- **Kiến trúc 5 tầng** - `model` / `editing` / `input` / `plugin` / `view` và các luồng dữ liệu giữa chúng, xem [editor/architecture.md](editor/architecture.md)
+- **Five-layer architecture** - `model` / `editing` / `input` / `plugin` / `view` and the data flow between them; see [editor/architecture.md](editor/architecture.md).
 
-- **Primitive** - Hàm sửa dữ liệu với đủ tham số, không đọc selection hay phím, mutation chỉ trên chính đối tượng đó và trả về kết quả có nghĩa; ví dụ `Block::toggle_mark(range, mark)` và `Block::insert_text(offset, text) -> GraphemeOffset`. Tương đương Slate: không tách riêng, vì `Transforms` của Slate vừa đọc selection vừa sửa node.
+- **Primitive** - A data-editing function with all its parameters, reading neither the selection nor the keys, mutating only its own argument and returning a meaningful result; for example `Editor::split_block(block, at, kind, attrs) -> Option<BlockId>` and `Editor::replace_range_with_atom(block, range, atom) -> Option<GraphemeOffset>`. Slate equivalent: no separate layer, because Slate's `Transforms` both reads the selection and edits the node.
 
-- **Command** - Hàm trên `Editor` biểu diễn một ý định của người dùng; nó đọc `selection`/`preedit`, ghép các primitive, và có thể đổi trạng thái phiên như `preedit` hay `focus_request`; ví dụ `Editor::toggle_mark(mark)`. Tương đương Slate: `Transforms`; tương đương ProseMirror: command.
+- **Command** - A method on `Editor` that expresses a user intent; it reads `selection`/`preedit`, composes primitives and may change session state such as `preedit` or `focus_request`; for example `Editor::toggle_mark_at_selection(mark)`. Slate equivalent: `Transforms`; ProseMirror equivalent: command.
 
-- **Routing** - Bảng ánh xạ phím sang command trong `handle_key`, không chứa logic; một arm chỉ gọi đúng một command. Tương đương ProseMirror: `keymap`.
+- **Routing** - The key-to-command table in `handle_key`, with no logic; one arm calls exactly one command. ProseMirror equivalent: `keymap`.
 
-- **Ba tầng thao tác** - primitive / command / routing, cách chọn tầng khi thêm hành vi, xem [editor/operations.md](editor/operations.md)
+- **Three layers of operations** - primitive / command / routing, and how to pick a layer when adding behaviour; see [editor/operations.md](editor/operations.md).
 
 ## Freya

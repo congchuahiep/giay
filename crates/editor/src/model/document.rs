@@ -151,8 +151,8 @@ impl Document {
     /// assert_eq!(editor.document().path_of(paragraph), Some(Path::new([1])));
     ///
     /// // Tab on the paragraph under the quote makes it the quote's child.
-    /// editor.place_caret_at(Point { block_id: paragraph, index: GraphemeOffset::ZERO }, false);
-    /// editor.indent();
+    /// editor.place_caret(Point { block_id: paragraph, index: GraphemeOffset::ZERO }, false);
+    /// editor.indent_at_selection();
     ///
     /// assert_eq!(editor.document().path_of(paragraph), Some(Path::new([0, 0])));
     /// ```

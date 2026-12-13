@@ -195,20 +195,20 @@ fn sample_mention(editor: &mut Editor) {
     let Some(id) = editor.document().blocks().get(1).map(Block::id) else {
         return;
     };
-    let end = editor.block_len_at(id).unwrap_or(GraphemeOffset::ZERO);
+    let end = editor.block_len(id).unwrap_or(GraphemeOffset::ZERO);
     let alice = Person { id: "u_alice".to_string(), name: "Alice".to_string() };
 
-    editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
-    editor.place_caret_at(Point { block_id: id, index: end }, true);
-    editor.insert_text("Type ");
-    if let Some(index) = editor.replace_range_with_atom_at(
+    editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+    editor.place_caret(Point { block_id: id, index: end }, true);
+    editor.insert_text_at_selection("Type ");
+    if let Some(index) = editor.replace_range_with_atom(
         id,
         GraphemeOffset::new(5)..GraphemeOffset::new(5),
         mention::atom(&alice),
     ) {
-        editor.place_caret_at(Point { block_id: id, index }, false);
+        editor.place_caret(Point { block_id: id, index }, false);
     }
-    editor.insert_text(" to see a mention chip, or @ to pick one.");
+    editor.insert_text_at_selection(" to see a mention chip, or @ to pick one.");
 }
 
 /// Move the two blocks under the first quote into it, so the sample shows a
@@ -226,8 +226,8 @@ fn sample_quote(editor: &mut Editor) {
         return;
     };
 
-    editor.place_caret_at(Point { block_id: first, index: GraphemeOffset::ZERO }, false);
-    editor.indent();
-    editor.place_caret_at(Point { block_id: second, index: GraphemeOffset::ZERO }, false);
-    editor.indent();
+    editor.place_caret(Point { block_id: first, index: GraphemeOffset::ZERO }, false);
+    editor.indent_at_selection();
+    editor.place_caret(Point { block_id: second, index: GraphemeOffset::ZERO }, false);
+    editor.indent_at_selection();
 }

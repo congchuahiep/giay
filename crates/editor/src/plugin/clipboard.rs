@@ -31,7 +31,7 @@ impl Registry {
     pub fn paste(&self, editor: &mut Editor, html: &str) {
         let default_kind = editor.default_kind();
         if let Some(blocks) = self.blocks_from_html(html, default_kind) {
-            editor.insert_blocks(blocks);
+            editor.insert_blocks_at_selection(blocks);
             return;
         }
 
@@ -45,11 +45,11 @@ impl Registry {
         }
 
         if editor.is_verbatim_at_caret() {
-            editor.insert_text(text);
+            editor.insert_text_at_selection(text);
             return;
         }
 
-        editor.insert_blocks(blocks_from_plain(text, editor.default_kind()));
+        editor.insert_blocks_at_selection(blocks_from_plain(text, editor.default_kind()));
     }
 }
 
@@ -737,9 +737,9 @@ mod tests {
     fn a_json_envelope_round_trips_attrs_and_marks() {
         let mut editor = make_editor(&[(TEXT, BlockAttrs::from_number("level", 2), "Body")]);
         let id = editor.document().blocks()[0].id();
-        editor.toggle_mark_at(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), Mark::Bold);
-        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
-        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
+        editor.toggle_mark(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), Mark::Bold);
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
         let (plain, html) = registry().copy(&editor).unwrap();
         assert_eq!(plain, "Body");
@@ -883,8 +883,8 @@ mod tests {
         quote.children.push(child);
         quote.children.push(after);
         let mut editor = Editor::new(Document::from_tree(vec![quote]), Schema::new(TEXT));
-        editor.place_caret_at(Point { block_id: quote_id, index: GraphemeOffset::ZERO }, false);
-        editor.place_caret_at(Point { block_id: child_id, index: GraphemeOffset::new(5) }, true);
+        editor.place_caret(Point { block_id: quote_id, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret(Point { block_id: child_id, index: GraphemeOffset::new(5) }, true);
 
         let (plain, html) = registry().copy(&editor).unwrap();
 

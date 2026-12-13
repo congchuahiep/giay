@@ -63,13 +63,13 @@ impl Plugin for Mention {
             return false;
         };
 
-        let Some(index) = editor.replace_range_with_atom_at(query.block, query.range, atom(person))
+        let Some(index) = editor.replace_range_with_atom(query.block, query.range, atom(person))
         else {
             return false;
         };
 
-        editor.place_caret_at(Point { block_id: query.block, index }, false);
-        editor.refocus();
+        editor.place_caret(Point { block_id: query.block, index }, false);
+        editor.refocus_at_selection();
         true
     }
 
@@ -127,8 +127,8 @@ fn query(editor: &Editor) -> Option<Query> {
     }
 
     let caret = editor.caret();
-    let index = editor.caret_offset_at(caret.block_id)?;
-    let text = editor.block_text_at(caret.block_id)?;
+    let index = editor.caret_offset_in(caret.block_id)?;
+    let text = editor.block_text(caret.block_id)?;
     let before = slice_graphemes(&text, GraphemeOffset::ZERO..index);
     let at = before.rfind('@')?;
     let word = &before[at + '@'.len_utf8()..];
@@ -195,14 +195,12 @@ impl Component for MentionMenu {
                         .corner_radius(6.)
                         .on_mouse_down(move |_: Event<MouseEventData>| {
                             let mut state = editor.write();
-                            if let Some(index) = state.replace_range_with_atom_at(
-                                block,
-                                range.clone(),
-                                atom(&person),
-                            ) {
-                                state.place_caret_at(Point { block_id: block, index }, false);
+                            if let Some(index) =
+                                state.replace_range_with_atom(block, range.clone(), atom(&person))
+                            {
+                                state.place_caret(Point { block_id: block, index }, false);
                             }
-                            state.refocus();
+                            state.refocus_at_selection();
                         })
                         .child(label)
                         .into_element()
@@ -240,7 +238,7 @@ mod tests {
 
     fn caret_at_end(editor: &mut Editor, text: &str) {
         let block_id = editor.caret().block_id;
-        editor.place_caret_at(
+        editor.place_caret(
             Point { block_id, index: GraphemeOffset::new(len_graphemes(text)) },
             false,
         );
@@ -300,8 +298,8 @@ mod tests {
     fn a_selection_closes_the_query() {
         let mut state = editor("@al");
         let block_id = state.caret().block_id;
-        state.place_caret_at(Point { block_id, index: GraphemeOffset::ZERO }, false);
-        state.place_caret_at(Point { block_id, index: GraphemeOffset::new(3) }, true);
+        state.place_caret(Point { block_id, index: GraphemeOffset::ZERO }, false);
+        state.place_caret(Point { block_id, index: GraphemeOffset::new(3) }, true);
 
         assert_eq!(query(&state), None);
     }

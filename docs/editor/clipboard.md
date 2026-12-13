@@ -1,19 +1,19 @@
-# Clipboard: bốn dạng, một thứ tự ưu tiên
+# Clipboard: four formats, one priority order
 
-Một lần copy ghi nhiều dạng cùng lúc. Một lần paste đọc theo đúng thứ tự ưu tiên dưới đây, dạng đầu tiên đọc được và parse được thì thắng:
+One copy writes several formats at once. One paste reads them in the priority order below; the first format that can be read and parsed wins:
 
-1. **JSON**, schema của chính app.
+1. **JSON**, the app's own schema.
 2. **HTML**.
 3. **Markdown**.
 4. **Plain text**.
 
-Thứ tự này là hợp đồng, không phải chi tiết cài đặt: nó quyết định cái gì được coi là "đầy đủ nhất" khi nhiều nguồn cùng có mặt.
+That order is a contract, not an implementation detail: it decides what counts as "the fullest" form when several sources are present.
 
-> Trạng thái: JSON trong HTML, HTML và plain text đã có, cùng parser HTML cho các tag phổ biến. Markdown và slot MIME riêng chưa có.
+> Status: JSON inside HTML, HTML and plain text exist, together with an HTML parser for the common tags. Markdown and a dedicated MIME slot do not exist yet.
 
-## Giới hạn của Freya hôm nay
+## Freya's limits today
 
-`freya_core::data_transfer::DataFormat` là enum đóng:
+`freya_core::data_transfer::DataFormat` is a closed enum:
 
 ```rust
 pub enum DataFormat {
@@ -21,20 +21,20 @@ pub enum DataFormat {
 }
 ```
 
-Mỗi variant map sang một `TypeHint` của winit, và `TypeHint` cũng là enum đóng với đúng sáu variant đó. Không có MIME tuỳ biến, không có `text/markdown`. Đọc một dạng không có mặt thì `Clipboard::get` trả `Err(UnsupportedFormat)` ngay, không chờ timeout, nên chuỗi đọc tuần tự là rẻ.
+Each variant maps to a winit `TypeHint`, and `TypeHint` is a closed enum with exactly those six variants. There is no custom MIME, no `text/markdown`. Reading a format that is absent makes `Clipboard::get` return `Err(UnsupportedFormat)` immediately, with no timeout, so reading formats in sequence is cheap.
 
-Hệ quả: hôm nay chỉ có **hai slot text** là `text/html` và `text/plain`. JSON và Markdown chưa có slot riêng.
+Consequence: today there are only **two text slots**, `text/html` and `text/plain`. JSON and Markdown have no slot of their own.
 
-| | Hôm nay | Khi Freya mở custom MIME |
+| | Today | When Freya opens custom MIME |
 | --- | --- | --- |
-| Copy ghi | `text/html` = markup + JSON trong attribute; `text/plain` = plain text | thêm slot JSON và slot `text/markdown` |
-| Paste đọc | JSON trong HTML, rồi HTML, rồi plain text | JSON, rồi HTML, rồi Markdown, rồi plain text |
+| Copy writes | `text/html` = markup + JSON in an attribute; `text/plain` = plain text | adds a JSON slot and a `text/markdown` slot |
+| Paste reads | JSON inside HTML, then HTML, then plain text | JSON, then HTML, then Markdown, then plain text |
 
-Khi có MIME riêng, `text/html` **vẫn được ghi**, vì nó phục vụ paste sang Word, Notion, trình duyệt. JSON chuyển sang slot riêng chứ không thay HTML.
+When a dedicated MIME exists, `text/html` **is still written**, because it serves paste into Word, Notion and browsers. JSON moves to its own slot instead of replacing HTML.
 
-## JSON là canonical, HTML là phong bì
+## JSON is canonical, HTML is the envelope
 
-Document format là JSON, dùng cho cả ba việc: lưu database, mang lossless qua clipboard, và import/export file. HTML chỉ là chỗ chứa:
+The document format is JSON, used for three jobs: storing in the database, moving losslessly through the clipboard, and importing/exporting files. HTML is only a carrier:
 
 ```html
 <div data-wysiwyg="{\"v\":1,\"blocks\":[...]}">
@@ -43,9 +43,9 @@ Document format là JSON, dùng cho cả ba việc: lưu database, mang lossless
 </div>
 ```
 
-Bỏ JSON khỏi HTML thì paste nội bộ mất `lang` của code block, mất checklist checked, mất marks. Đó là lý do JSON phải nằm trong HTML ngay từ đầu, không phải đợi tới khi có MIME.
+Dropping JSON from the HTML would make an internal paste lose a code block's `lang`, a checklist's checked state and the marks. That is why JSON sits inside the HTML from the start, not only once a MIME slot exists.
 
-### Hình dạng envelope
+### Envelope shape
 
 ```json
 {
@@ -64,51 +64,51 @@ Bỏ JSON khỏi HTML thì paste nội bộ mất `lang` của code block, mất
 }
 ```
 
-Năm quy ước:
+Five conventions:
 
-- `attrs` biểu diễn **native**: `bool`, `number`, `string`, đúng ba shape của `AttrValue`.
-- `marks` là mảng object có `type`, để sau này `link` mang thêm `href`, `color` mang thêm giá trị.
-- `content` là mảng item, chừa sẵn nhánh `atom` cho inline node (mention, inline equation). Bản hiện tại chỉ ghi và đọc item `text`; gặp `atom` thì từ chối cả envelope để caller rơi xuống dạng thấp hơn.
-- `v` là version. Version lạ thì từ chối, không đoán.
-- `children` là mảng block con, cùng shape với một phần tử của `blocks`. Block không có con thì bỏ hẳn khóa, và khi đọc thì thiếu khóa nghĩa là không có con.
+- `attrs` are **native**: `bool`, `number`, `string`, exactly the three shapes of `AttrValue`.
+- `marks` is an array of objects with a `type`, so that later `link` can carry an `href` and `color` can carry a value.
+- `content` is an array of items, with an `atom` branch reserved for inline nodes (mention, inline equation). The current version only writes and reads `text` items; on `atom` it rejects the whole envelope so the caller falls back to a lower format.
+- `v` is the version. An unknown version is rejected, never guessed.
+- `children` is an array of child blocks, with the same shape as one element of `blocks`. A block with no children drops the key, and on read a missing key means no children.
 
-`id` có trên wire, nhưng paste phải **sinh id mới**: copy rồi paste trong cùng document sẽ trùng id nếu dùng lại.
+`id` is on the wire, but a paste must **create new ids**: copying and pasting inside the same document would reuse an id.
 
-### Codec tách khỏi carrier
+### Codec separate from the carrier
 
-Bốn hàm độc lập, không hàm nào biết tới clipboard:
+Four independent functions, none of which knows about the clipboard:
 
 ```rust
 Document -> String              // json
 &str     -> Result<Document>    // json
-Document -> String              // html, markup + attribute chứa json
-Document -> String              // plain text, blank line giữa block
+Document -> String              // html, markup + an attribute holding json
+Document -> String              // plain text, a blank line between blocks
 ```
 
-Carrier chỉ là chỗ nhét chuỗi. Hôm nay `TransferData::text(html).with(DataFormat::Html, ...)`, sau này thêm slot JSON. Codec viết một lần, sống cho cả database và clipboard.
+The carrier is only where the string goes. Today `TransferData::text(html).with(DataFormat::Html, ...)`; later a JSON slot is added. The codec is written once and lives for both the database and the clipboard.
 
-## Ranh giới block khi đọc plain text
+## Block boundaries when reading plain text
 
-Plain text không có cấu trúc, nên luật phải suy ra từ chính text:
+Plain text has no structure, so the rule has to come from the text itself:
 
-- một `\n` là **soft break trong cùng block**;
-- một dòng trống, tức `\n\n`, là **block mới**.
+- a single `\n` is a **soft break inside the same block**;
+- an empty line, i.e. `\n\n`, is a **new block**.
 
-Đối xứng với nó, plain text khi copy nối các block bằng `\n\n`. Nối bằng một `\n` sẽ làm hai paragraph copy ra paste lại thành một block.
+Symmetrically, copying joins blocks with `\n\n`. Joining with a single `\n` would make two paragraphs paste back as one block.
 
-Ngoại lệ duy nhất là block **verbatim**, tức block lưu source text như code, math, mermaid, terminal output, YAML frontmatter, verse. Với các kind này, `\n\n` là dữ liệu chứ không phải cấu trúc, nên toàn bộ text được chèn nguyên vào block, không tách. `BlockRule::is_verbatim` giữ thuộc tính đó; nó không nói gì về việc block được vẽ ra sao.
+The only exception is a **verbatim** block, a block that stores source text such as code, math, mermaid, terminal output, YAML frontmatter or verse. For those kinds `\n\n` is data, not structure, so the whole text is inserted into the block as is, with no split. `BlockRule::is_verbatim` holds that property; it says nothing about how the block is drawn.
 
-Ở mức Markdown, luật này không cần: fence ba dấu backtick đã là ranh giới rõ ràng, parser giữ nguyên nội dung trong fence thành một block.
+At the Markdown level the rule is not needed: a three-backtick fence is already a clear boundary, and the parser keeps the fenced content as one block.
 
 ## Markdown
 
-Đọc markdown không cần MIME, vì nó là cách diễn giải chuỗi trong `text/plain`; nhưng ghi markdown ra slot riêng thì cần `text/markdown`. Vì vậy:
+Reading Markdown needs no MIME, because it is a way of interpreting a `text/plain` string; but writing Markdown to its own slot needs `text/markdown`. Therefore:
 
-- **Hôm nay**: không đoán. Text có `# `, `- `, `> ` từ app khác dán vào sẽ thành text thô. Đoán theo nội dung sẽ biến một câu bình thường bắt đầu bằng `- ` thành list.
-- **Sau này**: đọc `text/markdown` trước `text/plain`, không phải đoán.
+- **Today**: no guessing. Text with `# `, `- ` or `> ` pasted from another app becomes raw text. Guessing from content would turn an ordinary sentence starting with `- ` into a list.
+- **Later**: read `text/markdown` before `text/plain` instead of guessing.
 
-## Việc chưa làm
+## Not done yet
 
-- Slot JSON và `text/markdown` (chờ Freya mở `DataFormat`).
-- Parser HTML đầy đủ: hôm nay chỉ đọc `h1`-`h6`, `p`, `div`, `blockquote`, `li`, `pre`, `br`, `strong`/`b`, `em`/`i`, `code`, `s`/`del`. Chỉ `blockquote` được lồng: một element block mở bên trong nó thành block con, còn mở bên trong một element block khác thì đóng element đó lại, nên `<div><p>a</p></div>` vẫn ra hai block như trước.
-- Parser và writer Markdown.
+- The JSON slot and `text/markdown` (waiting for Freya to open up `DataFormat`).
+- A complete HTML parser: today it only reads `h1`-`h6`, `p`, `div`, `blockquote`, `li`, `pre`, `br`, `strong`/`b`, `em`/`i`, `code`, `s`/`del`. Only `blockquote` nests: a block element opened inside it becomes a child block, while opening one inside another block element closes that element, so `<div><p>a</p></div>` still produces two blocks as before.
+- A Markdown parser and writer.

@@ -1,80 +1,84 @@
-# Hai tầng thao tác: dữ liệu và command
+# Three layers of operations: data, commands and routing
 
-Mọi thao tác trong editor thuộc đúng một trong ba tầng dưới đây. Chọn sai tầng là lý do phổ biến nhất khiến logic chuỗi, logic selection hoặc logic phím trộn vào nhau.
+Every operation in the editor belongs to exactly one of the three layers below. Picking the wrong layer is the most common reason string logic, selection logic or key logic ends up mixed together.
 
-| Tầng | Nằm ở | Biết gì | Sửa gì | Ví dụ |
+| Layer | Lives in | Knows | Edits | Example |
 | --- | --- | --- | --- | --- |
-| Data | `model` (`Block`, `Document`) | chỉ dữ liệu | không sửa; constructor tạo dữ liệu mới | `Block::text` |
-| Command | `editing` (`Editor`) | selection, preedit, schema | document và trạng thái phiên | `Editor::insert_text` |
-| Routing | `input` (`keyboard.rs`) | phím, và layout khi phím cần | không sửa gì, chỉ gọi command | `Key::named(Enter)` |
+| Data | `model` (`Block`, `Document`) | data only | nothing; constructors create new data | `Block::text` |
+| Command | `editing` (`Editor`) | selection, preedit, schema | the document and session state | `Editor::insert_text_at_selection("x")` |
+| Routing | `input` (`keyboard.rs`) | keys, and layout when a key needs it | nothing; it only calls commands | `Key::named(Enter)` |
 
-## 1. Data: không có mutator
+## 1. Data: no mutators
 
-`Block` và `Document` chỉ có hàm đọc và constructor:
+`Block` and `Document` only have read functions and constructors:
 
 ```rust
 // model/document.rs
 pub fn from_blocks(blocks: impl IntoIterator<Item = BlockData>) -> Self;
-pub fn block_at(&self, id: BlockId) -> Option<&Block>;
+pub fn block(&self, id: BlockId) -> Option<&Block>;
 pub fn blocks(&self) -> &[Block];
 ```
 
-Field của chúng là `pub(crate)`, nên code trong crate chạm được, nhưng **không có method `&mut self` nào**. Mọi thuật toán sửa nằm trong `editing`:
+Their fields are `pub(crate)`, so code in the crate can touch them, but **there is no `&mut self` method**. Every edit algorithm lives in `editing`:
 
-- `editing/editor.rs` giữ các command và các helper sửa cây block: `block_mut`, `insert_block_at`, `insert_child`, `normalize_tree`, `take_block`.
-- `editing/inline.rs` giữ các phương thức tĩnh của `Editor` cho danh sách inline: `normalize`, `split_off`, `remove_range`, `toggle_mark_range`.
+- `editing/editor.rs` holds the commands and the block-tree edit helpers: `block_mut`, `insert_blocks_after`, `insert_child`, `normalize_tree`, `take_block`.
+- `editing/inline.rs` holds the functions for inline lists: `normalize`, `remove_range`, `split_off`, `toggle_mark_range`.
 
-Ba tính chất của tầng dữ liệu:
+Three properties of the data layer:
 
-- **Không đọc trạng thái ẩn**: không biết selection, preedit hay phím.
-- **Không sửa tại chỗ từ bên ngoài**: chỉ `Editor` có quyền gọi các helper sửa.
-- **Constructor tạo dữ liệu hợp lệ**: importer/JSON/CRDT dùng `Document::from_blocks` và `Block::with_text`, không cần mutator.
+- **Reads no hidden state**: it knows no selection, preedit or key.
+- **No in-place edit from outside**: only `Editor` may call the edit helpers.
+- **Constructors create valid data**: importers, JSON and CRDT code use `Document::from_blocks` and `Block::with_text`, with no mutator.
 
 ## 2. Command
 
-Một command là một ý định của người dùng, đặt tên theo việc người ta muốn chứ không theo cách làm. Có ba dạng, phân biệt bằng hậu tố:
+A command is a user intent, named after what the user wants rather than how it is done. There are three shapes, told apart by the suffix:
 
 ```rust
 // editing/editor.rs
 
-// Không hậu tố: tác động tại selection hiện tại
-pub fn insert_text(&mut self, text: &str);
-pub fn insert_newline(&mut self);
-pub fn delete_backward(&mut self);
-pub fn toggle_mark(&mut self, mark: Mark);
-pub fn set_block_kind(&mut self, kind: BlockType, attrs: BlockAttrs);
+// `_at_selection` suffix: the target is the current selection
+pub fn insert_text_at_selection(&mut self, text: &str);
+pub fn insert_newline_at_selection(&mut self);
+pub fn delete_backward_at_selection(&mut self);
+pub fn toggle_mark_at_selection(&mut self, mark: Mark);
+pub fn set_block_kind_at_selection(&mut self, kind: BlockType, attrs: BlockAttrs);
 
-// Có hậu tố _at: nhận vị trí tường minh
-pub fn insert_text_at(&mut self, block: BlockId, index: GraphemeOffset, text: &str);
-pub fn remove_range_at(&mut self, block: BlockId, range: Range<GraphemeOffset>);
-pub fn split_block_at(&mut self, block: BlockId, at: GraphemeOffset, kind: BlockType, attrs: BlockAttrs);
-pub fn toggle_mark_at(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: Mark);
+// No suffix: the target comes from the parameters, the same convention as the model layer
+pub fn insert_text(&mut self, block: BlockId, index: GraphemeOffset, text: &str);
+pub fn remove_range(&mut self, block: BlockId, range: Range<GraphemeOffset>);
+pub fn split_block(&mut self, block: BlockId, at: GraphemeOffset, kind: BlockType, attrs: BlockAttrs);
+pub fn toggle_mark(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: Mark);
 
-// Có hậu tố _at_path: nhận Path (model/document.rs)
+// `_at_path` suffix: takes a Path (model/document.rs)
 pub fn block_at_path(&self, path: &Path) -> Option<&Block>;
 ```
 
-Quy tắc hậu tố áp cho method của `Editor`:
+The naming rule applies to methods of `Editor`:
 
-- Không hậu tố: block được xác định từ selection hiện tại (`indent`, `insert_text`, `blocks_at_selection`).
-- `_at`: tham số vào có `BlockId` hoặc `GraphemeOffset` (`delete_block_at`, `block_text_at`, `next_block_at`).
-- `_at_path`: tham số vào là `Path` (`block_mut_at_path`).
+- No suffix: the target comes from the parameters (`BlockId`, `GraphemeOffset`, `Point`). This is the convention of the `model` layer too, so `Editor::block_text` and `Document::block` read the same way.
+- `_at_selection`: the method reads the current selection (`insert_text_at_selection`, `indent_at_selection`).
+- `_at_path`: the parameter is a `Path` (`block_mut_at_path`).
+- A name that already says `selection` or `caret` does not repeat the suffix: `delete_selection` is its own object, while `caret_offset_in`, `preedit_in` and `selection_range_in` take a block and read the part of the selection inside it.
+- Methods that write state carry no source suffix: `place_caret`, `select_all`, `set_preedit`, `set_dragging`.
 
-`Document` không đọc selection, nên tên của nó mô tả phép đọc: đọc chỉ trong một cha mang `_sibling` (`previous_block_sibling`), và method nhận `Path` mang `_at_path` (`block_at_path`).
+Two terms for two scopes: `range` is a `Range<GraphemeOffset>` inside one block (`remove_range`, `selection_range_in`), `between` is the span between two endpoints (`delete_between`, `block_ids_between`). `across` is not used.
 
-Method mới của `Editor` phải theo quy tắc này.
+`Document` does not read the selection, so its names describe the read: a read inside one parent carries `_sibling` (`previous_block_sibling`), and a method that takes a `Path` carries `_at_path` (`block_at_path`). `Document` has no `_at` suffix.
 
-Ba tính chất của command:
+A new method of `Editor` must follow this rule.
 
-- **Phụ thuộc ẩn ở dạng không hậu tố**: nó đọc `self.selection` và `self.preedit`, thứ không có trong tham số.
-- **Hiệu ứng ẩn**: nó có thể xoá preedit, gọi `request_focus_at` (tăng `seq`), đổi `dragging`, và chạm nhiều block cùng lúc.
-- **Dạng `_at` không di chuyển selection**: nó trả về vị trí sau khi sửa; caller gọi `place_caret_at` nếu muốn caret đi theo.
+Three properties of a command:
 
-Ví dụ `delete_backward`: đọc selection, nếu selection không thu gọn thì gọi `delete_across_blocks_at`; nếu caret đứng giữa block thì gọi `remove_range_at`; nếu caret đứng đầu block thì gọi `merge_block_into_previous_at` và xin focus cho block trên.
+- **Hidden dependency written in the name**: the `_at_selection` shape reads `self.selection` and `self.preedit`, which are not in the parameters.
+- **Hidden effects**: it may clear the preedit, call `request_focus` (incrementing `seq`), change `dragging`, and touch several blocks at once.
+- **The explicit shape does not move the selection**: it returns the position after the edit; the caller calls `place_caret` if the caret should follow.
+
+Example `delete_backward_at_selection`: it reads the selection; when the selection is not collapsed it calls `delete_between`; when the caret sits in the middle of a block it calls `remove_range`; when the caret sits at the start of a block it calls `merge_block_into_previous` and asks for focus on the block above.
 
 ## 3. Routing
 
-Routing chỉ là bảng ánh xạ, không có logic, và nó sống ở `input` vì chỉ ở đó có cả bảng phím lẫn layout:
+Routing is only a mapping table, with no logic, and it lives in `input` because only that layer has both the key table and the layout:
 
 ```rust
 // input/keyboard.rs
@@ -86,29 +90,29 @@ pub(crate) fn handle_key(
     clipboard: &dyn ClipboardHost,
 ) -> bool {
     match key {
-        Key::Named(NamedKey::Enter) if !shift => editor.insert_newline(),
-        Key::Named(NamedKey::Backspace) => editor.delete_backward(),
-        Key::Character(character) => editor.insert_text(character),
+        Key::Named(NamedKey::Enter) if !shift => editor.insert_newline_at_selection(),
+        Key::Named(NamedKey::Backspace) => editor.delete_backward_at_selection(),
+        Key::Character(character) => editor.insert_text_at_selection(character),
         // ...
     }
 }
 ```
 
-`ClipboardHost` là cổng để `input` gọi copy, cut, paste mà không biết clipboard thật: `view` implement nó bằng `Clipboard` của Freya và `Registry`, test dùng một host rỗng. Nhờ vậy `view` không còn `match` trên phím, và routing chỉ nằm ở một chỗ.
+`ClipboardHost` is the port that lets `input` call copy, cut and paste without knowing the real clipboard: `view` implements it with Freya's `Clipboard` and the `Registry`, tests use an empty host. That way `view` no longer matches on keys, and routing lives in one place.
 
-`input` không gọi `.document()`: nó chỉ dùng các hàm đọc và command của `Editor` (`block_text_at`, `block_len_at`, `next_block_at`, `previous_block_at`). Checker chặn `.document()` trong tầng này.
+`input` does not call `.document()`: it only uses the read functions and commands of `Editor` (`block_text`, `block_len`, `next_block`, `previous_block`). The checker blocks `.document()` in this layer.
 
-`ArrowUp` và `ArrowDown` là hai arm trong cùng match đó, không phải một đường riêng: chúng dùng `CaretLayout` để tính dòng, các phím khác bỏ qua nó.
+`ArrowUp` and `ArrowDown` are two arms of the same match, not a separate path: they use `CaretLayout` to compute the line, every other key ignores it.
 
-`CaretLayout` là `Some` khi phím đến từ một block đã đo layout; trong test hoặc khi layout chưa xong thì là `None`, và hai phím dọc không làm gì.
+`CaretLayout` is `Some` when the key comes from a block whose layout is measured; in tests or before layout finishes it is `None`, and the two vertical keys do nothing.
 
-Cột của caret được nhớ giữa các lần nhấn `Up`/`Down` liên tiếp (goal column), và chỉ bị xoá khi caret đổi cột bằng cách khác. Cột được đo từ mép trái của editor và lưu dưới dạng `x − width`, nên hiệu bề rộng đo được giữa hai block chính là hiệu indent.
+The caret column is remembered between consecutive `Up`/`Down` presses (goal column), and is cleared only when the caret changes column some other way. The column is measured from the left edge of the editor and stored as `x − width`, so the difference in measured width between two blocks is the indent difference.
 
-Một arm chỉ được gọi đúng một command. Nếu một arm dài hơn một dòng, logic đang bị đặt sai tầng.
+One arm calls exactly one command. If an arm is longer than one line, the logic is in the wrong layer.
 
-### Plugin bắt phím
+### Key plugins
 
-Phím đi qua hai mức plugin trước khi tới bảng mặc định: mọi plugin nhận phím trước, rồi tới plugin của block đang giữ caret:
+A key goes through two plugin levels before the default table: every plugin sees the key first, then the plugin of the caret block:
 
 ```rust
 // plugin/mod.rs
@@ -126,33 +130,33 @@ impl KeyPlugin for Registry {
 }
 ```
 
-- **Thứ tự cố định**: plugin trước, bảng mặc định sau.
-- **Hai mức là hai loại phím khác nhau**: `Plugin::on_key` là hành vi của plugin (mention bắt Enter khi menu mở); `BlockPlugin::on_key` chỉ chạy khi caret ở đúng kind đó (Tab trong code block).
-- **Trait nằm ở `input`**: `input` phải gọi được nó, mà `input` không được import tầng trên; `Registry` implement `KeyPlugin`.
-- **Không có layout thì không có plugin**: `layout = None` thì bảng mặc định chạy như cũ.
+- **Fixed order**: plugins first, default table after.
+- **The two levels handle different keys**: `Plugin::on_key` is plugin behaviour (mention catches Enter while its menu is open); `BlockPlugin::on_key` runs only when the caret is in that exact kind (Tab inside a code block).
+- **The trait lives in `input`**: `input` must be able to call it, and `input` may not import upper layers; `Registry` implements `KeyPlugin`.
+- **No layout, no plugin**: with `layout = None` the default table runs as before.
 
-## Chọn tầng khi thêm hành vi
+## Choosing a layer when adding behaviour
 
-| Muốn thêm | Đặt ở |
+| Want to add | Put it in |
 | --- | --- |
-| Tổ hợp command đã có (Enter, Backspace, Ctrl+B, chọn tất cả) | command mới trong `Editor` |
-| Phép sửa inline mới (paste có định dạng, thay range bằng atom) | phương thức tĩnh trong `editing/inline.rs`, rồi command `_at` trong `Editor` |
-| Copy, cut, paste | codec trong `plugin/clipboard.rs`; `view` đọc và ghi clipboard |
-| Phím mới cho hành vi đã có | thêm một arm vào `handle_key` |
-| Phím riêng của một loại block (Tab trong table, Enter trong code block) | `BlockPlugin::on_key` của loại đó, trong crate của nó ở `crates/plugins` |
-| Loại block mới (quote, code, table) | một crate trong `crates/plugins`: `BlockType` mới cộng các khóa attrs, `BlockPlugin` (`render`, `rule`, `on_key`, `html`, `from_html`), `Plugin::block`, rồi đăng ký trong `Registry` của `app` |
-| Loại inline atom mới (mention, equation) | một crate trong `crates/plugins`: `AtomType` mới, `AtomPlugin` (`render`), `Plugin::atom`, rồi đăng ký trong `Registry` của `app` |
-| Hành vi và UI đi kèm plugin (menu khi gõ `@`, slash menu) | `Plugin::on_key` cho phím, `Plugin::overlay` cho popup; plugin tự vẽ và tự đặt vị trí element của nó |
-| Nút mới trên toolbar | `crates/toolbar` |
+| A combination of existing commands (Enter, Backspace, Ctrl+B, select all) | a new command in `Editor` |
+| A new inline edit (formatted paste, replace a range with an atom) | a free function in `editing/inline.rs`, then a command that takes a `BlockId` in `Editor` |
+| Copy, cut, paste | the codec in `plugin/clipboard.rs`; `view` reads and writes the clipboard |
+| A new key for existing behaviour | one more arm in `handle_key` |
+| A key specific to one block kind (Tab in a table, Enter in a code block) | that kind's `BlockPlugin::on_key`, in its crate under `crates/plugins` |
+| A new block kind (quote, code, table) | a crate under `crates/plugins`: a new `BlockType` plus its attrs keys, `BlockPlugin` (`render`, `rule`, `on_key`, `html`, `from_html`), `Plugin::block`, then register it in the app's `Registry` |
+| A new inline atom kind (mention, equation) | a crate under `crates/plugins`: a new `AtomType`, `AtomPlugin` (`render`), `Plugin::atom`, then register it in the app's `Registry` |
+| Behaviour and UI next to a plugin (menu on `@`, slash menu) | `Plugin::on_key` for the key, `Plugin::overlay` for the popup; the plugin draws and positions its own element |
+| A new toolbar button | `crates/toolbar` |
 
-## Cặp `_at` của cùng một ý định
+## The same intent in two shapes
 
 ```rust
-// Tại selection
-Editor::toggle_mark(Mark::Bold)
+// The target is the current selection
+Editor::toggle_mark_at_selection(Mark::Bold)
 
-// Tại vị trí tường minh
-Editor::toggle_mark_at(block, range, Mark::Bold)
+// The target is an explicit parameter
+Editor::toggle_mark(block, range, Mark::Bold)
 ```
 
-Cùng một ý nghĩa "bật/tắt mark", khác nhau ở chỗ ai quyết định range: selection hay caller. Hậu tố `_at` là dấu hiệu duy nhất; không có method `_at` nào tự đọc selection.
+The same "toggle a mark" meaning, differing in who decides the range: the selection or the caller. The `_at_selection` suffix is the only signal; no `_at_selection` method takes an extra `BlockId`, and no explicit method reads the selection by itself.

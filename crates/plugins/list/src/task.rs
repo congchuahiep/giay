@@ -64,7 +64,7 @@ fn checkbox(block: &Block, state: State<Editor>, checked: bool) -> Element {
 
     let on_press = move |_: Event<PressEventData>| {
         let mut state = state;
-        state.write().set_block_attrs_at(id, attrs.clone());
+        state.write().set_block_attrs(id, attrs.clone());
     };
 
     Element::from(
@@ -136,9 +136,9 @@ mod tests {
     fn enter_below_a_checked_task_starts_an_unchecked_one() {
         let mut editor = editor(&[(TASK, BlockAttrs::from_flag(CHECKED, true), "done")]);
         let id = editor.document().blocks()[0].id();
-        editor.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(4) }, false);
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, false);
 
-        editor.insert_newline();
+        editor.insert_newline_at_selection();
 
         let blocks = editor.document().blocks();
         assert_eq!(blocks.len(), 2);
@@ -150,15 +150,15 @@ mod tests {
     fn a_checked_task_keeps_its_state_through_copy_and_paste() {
         let mut source = editor(&[(TASK, BlockAttrs::from_flag(CHECKED, true), "done")]);
         let id = source.document().blocks()[0].id();
-        source.place_caret_at(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
-        source.place_caret_at(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
+        source.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+        source.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
         let registry = Registry::new(vec![Box::new(Task)]);
         let (plain, html) = registry.copy(&source).unwrap();
 
         let mut pasted = editor(&[(TASK, BlockAttrs::default(), "")]);
         let target = pasted.document().blocks()[0].id();
-        pasted.place_caret_at(Point { block_id: target, index: GraphemeOffset::ZERO }, false);
+        pasted.place_caret(Point { block_id: target, index: GraphemeOffset::ZERO }, false);
         registry.paste(&mut pasted, &html);
 
         let block = &pasted.document().blocks()[0];

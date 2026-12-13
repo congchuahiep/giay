@@ -20,7 +20,7 @@ pub struct Point {
 ///
 /// The order of the two points carries no meaning: `anchor` may come after
 /// `focus` when the user drags upwards. Asking for document order is the job of
-/// `Editor::ordered`.
+/// `Document::order_points`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub anchor: Point,
