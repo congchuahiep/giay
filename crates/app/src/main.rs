@@ -1,3 +1,4 @@
+use block_callout::Callout;
 use block_code::Code;
 use block_divider::Divider;
 use block_heading::{Heading, LEVEL as HEADING_LEVEL};
@@ -25,6 +26,7 @@ fn main() {
                     Editor::new(sample_document(), registry.schema(block_paragraph::KIND));
                 sample_mention(&mut editor);
                 sample_quote(&mut editor);
+                sample_callout(&mut editor);
 
                 App { editor, registry, key: DiffKey::None }
             })
@@ -112,6 +114,7 @@ fn registry() -> Registry {
         Box::new(Paragraph),
         Box::new(Heading),
         Box::new(Quote),
+        Box::new(Callout),
         Box::new(Bullet),
         Box::new(Numbered),
         Box::new(Task),
@@ -150,6 +153,18 @@ fn section() -> Vec<BlockData> {
         BlockData::from_text(
             block_paragraph::KIND,
             "A quote holds any block, and Enter on its empty last line leaves it",
+        ),
+        BlockData::from_text(
+            block_callout::KIND,
+            "A callout keeps its icon and its color, and holds the blocks under it",
+        )
+        .with_attrs(
+            BlockAttrs::from_text(block_callout::ICON, "💡")
+                .with_text(block_callout::COLOR, "blue"),
+        ),
+        BlockData::from_text(
+            block_paragraph::KIND,
+            "Pick the icon on the left and the color on the right; Tab moves a line inside",
         ),
         BlockData::new(block_divider::KIND, Vec::new()),
         heading(2, "Try it"),
@@ -209,6 +224,22 @@ fn sample_mention(editor: &mut Editor) {
         editor.place_caret(Point { block_id: id, index }, false);
     }
     editor.insert_text_at_selection(" to see a mention chip, or @ to pick one.");
+}
+
+/// Move the block under the first callout into it, so the sample shows the
+/// blocks a callout holds.
+fn sample_callout(editor: &mut Editor) {
+    let Some(index) =
+        editor.document().blocks().iter().position(|block| block.kind() == block_callout::KIND)
+    else {
+        return;
+    };
+    let Some(child) = editor.document().blocks().get(index + 1).map(Block::id) else {
+        return;
+    };
+
+    editor.place_caret(Point { block_id: child, index: GraphemeOffset::ZERO }, false);
+    editor.indent_at_selection();
 }
 
 /// Move the two blocks under the first quote into it, so the sample shows a

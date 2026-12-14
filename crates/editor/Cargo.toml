@@ -11,8 +11,3 @@ freya = { workspace = true, features = ["engine"] }
 serde_json.workspace = true
 unicode-segmentation.workspace = true
 uuid.workspace = true
-
-[features]
-hotreload = ["freya/hotreload"]
-devtools = ["freya/devtools"]
-dev = ["devtools", "hotreload"]

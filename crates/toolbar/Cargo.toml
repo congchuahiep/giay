@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+block-callout = { path = "../plugins/callout" }
 block-code = { path = "../plugins/code" }
 block-heading = { path = "../plugins/heading" }
 block-list = { path = "../plugins/list" }

@@ -372,8 +372,15 @@ fn attribute(html: &str, name: &str) -> Option<String> {
     Some(decode_entities(&rest[..end]))
 }
 
+/// Whether the block element named `tag` holds other block elements inside it.
+fn is_container(tag: &str) -> bool {
+    matches!(tag, "blockquote" | "aside")
+}
+
 /// The text `html` shows, with every tag dropped and a blank line between two
 /// blocks.
+///
+/// TODO: This is just for demo, it need a better approach for coverring the HTML tags
 fn html_to_plain(html: &str) -> String {
     let mut text = String::new();
     let mut rest = html;
@@ -389,8 +396,8 @@ fn html_to_plain(html: &str) -> String {
         match name {
             "br" => text.push('\n'),
             _ if tag.starts_with('/') => match name {
-                "p" | "div" | "blockquote" | "li" | "tr" | "pre" | "h1" | "h2" | "h3" | "h4"
-                | "h5" | "h6" => {
+                "p" | "div" | "blockquote" | "aside" | "li" | "tr" | "pre" | "h1" | "h2" | "h3"
+                | "h4" | "h5" | "h6" => {
                     text.push_str("\n\n");
                 }
                 _ => {}
@@ -441,9 +448,8 @@ impl Parser<'_> {
 
     fn close(&mut self, name: &str) {
         match name {
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "li" => {
-                self.close_element(name)
-            }
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "aside"
+            | "li" => self.close_element(name),
             "ul" | "ol" => {
                 self.lists.pop();
             }
@@ -457,7 +463,7 @@ impl Parser<'_> {
 
     /// Close every open block-level element that cannot hold blocks.
     fn close_blocks(&mut self) {
-        while self.open.last().is_some_and(|element| element.tag != "blockquote") {
+        while self.open.last().is_some_and(|element| !is_container(&element.tag)) {
             if let Some(element) = self.open.pop() {
                 self.attach(element);
             }
@@ -497,9 +503,8 @@ impl Parser<'_> {
         }
 
         match name {
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "li" => {
-                self.open_element(name, attrs);
-            }
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "aside"
+            | "li" => self.open_element(name, attrs),
             "ul" => self.lists.push(false),
             "ol" => self.lists.push(true),
             "br" => {
@@ -515,8 +520,8 @@ impl Parser<'_> {
         }
     }
 
-    /// Open a block-level element. Only a quote holds blocks inside it, so any
-    /// other open block-level element is closed first.
+    /// Open a block-level element. Only a container holds blocks inside it, so
+    /// any other open block-level element is closed first.
     fn open_element(&mut self, name: &str, attrs: BTreeMap<String, String>) {
         self.close_blocks();
 
@@ -824,6 +829,18 @@ mod tests {
         let Inline::Text(second) = &inlines[1] else { panic!() };
         assert!(!first.marks.bold);
         assert!(second.marks.bold);
+    }
+
+    #[test]
+    fn an_aside_element_carries_its_own_text_and_children() {
+        let elements = parse_html("<aside data-icon=\"x\">own<p>child</p></aside>");
+
+        assert_eq!(elements.len(), 1);
+        assert_eq!(elements[0].tag, "aside");
+        assert_eq!(elements[0].attrs.get("data-icon"), Some(&"x".to_string()));
+        assert_eq!(elements[0].inlines, [Inline::Text(InlineText::new("own", Marks::default()))]);
+        assert_eq!(elements[0].children.len(), 1);
+        assert_eq!(elements[0].children[0].tag, "p");
     }
 
     #[test]

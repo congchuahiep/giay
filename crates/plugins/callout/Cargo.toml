@@ -1,0 +1,10 @@
+[package]
+name = "block-callout"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+editor = { path = "../../editor" }
+freya.workspace = true
+ui = { path = "../../ui" }

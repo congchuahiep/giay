@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+block-callout = { path = "../plugins/callout" }
 block-code = { path = "../plugins/code" }
 block-divider = { path = "../plugins/divider" }
 block-heading = { path = "../plugins/heading" }
@@ -19,4 +20,6 @@ toolbar = { path = "../toolbar" }
 ui = { path = "../ui" }
 
 [features]
-dev = ["editor/dev"]
+hotreload = ["freya/hotreload"]
+devtools = ["freya/devtools"]
+dev = ["devtools", "hotreload"]

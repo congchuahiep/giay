@@ -1,5 +1,6 @@
 //! The formatting toolbar: the block kinds it offers and the marks it toggles.
 
+use block_callout::KIND as CALLOUT;
 use block_heading::LEVEL as HEADING_LEVEL;
 use block_list::{BULLET as LIST_BULLET, NUMBERED as LIST_NUMBERED, TASK as LIST_TASK};
 use editor::{BlockAttrs, Editor, Mark};
@@ -44,6 +45,7 @@ impl Component for Toolbar {
         let block_buttons = [
             ("¶", block_paragraph::KIND, BlockAttrs::default()),
             ("“", block_quote::KIND, BlockAttrs::default()),
+            ("💡", CALLOUT, BlockAttrs::default()),
             ("H1", block_heading::KIND, heading(1)),
             ("H2", block_heading::KIND, heading(2)),
             ("H3", block_heading::KIND, heading(3)),
