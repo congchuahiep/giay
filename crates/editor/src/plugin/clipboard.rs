@@ -396,8 +396,8 @@ fn html_to_plain(html: &str) -> String {
         match name {
             "br" => text.push('\n'),
             _ if tag.starts_with('/') => match name {
-                "p" | "div" | "blockquote" | "aside" | "li" | "tr" | "pre" | "h1" | "h2" | "h3"
-                | "h4" | "h5" | "h6" => {
+                "p" | "div" | "blockquote" | "aside" | "nav" | "li" | "tr" | "pre" | "h1"
+                | "h2" | "h3" | "h4" | "h5" | "h6" => {
                     text.push_str("\n\n");
                 }
                 _ => {}
@@ -439,7 +439,7 @@ impl Parser<'_> {
     /// Attach `element` to the element holding it, or to the top level, dropping
     /// an element that carries nothing.
     fn attach(&mut self, element: HtmlElement) {
-        if element.inlines.is_empty() && element.children.is_empty() {
+        if element.inlines.is_empty() && element.children.is_empty() && element.attrs.is_empty() {
             return;
         }
 
@@ -449,7 +449,7 @@ impl Parser<'_> {
     fn close(&mut self, name: &str) {
         match name {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "aside"
-            | "li" => self.close_element(name),
+            | "nav" | "li" => self.close_element(name),
             "ul" | "ol" => {
                 self.lists.pop();
             }
@@ -504,7 +504,7 @@ impl Parser<'_> {
 
         match name {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "aside"
-            | "li" => self.open_element(name, attrs),
+            | "nav" | "li" => self.open_element(name, attrs),
             "ul" => self.lists.push(false),
             "ol" => self.lists.push(true),
             "br" => {
@@ -786,6 +786,15 @@ mod tests {
         assert_eq!(elements.len(), 3);
         assert_eq!(elements[1].tag, "hr");
         assert!(elements[1].inlines.is_empty());
+    }
+
+    #[test]
+    fn a_nav_with_data_plugin_toc_is_parsed_without_content() {
+        let elements = parse_html("<nav data-plugin-toc=\"\"></nav>");
+
+        assert_eq!(elements.len(), 1);
+        assert_eq!(elements[0].tag, "nav");
+        assert_eq!(elements[0].attrs.get("data-plugin-toc"), Some(&String::new()));
     }
 
     #[test]

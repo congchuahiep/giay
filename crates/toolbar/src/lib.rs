@@ -3,6 +3,7 @@
 use block_callout::KIND as CALLOUT;
 use block_heading::LEVEL as HEADING_LEVEL;
 use block_list::{BULLET as LIST_BULLET, NUMBERED as LIST_NUMBERED, TASK as LIST_TASK};
+use block_toc::KIND as TOC;
 use editor::{BlockAttrs, Editor, Mark};
 use freya::prelude::*;
 use ui::{Button, PressScaleExt};
@@ -53,6 +54,7 @@ impl Component for Toolbar {
             ("1.", LIST_NUMBERED, BlockAttrs::default()),
             ("☑", LIST_TASK, BlockAttrs::default()),
             ("{}", block_code::KIND, BlockAttrs::default()),
+            ("TOC", TOC, BlockAttrs::default()),
         ];
 
         rect()

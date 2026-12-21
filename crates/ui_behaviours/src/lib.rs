@@ -14,6 +14,8 @@ pub mod selection;
 pub use binding::{Binding, use_binding};
 pub use listbox::{Listbox, use_listbox};
 pub use popup::{Popup, Slot, use_popup};
-pub use scroll::{Oversize, RevealOptions, Scroll, ScrollPadding, ScrollbarPlacement, use_scroll};
+pub use scroll::{
+    Oversize, RevealAlign, RevealOptions, Scroll, ScrollPadding, ScrollbarPlacement, use_scroll,
+};
 pub use scroll_reveal::{ScrollReveal, use_scroll_reveal, use_scroll_reveal_when};
 pub use selection::{Selection, use_selection};

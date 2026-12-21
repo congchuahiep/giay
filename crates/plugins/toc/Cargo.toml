@@ -1,0 +1,13 @@
+[package]
+name = "block-toc"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+block-heading = { path = "../heading" }
+editor = { path = "../../editor" }
+freya.workspace = true
+
+[dev-dependencies]
+freya-testing.workspace = true

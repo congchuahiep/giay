@@ -212,6 +212,7 @@ dependencies = [
  "block-list",
  "block-paragraph",
  "block-quote",
+ "block-toc",
  "editor",
  "freya",
  "mention",
@@ -674,6 +675,16 @@ version = "0.1.0"
 dependencies = [
  "editor",
  "freya",
+]
+
+[[package]]
+name = "block-toc"
+version = "0.1.0"
+dependencies = [
+ "block-heading",
+ "editor",
+ "freya",
+ "freya-testing",
 ]
 
 [[package]]
@@ -4323,6 +4334,7 @@ dependencies = [
  "block-list",
  "block-paragraph",
  "block-quote",
+ "block-toc",
  "editor",
  "freya",
  "ui",

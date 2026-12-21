@@ -5,6 +5,7 @@ use block_heading::{Heading, LEVEL as HEADING_LEVEL};
 use block_list::{Bullet, CHECKED as LIST_CHECKED, Numbered, Task};
 use block_paragraph::Paragraph;
 use block_quote::Quote;
+use block_toc::Toc;
 use editor::{
     Block, BlockAttrs, BlockData, Document, Editor, EditorView, GraphemeOffset, Point, Registry,
 };
@@ -108,6 +109,7 @@ fn registry() -> Registry {
         Box::new(Paragraph),
         Box::new(Heading),
         Box::new(Quote),
+        Box::new(Toc),
         Box::new(Callout),
         Box::new(Bullet),
         Box::new(Numbered),
@@ -195,6 +197,7 @@ fn sample_document() -> Document {
     for _ in 0..5 {
         blocks.extend(section());
     }
+    blocks.insert(2, BlockData::new(block_toc::KIND, Vec::new()));
 
     Document::from_blocks(blocks)
 }

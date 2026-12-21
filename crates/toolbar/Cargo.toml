@@ -11,6 +11,7 @@ block-heading = { path = "../plugins/heading" }
 block-list = { path = "../plugins/list" }
 block-paragraph = { path = "../plugins/paragraph" }
 block-quote = { path = "../plugins/quote" }
+block-toc = { path = "../plugins/toc" }
 editor = { path = "../editor" }
 freya.workspace = true
 ui = { path = "../ui" }

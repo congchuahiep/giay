@@ -5,7 +5,7 @@ use std::{cell::Cell, rc::Rc};
 use freya::clipboard::{Clipboard, DataFormat, DataValue, TransferData};
 use freya::elements::paragraph::Paragraph;
 use freya::prelude::*;
-use ui_behaviours::{Oversize, RevealOptions, ScrollPadding, use_scroll_reveal_when};
+use ui_behaviours::{Oversize, RevealAlign, RevealOptions, ScrollPadding, use_scroll_reveal_when};
 
 use super::editor::{BlockEnvironment, RevealOrigin};
 use super::span::run_span;
@@ -23,6 +23,9 @@ const REVEAL_PADDING: ScrollPadding = ScrollPadding::all(60.);
 
 /// Space kept clear of the viewport edges when a pointer places the caret.
 const POINTER_REVEAL_PADDING: ScrollPadding = ScrollPadding::all(0.);
+
+/// Space kept clear of the viewport top when a block scroll request lands.
+const SCROLL_REVEAL_PADDING: ScrollPadding = ScrollPadding::new(24., 24.);
 
 /// A block's measured paragraph, and the width its text was laid out with.
 #[derive(Clone)]
@@ -181,6 +184,21 @@ impl Component for BlockView {
 
         let reveal = use_scroll_reveal_when(scroll, trigger, resolve_area, reveal_options);
 
+        let scroll_request = editor.read().scroll_request();
+        let scroll_trigger = scroll_request.and_then(|(block, seq)| (block == id).then_some(seq));
+        let scroll_area = {
+            let block_area = block_area.clone();
+            move || block_area.get()
+        };
+        let scroll_reveal = use_scroll_reveal_when(
+            scroll,
+            scroll_trigger,
+            scroll_area,
+            RevealOptions::new(SCROLL_REVEAL_PADDING)
+                .with_align(RevealAlign::Start)
+                .with_oversize(Oversize::KeepStart),
+        );
+
         let on_paragraph_sized = {
             let geometry = geometry.clone();
             let paragraph_area = paragraph_area.clone();
@@ -196,11 +214,13 @@ impl Component for BlockView {
         let on_block_sized = {
             let block_area = block_area.clone();
             let reveal = reveal.clone();
+            let scroll_reveal = scroll_reveal.clone();
             move |event: Event<SizedEventData>| {
                 block_area.set(Some(event.area));
                 if is_void {
                     reveal.refresh();
                 }
+                scroll_reveal.refresh();
             }
         };
 

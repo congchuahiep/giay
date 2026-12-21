@@ -33,6 +33,7 @@ pub struct Editor {
     preedit: Option<(Point, String)>,
     dragging: bool,
     focus_request: Option<(BlockId, u64)>,
+    scroll_request: Option<(BlockId, u64)>,
     seq: u64,
 }
 
@@ -52,6 +53,7 @@ impl Editor {
             preedit: None,
             dragging: false,
             focus_request: None,
+            scroll_request: None,
             seq: 0,
         }
     }
@@ -102,7 +104,10 @@ impl Editor {
             let Some(block) = self.doc.block(id) else {
                 continue;
             };
-            let Some(range) = self.local_range(id, start, end) else {
+            let Some(range) = self.local_range(id, start, end).or_else(|| {
+                (block.len_graphemes().is_zero() && !self.selection.is_collapsed())
+                    .then_some(GraphemeOffset::ZERO..GraphemeOffset::ZERO)
+            }) else {
                 continue;
             };
 
@@ -721,6 +726,19 @@ impl Editor {
         Some(range.start + 1)
     }
 
+    /// The latest scroll request, as `(block, seq)`, or `None` when no scroll
+    /// has been requested.
+    pub fn scroll_request(&self) -> Option<(BlockId, u64)> {
+        self.scroll_request
+    }
+
+    /// Ask the view to scroll `block` to the top of the viewport, bumping the
+    /// request sequence.
+    pub fn scroll_to_block(&mut self, block: BlockId) {
+        self.seq += 1;
+        self.scroll_request = Some((block, self.seq));
+    }
+
     /// Select the whole document.
     pub fn select_all(&mut self) {
         let Some(first) = self.doc.blocks().first().map(Block::id) else {
@@ -1169,6 +1187,23 @@ mod tests {
         assert_eq!(editor.document().blocks().len(), 1);
         assert_eq!(text_of(&editor, ids[0]), "oree");
         assert_eq!(editor.caret().index, GraphemeOffset::new(1));
+    }
+
+    #[test]
+    fn scroll_to_block_requests_the_target_and_bumps_its_sequence() {
+        let mut editor = editor(&[(TEXT, "one"), (TEXT, "two")]);
+        let second = ids(&editor)[1];
+
+        assert_eq!(editor.scroll_request(), None);
+
+        editor.scroll_to_block(second);
+        let first = editor.scroll_request().expect("first request");
+        assert_eq!(first.0, second);
+
+        editor.scroll_to_block(second);
+        let second_request = editor.scroll_request().expect("second request");
+        assert_eq!(second_request.0, second);
+        assert!(second_request.1 > first.1);
     }
 
     #[test]

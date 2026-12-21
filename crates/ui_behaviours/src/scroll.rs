@@ -56,15 +56,23 @@ pub struct RevealOptions {
     /// Which edge stays inside the usable viewport when the target is taller
     /// than the usable viewport.
     pub oversize: Oversize,
+    /// Where the target is placed inside the usable viewport.
+    pub align: RevealAlign,
 }
 
 impl RevealOptions {
-    /// Options with `padding` and [`Oversize::AlignEnd`].
+    /// Options with `padding`, [`Oversize::AlignEnd`] and
+    /// [`RevealAlign::Nearest`].
     pub const fn new(padding: ScrollPadding) -> Self {
-        Self { padding, oversize: Oversize::AlignEnd }
+        Self { padding, oversize: Oversize::AlignEnd, align: RevealAlign::Nearest }
     }
 
-    /// Options with the same padding and `oversize` policy.
+    /// Options with the same padding and alignment.
+    pub const fn with_align(self, align: RevealAlign) -> Self {
+        Self { align, ..self }
+    }
+
+    /// Options with the same padding and oversize policy.
     pub const fn with_oversize(self, oversize: Oversize) -> Self {
         Self { oversize, ..self }
     }
@@ -80,6 +88,20 @@ impl From<f32> for RevealOptions {
     fn from(padding: f32) -> Self {
         Self::new(ScrollPadding::all(padding))
     }
+}
+
+/// How `Scroll::reveal` positions the target when it fits inside the usable
+/// viewport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RevealAlign {
+    /// Scrolls the least distance that brings the target inside the usable
+    /// viewport.
+    #[default]
+    Nearest,
+
+    /// Scrolls so the target's top edge sits at the top of the usable
+    /// viewport, or as close as the scrollable range allows.
+    Start,
 }
 
 /// Which edge of a target taller than the usable viewport stays inside it.
@@ -221,6 +243,7 @@ impl Scroll {
             options.padding.top,
             options.padding.bottom,
             options.oversize,
+            options.align,
         )
         .clamp(0., max);
         if next != current {
@@ -391,8 +414,11 @@ pub fn use_scroll() -> Scroll {
     }
 }
 
-/// The scroll offset that reveals `start..start + size` in `viewport`, keeping
-/// `before` and `after` clear of the edges, with the least movement.
+/// The scroll offset that reveals `start..start + size` in `viewport`.
+///
+/// [`RevealAlign::Start`] puts the target's top at `before`; [`RevealAlign::Nearest`]
+/// keeps `before` and `after` clear of the edges with the least movement, using
+/// `oversize` when the padded target does not fit.
 fn scroll_to_show(
     scroll: f32,
     viewport: f32,
@@ -401,19 +427,25 @@ fn scroll_to_show(
     before: f32,
     after: f32,
     oversize: Oversize,
+    align: RevealAlign,
 ) -> f32 {
-    if size + before + after > viewport {
-        return match oversize {
-            Oversize::AlignEnd => (start + size + after - viewport).max(0.),
-            Oversize::KeepStart => (start - before).max(0.),
-        };
-    }
-    if start - before < scroll {
-        (start - before).max(0.)
-    } else if start + size + after > scroll + viewport {
-        (start + size + after - viewport).max(0.)
-    } else {
-        scroll
+    match align {
+        RevealAlign::Start => (start - before).max(0.),
+        RevealAlign::Nearest => {
+            if size + before + after > viewport {
+                return match oversize {
+                    Oversize::AlignEnd => (start + size + after - viewport).max(0.),
+                    Oversize::KeepStart => (start - before).max(0.),
+                };
+            }
+            if start - before < scroll {
+                (start - before).max(0.)
+            } else if start + size + after > scroll + viewport {
+                (start + size + after - viewport).max(0.)
+            } else {
+                scroll
+            }
+        }
     }
 }
 
@@ -571,23 +603,57 @@ mod tests {
     #[test]
     fn scroll_to_show_keeps_the_padding_with_least_movement() {
         let fit = Oversize::AlignEnd;
-        assert_eq!(scroll_to_show(0., 600., 540., 60., 0., 0., fit), 0.);
-        assert_eq!(scroll_to_show(0., 600., 600., 60., 0., 0., fit), 60.);
-        assert_eq!(scroll_to_show(0., 600., 600., 60., 60., 60., fit), 120.);
-        assert_eq!(scroll_to_show(600., 600., 540., 60., 0., 0., fit), 540.);
-        assert_eq!(scroll_to_show(0., 600., 540., 60., 60., 60., fit), 60.);
-        assert_eq!(scroll_to_show(60., 600., 600., 60., 60., 60., fit), 120.);
+        let nearest = RevealAlign::Nearest;
+        assert_eq!(scroll_to_show(0., 600., 540., 60., 0., 0., fit, nearest), 0.);
+        assert_eq!(scroll_to_show(0., 600., 600., 60., 0., 0., fit, nearest), 60.);
+        assert_eq!(scroll_to_show(0., 600., 600., 60., 60., 60., fit, nearest), 120.);
+        assert_eq!(scroll_to_show(600., 600., 540., 60., 0., 0., fit, nearest), 540.);
+        assert_eq!(scroll_to_show(0., 600., 540., 60., 60., 60., fit, nearest), 60.);
+        assert_eq!(scroll_to_show(60., 600., 600., 60., 60., 60., fit, nearest), 120.);
+    }
+
+    #[test]
+    fn start_alignment_puts_the_target_at_the_top_padding() {
+        let fit = Oversize::AlignEnd;
+        let start = RevealAlign::Start;
+        assert_eq!(scroll_to_show(0., 600., 100., 40., 24., 24., fit, start), 76.);
+        assert_eq!(scroll_to_show(76., 600., 100., 40., 24., 24., fit, start), 76.);
+        assert_eq!(scroll_to_show(300., 600., 100., 40., 24., 24., fit, start), 76.);
+        assert_eq!(scroll_to_show(0., 600., 10., 40., 24., 24., fit, start), 0.);
+        assert_eq!(scroll_to_show(500., 600., 600., 700., 60., 60., fit, start), 540.);
     }
 
     #[test]
     fn oversized_targets_keep_the_requested_edge() {
-        assert_eq!(scroll_to_show(0., 600., 600., 700., 60., 60., Oversize::KeepStart), 540.);
-        assert_eq!(scroll_to_show(0., 600., 600., 700., 60., 60., Oversize::AlignEnd), 760.);
-        assert_eq!(scroll_to_show(0., 600., 100., 700., 60., 60., Oversize::KeepStart), 40.);
-        assert_eq!(scroll_to_show(0., 600., 600., 480., 60., 60., Oversize::KeepStart), 540.);
-        assert_eq!(scroll_to_show(0., 600., 600., 480., 60., 60., Oversize::AlignEnd), 540.);
-        assert_eq!(scroll_to_show(0., 600., 600., 500., 60., 60., Oversize::KeepStart), 540.);
-        assert_eq!(scroll_to_show(0., 600., 600., 500., 60., 60., Oversize::AlignEnd), 560.);
+        let nearest = RevealAlign::Nearest;
+        assert_eq!(
+            scroll_to_show(0., 600., 600., 700., 60., 60., Oversize::KeepStart, nearest),
+            540.
+        );
+        assert_eq!(
+            scroll_to_show(0., 600., 600., 700., 60., 60., Oversize::AlignEnd, nearest),
+            760.
+        );
+        assert_eq!(
+            scroll_to_show(0., 600., 100., 700., 60., 60., Oversize::KeepStart, nearest),
+            40.
+        );
+        assert_eq!(
+            scroll_to_show(0., 600., 600., 480., 60., 60., Oversize::KeepStart, nearest),
+            540.
+        );
+        assert_eq!(
+            scroll_to_show(0., 600., 600., 480., 60., 60., Oversize::AlignEnd, nearest),
+            540.
+        );
+        assert_eq!(
+            scroll_to_show(0., 600., 600., 500., 60., 60., Oversize::KeepStart, nearest),
+            540.
+        );
+        assert_eq!(
+            scroll_to_show(0., 600., 600., 500., 60., 60., Oversize::AlignEnd, nearest),
+            560.
+        );
     }
 
     fn reveal_app() -> impl IntoElement {
