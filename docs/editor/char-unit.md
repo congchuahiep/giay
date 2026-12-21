@@ -7,7 +7,7 @@ A unit is not a property of text; it is a **contract at a boundary**: who is all
 | grapheme | `editing/` and the public API of `Block` | the caret only stops at boundaries the eye sees                     | `editor.insert_text(block, caret.index, "ế") -> Option<GraphemeOffset>` |
 | char     | `model/`, inside `Block`             | `Marks` attach to something countable that joins back into a `String`   | `piece.text.chars()`                            |
 | byte     | `model/`, inside `Block`             | Rust's string slicing APIs (`insert_str`, `replace_range`) take byte indices | `grapheme_to_byte(&plain, index)`          |
-| UTF-16   | `view/` and `input/`                 | Skia's `SkParagraph` addresses text in UTF-16                           | `grapheme_to_utf16(&text, offset)`              |
+| UTF-16   | `view/`, `layout/` and `input/`      | Skia's `SkParagraph` addresses text in UTF-16                           | `grapheme_to_utf16(&text, offset)`              |
 
 ## 1. Grapheme: the interaction unit
 
@@ -104,7 +104,7 @@ Bytes have nothing to do with a database: it is the _in-memory_ unit, and only `
 
 Freya uses Skia's `SkParagraph`, an engine written for Flutter, so it addresses text in UTF-16 code units (Dart strings are UTF-16). This is the engine's choice, not Freya's, and it shows in Freya's source: `measured_cursor_rect` accumulates `grapheme.encode_utf16().count()` to build the range for `get_rects_for_range`, while `cursor_index_at_point` returns Skia's `.position`.
 
-Only `view` and `input` touch UTF-16, and only to draw or to take input:
+Only `view`, `layout` and `input` touch UTF-16, and only to draw, measure or take input:
 
 ```rust
 // view/block.rs: draws the caret, the highlight and the preedit
@@ -114,7 +114,7 @@ let highlights = state.selection_range_in(id).map(|range| {
     (grapheme_to_utf16(&text, range.start), grapheme_to_utf16(&text, range.end))
 });
 
-// input/pointer.rs: a click becomes an offset
+// layout/hit.rs: a click becomes an offset
 utf16_to_grapheme(text, inner.paragraph.cursor_index_at_point((x, y)))
 ```
 
@@ -128,7 +128,7 @@ The only question to ask: **which layer am I in?**
 
 - Writing in `editing/`, or calling the public API of `Block`/`Editor` → **grapheme**, i.e. `GraphemeOffset`, not `usize`.
 - Writing in `Block` or `model/text.rs` → you are _implementing_ unit conversion, working with **char** and **byte**.
-- Writing in `view/` or `input/` → convert to **UTF-16** before calling Freya, and use `text()`, not `text_plain()`.
+- Writing in `view/`, `layout/` or `input/` → convert to **UTF-16** before calling Freya, and use `text()`, not `text_plain()`.
 - Writing a display or copy path → `text_plain()`, where an atom shows up as its text.
 
 Signs of a layer leak: `.chars()`, `.len()` on a `String`, or `encode_utf16` appearing **outside** `model/`.

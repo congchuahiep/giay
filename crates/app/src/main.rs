@@ -6,8 +6,7 @@ use block_list::{Bullet, CHECKED as LIST_CHECKED, Numbered, Task};
 use block_paragraph::Paragraph;
 use block_quote::Quote;
 use editor::{
-    Block, BlockAttrs, BlockData, Document, Editor, EditorView, GraphemeOffset, PluginOverlays,
-    Point, Registry,
+    Block, BlockAttrs, BlockData, Document, Editor, EditorView, GraphemeOffset, Point, Registry,
 };
 use freya::{
     prelude::*,
@@ -92,17 +91,12 @@ impl Component for App {
                             .main_align(Alignment::Center)
                             .child(Toolbar::new(editor)),
                     )
-                    .child(PluginOverlays::new(editor, self.registry.clone()))
                     .child(
-                        ScrollView::new()
-                            .width(Size::fill())
-                            .height(Size::flex(1.))
-                            .spacing(12.)
-                            .child(
-                                EditorView::new(editor, self.registry.clone())
-                                    .padding(24.)
-                                    .margin(Gaps::new(0., 0., 88., 0.)),
-                            ),
+                        rect().width(Size::fill()).height(Size::flex(1.)).child(
+                            EditorView::new(editor, self.registry.clone())
+                                .padding(24.)
+                                .margin(Gaps::new(0., 0., 88., 0.)),
+                        ),
                     ),
             )
     }

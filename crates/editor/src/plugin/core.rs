@@ -9,6 +9,8 @@ use freya::prelude::*;
 use crate::editing::Editor;
 use crate::model::{AtomType, Block, BlockData, BlockRule, BlockType, Inline, InlineAtom};
 
+use super::caret_selection::CaretSelection;
+
 /// The parts of a block a plugin draws from: the block, the state it belongs to,
 /// the theme, the paragraph the editor already built, and the elements the
 /// block's children are drawn as.
@@ -59,7 +61,14 @@ pub trait Plugin {
     }
 
     /// The element the plugin draws over the block list, if it has one to draw.
-    fn overlay(&self, _editor: State<Editor>, _theme: &Theme) -> Option<Element> {
+    ///
+    /// `geometry` holds the measured caret rect of the block that holds the caret.
+    fn overlay(
+        &self,
+        _editor: State<Editor>,
+        _theme: &Theme,
+        _geometry: &CaretSelection,
+    ) -> Option<Element> {
         None
     }
 }

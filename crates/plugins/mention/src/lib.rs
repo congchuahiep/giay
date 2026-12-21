@@ -4,13 +4,18 @@
 //! The query is not stored. It is read back from the text before the caret, so
 //! there is no state that can drift out of sync with the document.
 
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use editor::{
-    AtomPlugin, AtomType, BlockAttrs, BlockId, Editor, GraphemeOffset, InlineAtom, Key, Modifiers,
-    NamedKey, Plugin, Point, len_graphemes, slice_graphemes,
+    AtomPlugin, AtomType, BlockAttrs, BlockId, CaretSelection, Editor, GraphemeOffset, InlineAtom,
+    Key, Modifiers, NamedKey, Plugin, Point, len_graphemes, slice_graphemes,
 };
 use freya::prelude::*;
+use ui_behaviours::{
+    Listbox, Popup, Scroll, ScrollPadding, use_listbox, use_popup, use_scroll, use_scroll_reveal,
+};
 
 /// The kind every mention atom carries.
 pub const KIND: AtomType = AtomType::new("mention");
@@ -38,12 +43,20 @@ pub fn atom(person: &Person) -> InlineAtom {
 /// opens that list.
 pub struct Mention {
     people: Vec<Person>,
+    controls: Rc<RefCell<Option<Controls>>>,
 }
 
 impl Mention {
     pub fn new(people: Vec<Person>) -> Self {
-        Self { people }
+        Self { people, controls: Rc::new(RefCell::new(None)) }
     }
+}
+
+/// The listbox and popup handles of the mounted menu.
+#[derive(Clone, Copy, PartialEq)]
+struct Controls {
+    listbox: Listbox,
+    popup: Popup,
 }
 
 impl Plugin for Mention {
@@ -51,42 +64,56 @@ impl Plugin for Mention {
         Some(self)
     }
 
-    fn on_key(&self, editor: &mut Editor, key: &Key, _modifiers: Modifiers) -> bool {
-        if *key != Key::Named(NamedKey::Enter) {
-            return false;
-        }
-
+    fn on_key(&self, editor: &mut Editor, key: &Key, modifiers: Modifiers) -> bool {
         let Some(query) = query(editor) else {
             return false;
         };
-        let Some(person) = matching(&self.people, &query.text).first().copied() else {
+        let controls = *self.controls.borrow();
+        let Some(controls) = controls else {
             return false;
         };
-
-        let Some(index) = editor.replace_range_with_atom(query.block, query.range, atom(person))
-        else {
+        if !controls.popup.is_open() {
             return false;
-        };
+        }
 
-        editor.place_caret(Point { block_id: query.block, index }, false);
-        editor.refocus_at_selection();
-        true
+        if *key == Key::Named(NamedKey::Escape) {
+            controls.popup.close();
+            return true;
+        }
+
+        if controls.listbox.on_key(key, &modifiers) {
+            return true;
+        }
+
+        if *key == Key::Named(NamedKey::Enter) && modifiers.is_empty() {
+            let matches = matching(&self.people, &query.text);
+            let Some(person) =
+                controls.listbox.highlighted().and_then(|index| matches.get(index).copied())
+            else {
+                return false;
+            };
+            return choose(editor, &query, person);
+        }
+
+        false
     }
 
-    fn overlay(&self, editor: State<Editor>, _theme: &Theme) -> Option<Element> {
-        let query = {
+    fn overlay(
+        &self,
+        editor: State<Editor>,
+        _theme: &Theme,
+        geometry: &CaretSelection,
+    ) -> Option<Element> {
+        let (query, text) = {
             let state = editor.read();
-            query(&state)
-        }?;
+            let query = query(&state)?;
+            let text = state.block_text(query.block)?;
+            (query, text)
+        };
+        let anchor = geometry.caret(query.block, query.range.start, &text)?;
 
         Some(
-            rect()
-                .position(Position::new_absolute().bottom(80.))
-                .layer(Layer::Overlay)
-                .width(Size::fill())
-                .horizontal()
-                .main_align(Alignment::Center)
-                .child(MentionMenu::new(editor, query, self.people.clone()))
+            MentionMenu::new(editor, self.people.clone(), query, anchor, self.controls.clone())
                 .into_element(),
         )
     }
@@ -150,17 +177,34 @@ fn matching<'a>(people: &'a [Person], text: &str) -> Vec<&'a Person> {
     people.iter().filter(|person| person.name.to_lowercase().starts_with(&needle)).collect()
 }
 
-/// The list of people an `@word` can pick from.
-#[derive(PartialEq)]
+/// The list of people an `@word` can pick from, drawn against the `@`.
 struct MentionMenu {
     editor: State<Editor>,
     people: Vec<Person>,
     query: Query,
+    anchor: Area,
+    controls: Rc<RefCell<Option<Controls>>>,
 }
 
 impl MentionMenu {
-    fn new(editor: State<Editor>, query: Query, people: Vec<Person>) -> Self {
-        Self { editor, people, query }
+    fn new(
+        editor: State<Editor>,
+        people: Vec<Person>,
+        query: Query,
+        anchor: Area,
+        controls: Rc<RefCell<Option<Controls>>>,
+    ) -> Self {
+        Self { editor, people, query, anchor, controls }
+    }
+}
+
+impl PartialEq for MentionMenu {
+    fn eq(&self, other: &Self) -> bool {
+        self.editor == other.editor
+            && self.people == other.people
+            && self.query == other.query
+            && self.anchor == other.anchor
+            && Rc::ptr_eq(&self.controls, &other.controls)
     }
 }
 
@@ -168,62 +212,154 @@ impl Component for MentionMenu {
     fn render(&self) -> impl IntoElement {
         let theme = use_theme();
         let theme = theme.read();
-        let editor = self.editor;
-        let block = self.query.block;
-        let range = self.query.range.clone();
+        let popup = use_popup().with_anchor(self.anchor);
         let matches: Vec<Person> =
             matching(&self.people, &self.query.text).into_iter().cloned().collect();
+        let listbox = use_listbox(matches.len());
+        let scroll = use_scroll();
+        *self.controls.borrow_mut() = Some(Controls { listbox, popup });
 
-        let items: Vec<Element> = if matches.is_empty() {
-            vec![
+        let query_key = (self.query.block, self.query.text.clone());
+        use_side_effect_with_deps(&query_key, move |_| popup.open());
+
+        let active = listbox.highlighted();
+
+        rect().width(Size::px(0.)).height(Size::px(0.)).maybe_child(
+            popup.panel(
                 rect()
-                    .padding(Gaps::new(6., 8., 6., 8.))
-                    .color(theme.color(ColorRole::TextSecondary))
-                    .child(format!("Không có ai tên @{}", self.query.text))
-                    .into_element(),
-            ]
-        } else {
-            matches
-                .into_iter()
-                .map(|person| {
-                    let mut editor = editor;
-                    let range = range.clone();
-                    let label = format!("@{}", person.name);
-                    rect()
-                        .width(Size::fill())
-                        .padding(Gaps::new(6., 8., 6., 8.))
-                        .corner_radius(6.)
-                        .on_mouse_down(move |_: Event<MouseEventData>| {
-                            let mut state = editor.write();
-                            if let Some(index) =
-                                state.replace_range_with_atom(block, range.clone(), atom(&person))
-                            {
-                                state.place_caret(Point { block_id: block, index }, false);
-                            }
-                            state.refocus_at_selection();
-                        })
-                        .child(label)
-                        .into_element()
-                })
-                .collect()
-        };
+                    .width(Size::px(240.))
+                    .padding(6.)
+                    .corner_radius(10.)
+                    .background(theme.color(ColorRole::SurfaceSecondary))
+                    .border(Border::new().fill(theme.color(ColorRole::Border)).width(1.))
+                    .color(theme.color(ColorRole::TextPrimary))
+                    .child(
+                        scroll.viewport(
+                            rect().width(Size::fill()).max_height(Size::px(240.)).child(
+                                scroll.content(
+                                    rect()
+                                        .width(Size::fill())
+                                        .vertical()
+                                        .spacing(2.)
+                                        .children(matches.iter().enumerate().map(
+                                            |(index, person)| {
+                                                let on_press = {
+                                                    let mut editor = self.editor;
+                                                    let query = self.query.clone();
+                                                    let person = person.clone();
+                                                    EventHandler::new(
+                                                        move |event: Event<PressEventData>| {
+                                                            event.stop_propagation();
+                                                            let mut state = editor.write();
+                                                            choose(&mut state, &query, &person);
+                                                        },
+                                                    )
+                                                };
 
-        rect()
-            .width(Size::px(240.))
-            .padding(6.)
-            .spacing(2.)
-            .corner_radius(10.)
-            .background(theme.color(ColorRole::SurfaceSecondary))
-            .border(Border::new().fill(theme.color(ColorRole::Border)).width(1.))
-            .color(theme.color(ColorRole::TextPrimary))
-            .children(items)
+                                                MentionRow::new(
+                                                    scroll,
+                                                    person.clone(),
+                                                    active == Some(index),
+                                                    on_press,
+                                                )
+                                                .key(person.id.clone())
+                                            },
+                                        ))
+                                        .maybe_child(matches.is_empty().then(|| {
+                                            rect()
+                                                .padding(Gaps::new(6., 8., 6., 8.))
+                                                .color(theme.color(ColorRole::TextSecondary))
+                                                .child(format!(
+                                                    "Không có ai tên @{}",
+                                                    self.query.text
+                                                ))
+                                        })),
+                                ),
+                            ),
+                        ),
+                    ),
+                Popup::window_bounds(*Platform::get().current_window().root_size.read()),
+            ),
+        )
     }
+}
+
+/// One person in the mention list.
+#[derive(PartialEq)]
+struct MentionRow {
+    scroll: Scroll,
+    person: Person,
+    highlighted: bool,
+    on_press: EventHandler<Event<PressEventData>>,
+    key: DiffKey,
+}
+
+impl MentionRow {
+    fn new(
+        scroll: Scroll,
+        person: Person,
+        highlighted: bool,
+        on_press: EventHandler<Event<PressEventData>>,
+    ) -> Self {
+        Self { scroll, person, highlighted, on_press, key: DiffKey::None }
+    }
+}
+
+impl KeyExt for MentionRow {
+    fn key_mut(&mut self) -> &mut DiffKey {
+        &mut self.key
+    }
+}
+
+impl Component for MentionRow {
+    fn render(&self) -> impl IntoElement {
+        let theme = use_theme();
+        let theme = theme.read();
+        let reveal = use_scroll_reveal(self.scroll, self.highlighted, ScrollPadding::all(8.));
+        let on_press = self.on_press.clone();
+
+        reveal.attach(
+            rect()
+                .width(Size::fill())
+                .padding(Gaps::new(6., 8., 6., 8.))
+                .corner_radius(6.)
+                .cursor(CursorIcon::Pointer)
+                .background(if self.highlighted {
+                    theme.color(ColorRole::Active)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .on_press(move |event| on_press.call(event))
+                .child(format!("@{}", self.person.name)),
+        )
+    }
+
+    fn render_key(&self) -> DiffKey {
+        self.key.clone().or(self.default_key())
+    }
+}
+
+/// Replaces the query with the atom of `person`, and puts the caret after it.
+fn choose(editor: &mut Editor, query: &Query, person: &Person) -> bool {
+    let Some(index) =
+        editor.replace_range_with_atom(query.block, query.range.clone(), atom(person))
+    else {
+        return false;
+    };
+
+    editor.place_caret(Point { block_id: query.block, index }, false);
+    editor.refocus_at_selection();
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor::{BlockData, BlockRule, BlockType, Document, Point, Schema};
+    use editor::{
+        BlockData, BlockPlugin, BlockRule, BlockType, Document, EditorView, Point, Registry, Schema,
+    };
+    use freya::elements::paragraph::Paragraph;
+    use freya_testing::prelude::*;
 
     /// A kind the editor knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
@@ -317,15 +453,13 @@ mod tests {
     }
 
     #[test]
-    fn enter_picks_the_first_match() {
-        let plugin = Mention::new(vec![person("u_alice", "Alice"), person("u_bao", "Bảo")]);
+    fn choosing_replaces_the_query_and_moves_the_caret_after_the_atom() {
         let mut state = editor("hi @al");
         caret_at_end(&mut state, "hi @al");
+        let query = query(&state).expect("mention query");
 
-        let handled =
-            Plugin::on_key(&plugin, &mut state, &Key::Named(NamedKey::Enter), Modifiers::empty());
+        assert!(choose(&mut state, &query, &person("u_alice", "Alice")));
 
-        assert!(handled);
         let id = state.caret().block_id;
         assert_eq!(state.document().block(id).unwrap().text_plain(), "hi @Alice");
         assert_eq!(state.caret().index, GraphemeOffset::new(4));
@@ -350,5 +484,246 @@ mod tests {
         assert_eq!(atom.kind(), KIND);
         assert_eq!(atom.attrs().text(USER), Some("u_alice"));
         assert_eq!(atom.text(), "@Alice");
+    }
+
+    struct TextBlock;
+
+    impl Plugin for TextBlock {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
+            Some(self)
+        }
+    }
+
+    impl BlockPlugin for TextBlock {
+        fn kind(&self) -> BlockType {
+            TEXT
+        }
+    }
+
+    fn people() -> Vec<Person> {
+        vec![person("u_alice", "Alice"), person("u_bao", "Bảo")]
+    }
+
+    fn launch(editor: Editor) -> (TestingRunner, State<Editor>) {
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+
+        TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                rect().expanded().child(EditorView::new(editor, registry))
+            },
+            (500., 400.).into(),
+            move |runner| {
+                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(editor.clone()))
+            },
+            1.,
+        )
+    }
+
+    fn label_area(runner: &TestingRunner, text: &str) -> Option<Area> {
+        runner.find(|node, element| {
+            Label::try_downcast(element)
+                .filter(|label| label.text == text)
+                .map(|_| node.layout().area)
+        })
+    }
+
+    fn paragraph_area(runner: &TestingRunner) -> Area {
+        runner
+            .find(|node, element| Paragraph::try_downcast(element).map(|_| node.layout().area))
+            .expect("paragraph")
+    }
+
+    fn click_paragraph(runner: &mut TestingRunner) {
+        let area = paragraph_area(runner);
+        let x = (area.origin.x + area.size.width / 2.) as f64;
+        let y = (area.origin.y + area.size.height / 2.) as f64;
+        runner.click_cursor((x, y));
+        for _ in 0..3 {
+            runner.sync_and_update();
+        }
+    }
+
+    fn click_paragraph_end(runner: &mut TestingRunner) {
+        let area = paragraph_area(runner);
+        let x = (area.origin.x + area.size.width - 2.) as f64;
+        let y = (area.origin.y + area.size.height / 2.) as f64;
+        runner.click_cursor((x, y));
+        for _ in 0..3 {
+            runner.sync_and_update();
+        }
+    }
+
+    fn sync(runner: &mut TestingRunner) {
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+    }
+
+    #[test]
+    fn typing_at_opens_the_popup_at_the_caret() {
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, "")]),
+            registry.schema(TEXT),
+        );
+        let (mut runner, _) = launch(editor);
+        sync(&mut runner);
+        click_paragraph(&mut runner);
+
+        runner.write_text("@");
+        sync(&mut runner);
+
+        let paragraph = paragraph_area(&runner);
+        let item = label_area(&runner, "@Alice").expect("mention item");
+        assert!(item.origin.x < 100., "popup stayed centered: {item:?}");
+        assert!(item.origin.y > paragraph.origin.y + paragraph.size.height);
+    }
+
+    #[test]
+    fn the_popup_follows_the_at_and_stays_inside_the_window() {
+        let text = "a long line that pushes the mention near the right edge ";
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+        let mut editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, text)]),
+            registry.schema(TEXT),
+        );
+        let block = editor.caret().block_id;
+        editor.place_caret(
+            Point { block_id: block, index: GraphemeOffset::new(len_graphemes(text)) },
+            false,
+        );
+        let (mut runner, state) = launch(editor);
+        sync(&mut runner);
+        click_paragraph_end(&mut runner);
+
+        assert_eq!(
+            state.read().caret().index,
+            GraphemeOffset::new(len_graphemes(text)),
+            "click did not place the caret at the end",
+        );
+
+        runner.write_text("@");
+        sync(&mut runner);
+
+        let item = label_area(&runner, "@Alice").expect("mention item");
+        assert!(item.origin.x > 200., "popup did not follow the @: {item:?}");
+        assert!(item.origin.x + item.size.width <= 500., "popup left the window: {item:?}");
+        assert_eq!(state.read().caret().index, GraphemeOffset::new(len_graphemes(text) + 1),);
+    }
+
+    #[test]
+    fn the_popup_follows_the_at_when_the_editor_scrolls() {
+        let mut blocks = vec![BlockData::from_text(TEXT, "")];
+        blocks.extend((0..30).map(|index| BlockData::from_text(TEXT, &format!("line {index}"))));
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+        let editor = Editor::new(Document::from_blocks(blocks), registry.schema(TEXT));
+        let (mut runner, _) = launch(editor);
+        sync(&mut runner);
+        click_paragraph(&mut runner);
+
+        runner.write_text("@");
+        sync(&mut runner);
+        let before = label_area(&runner, "@Alice").expect("mention item");
+
+        runner.scroll((300., 250.), (0., -40.));
+        sync(&mut runner);
+        let after = label_area(&runner, "@Alice").expect("mention item");
+        assert!(after.origin.y < before.origin.y, "before={before:?} after={after:?}");
+    }
+
+    #[test]
+    fn moving_the_caret_into_an_existing_query_opens_the_popup() {
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+        let mut editor = Editor::new(
+            Document::from_blocks([
+                BlockData::from_text(TEXT, "hi @al"),
+                BlockData::from_text(TEXT, "other"),
+            ]),
+            registry.schema(TEXT),
+        );
+        let second = editor.document().blocks()[1].id();
+        editor.place_caret(Point { block_id: second, index: GraphemeOffset::ZERO }, false);
+        let (mut runner, _) = launch(editor);
+        sync(&mut runner);
+        click_paragraph_end(&mut runner);
+        sync(&mut runner);
+
+        assert!(label_area(&runner, "@Alice").is_some());
+    }
+
+    #[test]
+    fn arrow_keys_move_the_highlight_and_enter_chooses() {
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, "")]),
+            registry.schema(TEXT),
+        );
+        let (mut runner, state) = launch(editor);
+        sync(&mut runner);
+        click_paragraph(&mut runner);
+
+        runner.write_text("@");
+        sync(&mut runner);
+        assert!(label_area(&runner, "@Alice").is_some());
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        sync(&mut runner);
+        runner.press_key(Key::Named(NamedKey::Enter));
+        sync(&mut runner);
+
+        let block = state.read().document().blocks()[0].id();
+        assert_eq!(state.read().document().block(block).unwrap().text_plain(), "@Bảo");
+        assert!(label_area(&runner, "@Alice").is_none());
+    }
+
+    #[test]
+    fn clicking_a_person_chooses_it() {
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, "")]),
+            registry.schema(TEXT),
+        );
+        let (mut runner, state) = launch(editor);
+        sync(&mut runner);
+        click_paragraph(&mut runner);
+
+        runner.write_text("@");
+        sync(&mut runner);
+        let item = label_area(&runner, "@Bảo").expect("mention item");
+        let x = (item.origin.x + item.size.width / 2.) as f64;
+        let y = (item.origin.y + item.size.height / 2.) as f64;
+        runner.click_cursor((x, y));
+        sync(&mut runner);
+
+        let block = state.read().document().blocks()[0].id();
+        assert_eq!(state.read().document().block(block).unwrap().text_plain(), "@Bảo");
+        assert!(label_area(&runner, "@Alice").is_none());
+    }
+
+    #[test]
+    fn escape_closes_the_popup_until_the_query_changes() {
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, "")]),
+            registry.schema(TEXT),
+        );
+        let (mut runner, _) = launch(editor);
+        sync(&mut runner);
+        click_paragraph(&mut runner);
+
+        runner.write_text("@");
+        sync(&mut runner);
+        assert!(label_area(&runner, "@Alice").is_some());
+
+        runner.press_key(Key::Named(NamedKey::Escape));
+        sync(&mut runner);
+        assert!(label_area(&runner, "@Alice").is_none());
+
+        runner.write_text("a");
+        sync(&mut runner);
+        assert!(label_area(&runner, "@Alice").is_some());
     }
 }

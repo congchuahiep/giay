@@ -1,7 +1,7 @@
 //! Turning input into editor calls: pointers become offsets, keys become commands.
 
+mod context;
 mod keyboard;
-mod pointer;
 
-pub(crate) use keyboard::{CaretLayout, ClipboardHost, GoalColumn, KeyPlugin, handle_key};
-pub(crate) use pointer::hit_test;
+pub(crate) use context::{CaretLayout, ClipboardHost, KeyPlugin};
+pub(crate) use keyboard::handle_key;

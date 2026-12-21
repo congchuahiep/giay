@@ -9,5 +9,9 @@ publish = false
 # turn a visual line into a grapheme offset.
 freya = { workspace = true, features = ["engine"] }
 serde_json.workspace = true
+ui_behaviours = { path = "../ui_behaviours" }
 unicode-segmentation.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+freya-testing.workspace = true

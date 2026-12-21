@@ -3,22 +3,23 @@
 use freya::prelude::*;
 
 use crate::editing::Editor;
-use crate::plugin::Registry;
+use crate::plugin::{CaretSelection, Registry};
 
-/// The overlays the plugins draw, and the anchor they position themselves
-/// against.
+/// The overlays the plugins draw over the block list.
 ///
-/// The anchor is a zero-height strip at the bottom of the editor, so it gives
-/// the overlays a parent to position against without covering the blocks.
+/// The element is a zero-height strip at the bottom of the editor, so it gives
+/// the overlays a parent without covering the blocks. Each overlay positions
+/// itself with `Position::new_global`, against the geometry it is given.
 #[derive(PartialEq)]
 pub struct PluginOverlays {
     editor: State<Editor>,
     registry: Registry,
+    geometry: CaretSelection,
 }
 
 impl PluginOverlays {
-    pub fn new(editor: State<Editor>, registry: Registry) -> Self {
-        Self { editor, registry }
+    pub fn new(editor: State<Editor>, registry: Registry, geometry: CaretSelection) -> Self {
+        Self { editor, registry, geometry }
     }
 }
 
@@ -26,7 +27,9 @@ impl Component for PluginOverlays {
     fn render(&self) -> impl IntoElement {
         let theme = use_theme();
         let theme = theme.read();
-        let overlays = self.registry.overlays(self.editor, &theme);
+        let revision = self.geometry.revision();
+        let _revision = revision.read();
+        let overlays = self.registry.overlays(self.editor, &theme, &self.geometry);
 
         rect()
             .position(Position::new_absolute().bottom(0.))

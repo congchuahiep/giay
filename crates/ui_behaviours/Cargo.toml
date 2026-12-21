@@ -1,0 +1,10 @@
+[package]
+name = "ui_behaviours"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+freya.workspace = true
+
+[dev-dependencies]
+freya-testing.workspace = true

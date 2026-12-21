@@ -7,6 +7,7 @@
 
 mod editing;
 mod input;
+mod layout;
 mod model;
 mod plugin;
 mod view;
@@ -18,5 +19,7 @@ pub use model::{
     GraphemeOffset, Inline, InlineAtom, InlineText, Mark, Marks, Path, Schema, len_graphemes,
     slice_graphemes,
 };
-pub use plugin::{AtomPlugin, BlockParts, BlockPlugin, HtmlElement, Plugin, Registry};
+pub use plugin::{
+    AtomPlugin, BlockParts, BlockPlugin, CaretSelection, HtmlElement, Plugin, Registry,
+};
 pub use view::{EditorView, PluginOverlays};

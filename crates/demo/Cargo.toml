@@ -1,0 +1,17 @@
+[package]
+name = "demo"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+dev = ["devtools", "hotreload"]
+devtools = ["freya/devtools"]
+hotreload = ["freya/hotreload"]
+
+[dependencies]
+freya.workspace = true
+ui_behaviours = { path = "../ui_behaviours" }
+
+[dev-dependencies]
+freya-testing.workspace = true

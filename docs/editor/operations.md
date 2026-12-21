@@ -6,7 +6,7 @@ Every operation in the editor belongs to exactly one of the three layers below. 
 | --- | --- | --- | --- | --- |
 | Data | `model` (`Block`, `Document`) | data only | nothing; constructors create new data | `Block::text` |
 | Command | `editing` (`Editor`) | selection, preedit, schema | the document and session state | `Editor::insert_text_at_selection("x")` |
-| Routing | `input` (`keyboard.rs`) | keys, and layout when a key needs it | nothing; it only calls commands | `Key::named(Enter)` |
+| Routing | `input` (`keyboard.rs`) | keys, and the layout port when a key needs it | nothing; it only calls commands | `Key::named(Enter)` |
 
 ## 1. Data: no mutators
 
@@ -78,7 +78,9 @@ Example `delete_backward_at_selection`: it reads the selection; when the selecti
 
 ## 3. Routing
 
-Routing is only a mapping table, with no logic, and it lives in `input` because only that layer has both the key table and the layout:
+Routing is only a mapping table, with no layout logic, and it lives in
+`input`; paragraph geometry lives in `layout` and `input` asks it for caret
+targets:
 
 ```rust
 // input/keyboard.rs
@@ -98,11 +100,18 @@ pub(crate) fn handle_key(
 }
 ```
 
-`ClipboardHost` is the port that lets `input` call copy, cut and paste without knowing the real clipboard: `view` implements it with Freya's `Clipboard` and the `Registry`, tests use an empty host. That way `view` no longer matches on keys, and routing lives in one place.
+`ClipboardHost` is the port that lets `input` call copy, cut and paste
+without knowing the real clipboard: `view` implements it with Freya's
+`Clipboard` and the `Registry`, tests use an empty host. `CaretLayout` is the
+matching port for measured paragraph layout, so `input` can route vertical
+movement through `layout` without importing Freya paragraph types. That way
+`view` no longer matches on keys, and routing lives in one place.
 
 `input` does not call `.document()`: it only uses the read functions and commands of `Editor` (`block_text`, `block_len`, `next_block`, `previous_block`). The checker blocks `.document()` in this layer.
 
-`ArrowUp` and `ArrowDown` are two arms of the same match, not a separate path: they use `CaretLayout` to compute the line, every other key ignores it.
+`ArrowUp` and `ArrowDown` are two arms of the same match, not a separate
+path: they pass `CaretLayout` to `layout::caret::vertical_target`, every other
+key ignores it.
 
 `CaretLayout` is `Some` when the key comes from a block whose layout is measured; in tests or before layout finishes it is `None`, and the two vertical keys do nothing.
 
@@ -146,7 +155,7 @@ impl KeyPlugin for Registry {
 | A key specific to one block kind (Tab in a table, Enter in a code block) | that kind's `BlockPlugin::on_key`, in its crate under `crates/plugins` |
 | A new block kind (quote, code, table) | a crate under `crates/plugins`: a new `BlockType` plus its attrs keys, `BlockPlugin` (`render`, `rule`, `on_key`, `html`, `from_html`), `Plugin::block`, then register it in the app's `Registry` |
 | A new inline atom kind (mention, equation) | a crate under `crates/plugins`: a new `AtomType`, `AtomPlugin` (`render`), `Plugin::atom`, then register it in the app's `Registry` |
-| Behaviour and UI next to a plugin (menu on `@`, slash menu) | `Plugin::on_key` for the key, `Plugin::overlay` for the popup; the plugin draws and positions its own element |
+| Behaviour and UI next to a plugin (menu on `@`, slash menu) | `Plugin::on_key` for the key, `Plugin::overlay` for the popup; the overlay receives `&CaretSelection` for the caret rect and the plugin draws and positions its own element |
 | A new toolbar button | `crates/toolbar` |
 
 ## The same intent in two shapes

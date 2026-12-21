@@ -8,6 +8,7 @@ use crate::editing::Editor;
 use crate::input::KeyPlugin;
 use crate::model::{AtomType, Block, BlockType, InlineAtom, Schema};
 
+use super::caret_selection::CaretSelection;
 use super::core::{AtomPlugin, BlockPlugin, Plugin};
 
 /// The plugins the editor knows, in registration order.
@@ -27,8 +28,13 @@ impl Registry {
     }
 
     /// The elements the plugins draw over the block list.
-    pub fn overlays(&self, editor: State<Editor>, theme: &Theme) -> Vec<Element> {
-        self.0.iter().filter_map(|plugin| plugin.overlay(editor, theme)).collect()
+    pub fn overlays(
+        &self,
+        editor: State<Editor>,
+        theme: &Theme,
+        geometry: &CaretSelection,
+    ) -> Vec<Element> {
+        self.0.iter().filter_map(|plugin| plugin.overlay(editor, theme, geometry)).collect()
     }
 
     /// The element a block is drawn as, and the text alone for a kind no plugin

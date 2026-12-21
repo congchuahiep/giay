@@ -2,8 +2,8 @@
 // Source checks that rustc, clippy and rustfmt cannot express:
 //
 // 1. The layer direction inside the editor crate, bottom to top:
-//    `model`, `editing`, `input`, `plugin`, `view`. `view` goes through
-//    `Editor` instead of naming `Document`.
+//    `model`, `editing`, `layout`, `input`, `plugin`, `view`. `view` goes
+//    through `Editor` instead of naming `Document`.
 // 2. Every inherent `impl` holds one visibility group, in the order
 //    constructor, pub, pub(crate), pub(super), private, alphabetical inside.
 //
@@ -62,13 +62,14 @@ function withoutTests(text: string): string {
 }
 
 // 1. Layer direction.
-type Layer = "model" | "editing" | "input" | "plugin" | "view";
+type Layer = "model" | "editing" | "layout" | "input" | "plugin" | "view";
 
-const layerPattern = /(?:^|\/)editor\/src\/(model|editing|input|plugin|view)(?:\/|\.rs$)/;
+const layerPattern = /(?:^|\/)editor\/src\/(model|editing|layout|input|plugin|view)(?:\/|\.rs$)/;
 
 const forbidden: Record<Layer, string[]> = {
-  model: ["crate::editing", "crate::input", "crate::plugin", "crate::view"],
-  editing: ["crate::input", "crate::plugin", "crate::view"],
+  model: ["crate::editing", "crate::layout", "crate::input", "crate::plugin", "crate::view"],
+  editing: ["crate::layout", "crate::input", "crate::plugin", "crate::view"],
+  layout: ["crate::input", "crate::plugin", "crate::view"],
   input: ["crate::plugin", "crate::view"],
   plugin: ["crate::view"],
   view: [],
@@ -93,8 +94,8 @@ for (const file of files) {
     }
   }
 
-  if (layer === "input" && production.includes(".doc(")) {
-    problems.push(`${file.name}: input goes through Editor, never through Document`);
+  if ((layer === "input" || layer === "layout") && production.includes(".doc(")) {
+    problems.push(`${file.name}: ${layer} goes through \`Editor\`, never through \`Document\``);
   }
 }
 

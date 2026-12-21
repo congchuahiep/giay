@@ -560,9 +560,14 @@ impl Editor {
         self.block_kind_at_caret().is_some_and(|kind| self.schema.is_verbatim(kind))
     }
 
+    /// Whether `block` holds no editable text.
+    pub fn is_void(&self, block: BlockId) -> bool {
+        self.doc.block(block).is_some_and(|block| self.schema.is_void(block.kind()))
+    }
+
     /// Whether the block at the caret holds no editable text.
     pub fn is_void_at_caret(&self) -> bool {
-        self.block_kind_at_caret().is_some_and(|kind| self.schema.is_void(kind))
+        self.is_void(self.caret().block_id)
     }
 
     /// Returns the marks that cover the entire selection, for the toolbar to
