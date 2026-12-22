@@ -281,9 +281,6 @@ impl Component for BlockView {
             let signal = caret_reveal.clone();
             let clipboard = ViewClipboard { editor, plugins: plugins.clone() };
             move |event: Event<KeyboardEventData>| {
-                event.stop_propagation();
-                event.prevent_default();
-
                 let key = event.key.clone();
                 let modifiers = event.modifiers;
                 let mut editor = editor;
@@ -292,7 +289,7 @@ impl Component for BlockView {
                 let holder = holder.read();
                 let neighbour =
                     |block: BlockId| layouts.get(block).map(|layout| (layout.holder, layout.width));
-                {
+                let handled = {
                     let mut state = editor.write();
                     input::handle_key(
                         &mut state,
@@ -307,7 +304,11 @@ impl Component for BlockView {
                             plugin: Some(&plugins),
                         }),
                         &clipboard,
-                    );
+                    )
+                };
+                if handled {
+                    event.stop_propagation();
+                    event.prevent_default();
                 }
                 let focused = editor.peek().caret();
                 if focused != previous {

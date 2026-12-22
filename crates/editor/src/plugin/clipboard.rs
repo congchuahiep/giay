@@ -6,11 +6,21 @@ use serde_json::{Map, Value, json};
 
 use crate::editing::Editor;
 use crate::model::{
-    AttrValue, Block, BlockAttrs, BlockData, BlockId, BlockType, Inline, InlineText, Mark, Marks,
-    Schema,
+    AttrValue, Block, BlockAttrs, BlockData, BlockId, BlockType, Inline, InlineAtom, InlineText,
+    Mark, Marks, Schema,
 };
 
 use super::{HtmlElement, Registry};
+
+/// The document as the JSON envelope the clipboard writes.
+pub fn document_json(editor: &Editor) -> String {
+    blocks_to_json(editor.document().blocks())
+}
+
+/// The document as the pretty-printed JSON envelope the clipboard writes.
+pub fn document_json_pretty(editor: &Editor) -> String {
+    blocks_to_json_pretty(editor.document().blocks())
+}
 
 impl Registry {
     /// The selection as plain text and HTML, or `None` when it is empty.
@@ -21,8 +31,7 @@ impl Registry {
         }
 
         let plain = plain_of(&blocks);
-        let html =
-            self.html_of(&blocks).unwrap_or_else(|| format!("<p>{}</p>", escape_text(&plain)));
+        let html = self.html_of(&blocks);
         Some((plain, html))
     }
 
@@ -91,7 +100,7 @@ impl Registry {
     fn blocks_from_html(&self, html: &str, default_kind: BlockType) -> Option<Vec<BlockData>> {
         if let Some(json) = attribute(html, "data-wysiwyg") {
             let schema = self.schema(default_kind);
-            if let Some(blocks) = blocks_from_json(&json, &schema) {
+            if let Some(blocks) = blocks_from_json(&json, &schema, self) {
                 return Some(blocks);
             }
         }
@@ -111,11 +120,11 @@ impl Registry {
 
     /// The HTML of `blocks`: the envelope as an attribute, and the markup a
     /// reader sees as the body.
-    fn html_of(&self, blocks: &[Block]) -> Option<String> {
-        let json = blocks_to_json(blocks)?;
+    fn html_of(&self, blocks: &[Block]) -> String {
+        let json = blocks_to_json(blocks);
         let body = blocks.iter().map(|block| self.block_html(block)).collect::<String>();
 
-        Some(format!("<div data-wysiwyg=\"{}\">{body}</div>", escape_attribute(&json)))
+        format!("<div data-wysiwyg=\"{}\">{body}</div>", escape_attribute(&json))
     }
 
     /// The selection as a tree: the blocks the selection covers, with a block that
@@ -223,58 +232,68 @@ fn wrap_marks(text: &str, marks: Marks) -> String {
 }
 
 /// The blocks `blocks` holds, as one JSON envelope.
-fn blocks_to_json(blocks: &[Block]) -> Option<String> {
-    let blocks = blocks.iter().map(block_to_json).collect::<Option<Vec<_>>>()?;
-
-    Some(json!({ "v": 1, "blocks": blocks }).to_string())
+fn blocks_to_json(blocks: &[Block]) -> String {
+    envelope_to_json(blocks).to_string()
 }
 
-/// One block as an envelope object, or `None` when it holds an atom.
-fn block_to_json(block: &Block) -> Option<Value> {
-    let attrs = block
-        .attrs()
-        .entries()
-        .map(|(key, value)| (key.to_string(), attr_to_json(value)))
-        .collect::<Map<String, Value>>();
-    let content = block.inlines().iter().map(inline_to_json).collect::<Option<Vec<_>>>()?;
+/// The blocks `blocks` holds, as one pretty-printed JSON envelope.
+fn blocks_to_json_pretty(blocks: &[Block]) -> String {
+    let value = envelope_to_json(blocks);
+    serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())
+}
+
+/// The envelope value every JSON writer shares.
+fn envelope_to_json(blocks: &[Block]) -> Value {
+    let blocks = blocks.iter().map(block_to_json).collect::<Vec<_>>();
+
+    json!({ "v": 2, "blocks": blocks })
+}
+
+/// One block as an envelope object.
+fn block_to_json(block: &Block) -> Value {
+    let content = block.inlines().iter().map(inline_to_json).collect::<Vec<_>>();
     let mut object = Map::new();
     object.insert("id".to_string(), Value::String(block.id().get().to_string()));
     object.insert("kind".to_string(), Value::String(block.kind().name().to_string()));
-    object.insert("attrs".to_string(), Value::Object(attrs));
+    object.insert("attrs".to_string(), attrs_to_json(block.attrs()));
     object.insert("content".to_string(), Value::Array(content));
     if !block.children().is_empty() {
-        let children = block.children().iter().map(block_to_json).collect::<Option<Vec<_>>>()?;
+        let children = block.children().iter().map(block_to_json).collect::<Vec<_>>();
         object.insert("children".to_string(), Value::Array(children));
     }
 
-    Some(Value::Object(object))
+    Value::Object(object)
 }
 
 /// The blocks a JSON envelope holds, or `None` when the text is not one.
-fn blocks_from_json(text: &str, schema: &Schema) -> Option<Vec<BlockData>> {
+fn blocks_from_json(text: &str, schema: &Schema, registry: &Registry) -> Option<Vec<BlockData>> {
     let root: Value = serde_json::from_str(text).ok()?;
-    if root.get("v")?.as_u64()? != 1 {
+    if root.get("v")?.as_u64()? != 2 {
         return None;
     }
 
-    root.get("blocks")?.as_array()?.iter().map(|block| block_from_json(block, schema)).collect()
+    root.get("blocks")?
+        .as_array()?
+        .iter()
+        .map(|block| block_from_json(block, schema, registry))
+        .collect()
 }
 
 /// One block from an envelope object.
-fn block_from_json(value: &Value, schema: &Schema) -> Option<BlockData> {
+fn block_from_json(value: &Value, schema: &Schema, registry: &Registry) -> Option<BlockData> {
     let kind = schema.block_type(value.get("kind")?.as_str()?)?;
     let attrs = attrs_from_json(value.get("attrs")?)?;
     let inlines = value
         .get("content")?
         .as_array()?
         .iter()
-        .map(inline_from_json)
+        .map(|inline| inline_from_json(inline, registry))
         .collect::<Option<Vec<_>>>()?;
     let children = match value.get("children") {
         Some(children) => children
             .as_array()?
             .iter()
-            .map(|child| block_from_json(child, schema))
+            .map(|child| block_from_json(child, schema, registry))
             .collect::<Option<Vec<_>>>()?,
         None => Vec::new(),
     };
@@ -283,6 +302,16 @@ fn block_from_json(value: &Value, schema: &Schema) -> Option<BlockData> {
     data.children = children;
 
     Some(data)
+}
+
+/// The attributes of one block or atom as an object.
+fn attrs_to_json(attrs: &BlockAttrs) -> Value {
+    Value::Object(
+        attrs
+            .entries()
+            .map(|(key, value)| (key.to_string(), attr_to_json(value)))
+            .collect::<Map<String, Value>>(),
+    )
 }
 
 /// One attribute value in its native JSON shape.
@@ -309,23 +338,41 @@ fn attrs_from_json(value: &Value) -> Option<BlockAttrs> {
     Some(attrs)
 }
 
-/// One text run as an envelope object.
-fn inline_to_json(inline: &Inline) -> Option<Value> {
+/// One text run or atom as an envelope object.
+fn inline_to_json(inline: &Inline) -> Value {
     match inline {
-        Inline::Text(inline) => Some(json!({
+        Inline::Text(inline) => json!({
+            "type": "text",
             "text": inline.text,
             "marks": marks_to_json(inline.marks),
-        })),
-        Inline::Atom(_) => None,
+        }),
+        Inline::Atom(atom) => json!({
+            "type": "atom",
+            "kind": atom.kind().name(),
+            "attrs": attrs_to_json(atom.attrs()),
+            "text": atom.text(),
+        }),
     }
 }
 
-/// One text run from an envelope object.
-fn inline_from_json(value: &Value) -> Option<Inline> {
-    let text = value.get("text")?.as_str()?;
-    let marks = marks_from_json(value.get("marks")?)?;
+/// One text run or atom from an envelope object.
+fn inline_from_json(value: &Value, registry: &Registry) -> Option<Inline> {
+    match value.get("type")?.as_str()? {
+        "text" => {
+            let text = value.get("text")?.as_str()?;
+            let marks = marks_from_json(value.get("marks")?)?;
 
-    Some(Inline::Text(InlineText::new(text, marks)))
+            Some(Inline::Text(InlineText::new(text, marks)))
+        }
+        "atom" => {
+            let kind = registry.atom_type(value.get("kind")?.as_str()?)?;
+            let attrs = attrs_from_json(value.get("attrs")?)?;
+            let text = value.get("text")?.as_str()?;
+
+            Some(Inline::Atom(InlineAtom::new(kind, attrs, text)))
+        }
+        _ => None,
+    }
 }
 
 /// The marks of one run as an array of `{ "type": name }` objects.
@@ -674,8 +721,9 @@ fn decode_entities(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::editing::Point;
-    use crate::model::{BlockId, BlockRule, Document, GraphemeOffset};
-    use crate::plugin::{BlockPlugin, Plugin};
+    use crate::model::{AtomType, BlockId, BlockRule, Document, GraphemeOffset, InlineAtom};
+    use crate::plugin::{AtomPlugin, BlockPlugin, Plugin};
+    use freya::prelude::*;
 
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
@@ -721,8 +769,31 @@ mod tests {
         }
     }
 
+    /// A plugin that draws mention atoms.
+    struct Mention;
+
+    impl Plugin for Mention {
+        fn atom(&self) -> Option<&dyn AtomPlugin> {
+            Some(self)
+        }
+    }
+
+    impl AtomPlugin for Mention {
+        fn kind(&self) -> AtomType {
+            AtomType::new("mention")
+        }
+
+        fn render(&self, _atom: &InlineAtom, _theme: &Theme) -> Element {
+            unimplemented!()
+        }
+    }
+
     fn registry() -> Registry {
         Registry::new(vec![Box::new(Text), Box::new(Quote)])
+    }
+
+    fn atom_registry() -> Registry {
+        Registry::new(vec![Box::new(Text), Box::new(Quote), Box::new(Mention)])
     }
 
     fn make_editor(blocks: &[(BlockType, BlockAttrs, &str)]) -> Editor {
@@ -736,6 +807,118 @@ mod tests {
 
     fn texts(editor: &Editor) -> Vec<String> {
         editor.document().blocks().iter().map(Block::text_plain).collect()
+    }
+
+    #[test]
+    fn document_json_matches_the_clipboard_envelope() {
+        let mut editor = make_editor(&[(TEXT, BlockAttrs::from_number("level", 2), "Body")]);
+        let id = editor.document().blocks()[0].id();
+        editor.toggle_mark(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), Mark::Bold);
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
+
+        let json = document_json(&editor);
+        let value: Value = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(json, blocks_to_json(editor.document().blocks()));
+        assert_eq!(value["v"], 2);
+        assert_eq!(value["blocks"][0]["kind"], "text");
+        assert_eq!(value["blocks"][0]["attrs"]["level"], 2);
+        assert_eq!(value["blocks"][0]["content"][0]["type"], "text");
+        assert_eq!(value["blocks"][0]["content"][0]["text"], "Body");
+        assert_eq!(value["blocks"][0]["content"][0]["marks"][0]["type"], "bold");
+    }
+
+    #[test]
+    fn document_json_pretty_matches_the_compact_envelope() {
+        let mut editor = make_editor(&[(TEXT, BlockAttrs::from_number("level", 2), "Body")]);
+        let id = editor.document().blocks()[0].id();
+        editor.toggle_mark(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), Mark::Bold);
+
+        let pretty = document_json_pretty(&editor);
+        let pretty_value: Value = serde_json::from_str(&pretty).unwrap();
+        let compact_value: Value = serde_json::from_str(&document_json(&editor)).unwrap();
+
+        assert!(pretty.lines().count() > 1);
+        assert_eq!(pretty_value, compact_value);
+    }
+
+    #[test]
+    fn document_json_encodes_an_atom() {
+        let attrs = BlockAttrs::from_text("user", "u_alice")
+            .with_flag("pinned", true)
+            .with_number("rank", 3);
+        let atom = InlineAtom::new(AtomType::new("mention"), attrs, "@Alice");
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::new(TEXT, vec![Inline::Atom(atom)])]),
+            Schema::new(TEXT),
+        );
+
+        let json = document_json(&editor);
+        let value: Value = serde_json::from_str(&json).unwrap();
+        let inline = &value["blocks"][0]["content"][0];
+
+        assert_eq!(value["v"], 2);
+        assert_eq!(inline["type"], "atom");
+        assert_eq!(inline["kind"], "mention");
+        assert_eq!(inline["attrs"]["user"], "u_alice");
+        assert_eq!(inline["attrs"]["pinned"], true);
+        assert_eq!(inline["attrs"]["rank"], 3);
+        assert_eq!(inline["text"], "@Alice");
+    }
+
+    #[test]
+    fn a_json_envelope_round_trips_an_atom() {
+        let attrs = BlockAttrs::from_text("user", "u_alice")
+            .with_flag("pinned", true)
+            .with_number("rank", 3);
+        let atom = InlineAtom::new(AtomType::new("mention"), attrs, "@Alice");
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::new(TEXT, vec![Inline::Atom(atom)])]),
+            Schema::new(TEXT),
+        );
+        let json = document_json(&editor);
+
+        let blocks = blocks_from_json(&json, &Schema::new(TEXT), &atom_registry()).unwrap();
+        let Inline::Atom(atom) = &blocks[0].inlines[0] else { panic!() };
+
+        assert_eq!(atom.kind(), AtomType::new("mention"));
+        assert_eq!(atom.attrs().text("user"), Some("u_alice"));
+        assert_eq!(atom.attrs().flag("pinned"), Some(true));
+        assert_eq!(atom.attrs().number("rank"), Some(3));
+        assert_eq!(atom.text(), "@Alice");
+    }
+
+    #[test]
+    fn an_atom_unknown_to_the_registry_is_rejected() {
+        let atom = InlineAtom::new(AtomType::new("unknown"), BlockAttrs::default(), "@Ghost");
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::new(TEXT, vec![Inline::Atom(atom)])]),
+            Schema::new(TEXT),
+        );
+        let json = document_json(&editor);
+
+        assert_eq!(blocks_from_json(&json, &Schema::new(TEXT), &registry()), None);
+    }
+
+    #[test]
+    fn an_atom_survives_a_html_round_trip() {
+        let attrs = BlockAttrs::from_text("user", "u_alice");
+        let atom = InlineAtom::new(AtomType::new("mention"), attrs, "@Alice");
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::new(TEXT, vec![Inline::Atom(atom)])]),
+            Schema::new(TEXT),
+        );
+        let html = atom_registry().html_of(editor.document().blocks());
+        assert!(html.contains("data-wysiwyg"));
+
+        let mut pasted = make_editor(&[(TEXT, BlockAttrs::default(), "")]);
+        atom_registry().paste(&mut pasted, &html);
+
+        let Inline::Atom(atom) = &pasted.document().blocks()[0].inlines()[0] else { panic!() };
+        assert_eq!(atom.kind(), AtomType::new("mention"));
+        assert_eq!(atom.attrs().text("user"), Some("u_alice"));
+        assert_eq!(atom.text(), "@Alice");
     }
 
     #[test]
@@ -869,7 +1052,7 @@ mod tests {
         let mut quote = Block::with_text(BlockId::new(), QUOTE, "own");
         quote.children.push(Block::with_text(BlockId::new(), TEXT, "child"));
 
-        let html = registry().html_of(&[quote]).unwrap();
+        let html = registry().html_of(&[quote]);
 
         assert!(html.contains("<blockquote>own<p>child</p></blockquote>"));
     }
@@ -879,10 +1062,10 @@ mod tests {
         let mut quote = Block::with_text(BlockId::new(), QUOTE, "own");
         quote.children.push(Block::with_text(BlockId::new(), TEXT, "child"));
 
-        let json = blocks_to_json(&[quote]).unwrap();
+        let json = blocks_to_json(&[quote]);
         let mut schema = Schema::new(TEXT);
         schema.insert(QUOTE, BlockRule::default());
-        let blocks = blocks_from_json(&json, &schema).unwrap();
+        let blocks = blocks_from_json(&json, &schema, &registry()).unwrap();
 
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].kind, QUOTE);

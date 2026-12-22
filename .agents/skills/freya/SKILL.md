@@ -7,13 +7,13 @@ description: Apply Freya best practices when writing or reviewing Rust GUI compo
 
 ## Index
 
-* **General:** [Choose the cleanup scope](#choose-the-cleanup-scope), [Reuse existing Freya APIs](#reuse-existing-freya-apis)
-* **Components:** [Separate UI from logic](#separate-ui-from-logic), [Organize growing apps by feature](#organize-growing-apps-by-feature), [Use structs for reusable components](#use-structs-for-reusable-components), [Require values in component constructors](#require-values-in-component-constructors), [Keep component equality honest](#keep-component-equality-honest), [Expose intent in callbacks](#expose-intent-in-callbacks), [Keep builder chains declarative](#keep-builder-chains-declarative), [Pass plain text directly](#pass-plain-text-directly), [Let layout adapt](#let-layout-adapt)
-* **Events:** [Bind event handlers before the UI](#bind-event-handlers-before-the-ui), [Use pointer events for gestures](#use-pointer-events-for-gestures), [Use press for activation](#use-press-for-activation), [Share actions across input paths](#share-actions-across-input-paths), [Make custom controls accessible](#make-custom-controls-accessible), [Cancel the right event](#cancel-the-right-event)
-* **State:** [Call hooks in a stable order](#call-hooks-in-a-stable-order), [Name custom hooks](#name-custom-hooks), [Derive values instead of syncing state](#derive-values-instead-of-syncing-state), [Derive values without PartialEq](#derive-values-without-partialeq), [Keep side effects out of render](#keep-side-effects-out-of-render), [Give children only the state access they need](#give-children-only-the-state-access-they-need), [Share dependencies through context](#share-dependencies-through-context), [Scope shared state with Freya Radio](#scope-shared-state-with-freya-radio), [Model exclusive states with enums](#model-exclusive-states-with-enums), [Toggle boolean state](#toggle-boolean-state), [Bind inputs directly](#bind-inputs-directly), [Give unsaved drafts an owner](#give-unsaved-drafts-an-owner), [Let users type incomplete values](#let-users-type-incomplete-values)
-* **Styling:** [Use existing theme colors](#use-existing-theme-colors), [Bundle fonts the app depends on](#bundle-fonts-the-app-depends-on), [Use the OS theme preference](#use-the-os-theme-preference), [Preserve theme scales when switching palettes](#preserve-theme-scales-when-switching-palettes), [Create a custom app theme](#create-a-custom-app-theme), [Override individual theme fields](#override-individual-theme-fields), [Animate changes in state](#animate-changes-in-state)
-* **Performance:** [Key lists by item ID](#key-lists-by-item-id), [Virtualize large lists](#virtualize-large-lists), [Downsample images for display](#downsample-images-for-display), [Choose an image sampling filter](#choose-an-image-sampling-filter), [Tune asset cache retention](#tune-asset-cache-retention), [Rasterize complex SVGs in the background](#rasterize-complex-svgs-in-the-background), [Reuse compiled shader fills](#reuse-compiled-shader-fills), [Cache expensive calculations with use_memo](#cache-expensive-calculations-with-use_memo), [Subscribe where values are displayed](#subscribe-where-values-are-displayed), [Skip unchanged state writes](#skip-unchanged-state-writes), [Share remote data with Freya Query](#share-remote-data-with-freya-query), [Keep cached data visible during refresh](#keep-cached-data-visible-during-refresh)
-* **App:** [Load data outside render](#load-data-outside-render), [Show honest loading progress](#show-honest-loading-progress), [Spawn tasks from event handlers](#spawn-tasks-from-event-handlers), [Release state guards before awaiting](#release-state-guards-before-awaiting), [Build the Tokio runtime manually](#build-the-tokio-runtime-manually), [Use the router for page navigation](#use-the-router-for-page-navigation), [Organize routed pages and subpages](#organize-routed-pages-and-subpages), [Open external URLs through Freya](#open-external-urls-through-freya), [Translate complete messages](#translate-complete-messages), [Respect Android system bars and cutouts](#respect-android-system-bars-and-cutouts), [Test through the UI](#test-through-the-ui)
+- **General:** [Choose the cleanup scope](#choose-the-cleanup-scope), [Reuse existing Freya APIs](#reuse-existing-freya-apis)
+- **Components:** [Separate UI from logic](#separate-ui-from-logic), [Organize growing apps by feature](#organize-growing-apps-by-feature), [Use structs for reusable components](#use-structs-for-reusable-components), [Require values in component constructors](#require-values-in-component-constructors), [Keep component equality honest](#keep-component-equality-honest), [Expose intent in callbacks](#expose-intent-in-callbacks), [Keep builder chains declarative](#keep-builder-chains-declarative), [Pass plain text directly](#pass-plain-text-directly), [Let layout adapt](#let-layout-adapt)
+- **Events:** [Bind event handlers before the UI](#bind-event-handlers-before-the-ui), [Use pointer events for gestures](#use-pointer-events-for-gestures), [Use press for activation](#use-press-for-activation), [Share actions across input paths](#share-actions-across-input-paths), [Make custom controls accessible](#make-custom-controls-accessible), [Cancel the right event](#cancel-the-right-event)
+- **State:** [Call hooks in a stable order](#call-hooks-in-a-stable-order), [Name custom hooks](#name-custom-hooks), [Derive values instead of syncing state](#derive-values-instead-of-syncing-state), [Derive values without PartialEq](#derive-values-without-partialeq), [Keep side effects out of render](#keep-side-effects-out-of-render), [Give children only the state access they need](#give-children-only-the-state-access-they-need), [Share dependencies through context](#share-dependencies-through-context), [Scope shared state with Freya Radio](#scope-shared-state-with-freya-radio), [Model exclusive states with enums](#model-exclusive-states-with-enums), [Toggle boolean state](#toggle-boolean-state), [Bind inputs directly](#bind-inputs-directly), [Give unsaved drafts an owner](#give-unsaved-drafts-an-owner), [Let users type incomplete values](#let-users-type-incomplete-values)
+- **Styling:** [Use existing theme colors](#use-existing-theme-colors), [Bundle fonts the app depends on](#bundle-fonts-the-app-depends-on), [Use the OS theme preference](#use-the-os-theme-preference), [Preserve theme scales when switching palettes](#preserve-theme-scales-when-switching-palettes), [Create a custom app theme](#create-a-custom-app-theme), [Override individual theme fields](#override-individual-theme-fields), [Animate changes in state](#animate-changes-in-state)
+- **Performance:** [Key lists by item ID](#key-lists-by-item-id), [Virtualize large lists](#virtualize-large-lists), [Downsample images for display](#downsample-images-for-display), [Choose an image sampling filter](#choose-an-image-sampling-filter), [Tune asset cache retention](#tune-asset-cache-retention), [Rasterize complex SVGs in the background](#rasterize-complex-svgs-in-the-background), [Reuse compiled shader fills](#reuse-compiled-shader-fills), [Cache expensive calculations with use_memo](#cache-expensive-calculations-with-use_memo), [Subscribe where values are displayed](#subscribe-where-values-are-displayed), [Skip unchanged state writes](#skip-unchanged-state-writes), [Share remote data with Freya Query](#share-remote-data-with-freya-query), [Keep cached data visible during refresh](#keep-cached-data-visible-during-refresh)
+- **App:** [Load data outside render](#load-data-outside-render), [Show honest loading progress](#show-honest-loading-progress), [Spawn tasks from event handlers](#spawn-tasks-from-event-handlers), [Release state guards before awaiting](#release-state-guards-before-awaiting), [Build the Tokio runtime manually](#build-the-tokio-runtime-manually), [Use the router for page navigation](#use-the-router-for-page-navigation), [Organize routed pages and subpages](#organize-routed-pages-and-subpages), [Open external URLs through Freya](#open-external-urls-through-freya), [Translate complete messages](#translate-complete-messages), [Respect Android system bars and cutouts](#respect-android-system-bars-and-cutouts), [Test through the UI](#test-through-the-ui)
 
 ## Choose the cleanup scope
 
@@ -21,9 +21,9 @@ When asked to clean up existing code without a clear scope, ask:
 
 > How thorough should the cleanup be: Slightly, Medium, or Completely?
 
-* **Slightly:** Make the smallest useful changes in the requested code and avoid structural refactors
-* **Medium:** Focus on the fixes that matter most and skip cosmetic changes with little benefit
-* **Completely:** Review all Rust code in the app and go through this guide one practice at a time without skipping any applicable practice
+- **Slightly:** Make the smallest useful changes in the requested code and avoid structural refactors
+- **Medium:** Focus on the fixes that matter most and skip cosmetic changes with little benefit
+- **Completely:** Review all Rust code in the app and go through this guide one practice at a time without skipping any applicable practice
 
 If the user already specified the scope or asked for a specific fix or feature, proceed without asking
 
@@ -425,10 +425,10 @@ let on_save = move |_: Event<PointerEventData>| save_draft();
 rect().on_pointer_press(on_save).child(save_icon())
 ```
 
-* `.a11y_enabled(...)` reports enabled state but does not disable handlers
-* `.a11y_auto_focus(true)` requests focus on mount
-* `.a11y_member_of(group_id)` associates the node with a group
-* `.a11y_builder(...)` sets properties not covered by the other methods
+- `.a11y_enabled(...)` reports enabled state but does not disable handlers
+- `.a11y_auto_focus(true)` requests focus on mount
+- `.a11y_member_of(group_id)` associates the node with a group
+- `.a11y_builder(...)` sets properties not covered by the other methods
 
 ## Cancel the right event
 
@@ -1551,11 +1551,11 @@ rect().maybe_child((!is_loading).then(|| {
 
 Use the shortest task lifetime that matches who owns the work.
 
-| API | Lifetime | Example |
-| --- | --- | --- |
-| `spawn` | Cancelled when the owning component unmounts | Refresh data for the current screen |
-| `spawn_in_window` | Survives component unmount and is cancelled when the window closes | Save a window's draft after its editor is dismissed |
-| `spawn_global` | Survives window closure when the runtime provides a global task scope | Flush an app-wide queue using app-owned state |
+| API               | Lifetime                                                              | Example                                             |
+| ----------------- | --------------------------------------------------------------------- | --------------------------------------------------- |
+| `spawn`           | Cancelled when the owning component unmounts                          | Refresh data for the current screen                 |
+| `spawn_in_window` | Survives component unmount and is cancelled when the window closes    | Save a window's draft after its editor is dismissed |
+| `spawn_global`    | Survives window closure when the runtime provides a global task scope | Flush an app-wide queue using app-owned state       |
 
 Do not capture component-owned state in a window task that can outlive it, or window-owned state in a global task. A `State` handle being `Copy` does not extend the lifetime of its owner.
 

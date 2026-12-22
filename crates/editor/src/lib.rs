@@ -21,5 +21,6 @@ pub use model::{
 };
 pub use plugin::{
     AtomPlugin, BlockParts, BlockPlugin, CaretSelection, HtmlElement, Plugin, Registry,
+    document_json, document_json_pretty,
 };
 pub use view::{EditorView, PluginOverlays};

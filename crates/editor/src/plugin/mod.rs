@@ -7,5 +7,6 @@ mod core;
 mod registry;
 
 pub use caret_selection::CaretSelection;
+pub use clipboard::{document_json, document_json_pretty};
 pub use core::*;
 pub use registry::*;

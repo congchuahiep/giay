@@ -171,6 +171,8 @@ impl PartialEq for CaretReveal {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
     use crate::editing::Editor;
     use crate::model::{BlockData, BlockRule, BlockType, Document};
@@ -275,6 +277,46 @@ mod tests {
         for _ in 0..4 {
             runner.sync_and_update();
         }
+    }
+
+    #[test]
+    fn an_unhandled_key_reaches_a_window_global_listener() {
+        let registry = Registry::new(vec![Box::new(TextBlock)]);
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, "text")]),
+            registry.schema(TEXT),
+        );
+        let seen = Rc::new(Cell::new(false));
+        let listener = seen.clone();
+        let mut runner = TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                let listener = listener.clone();
+                rect()
+                    .expanded()
+                    .on_global_key_down(move |_: Event<KeyboardEventData>| listener.set(true))
+                    .child(EditorView::new(editor, registry))
+            },
+            (400., 300.).into(),
+            move |runner| {
+                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(editor.clone()));
+            },
+            1.,
+        )
+        .0;
+        runner.sync_and_update();
+        runner.sync_and_update();
+        let area = paragraph_area(&runner, "text").expect("paragraph");
+        click_area(&mut runner, area);
+
+        runner.press_key(Key::Named(NamedKey::F12));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+
+        assert!(seen.get());
     }
 
     #[test]

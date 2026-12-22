@@ -68,6 +68,13 @@ impl Registry {
 }
 
 impl Registry {
+    pub(super) fn atom_type(&self, name: &str) -> Option<AtomType> {
+        self.0.iter().find_map(|plugin| {
+            let atom = plugin.atom()?;
+            (atom.kind().name() == name).then_some(atom.kind())
+        })
+    }
+
     pub(super) fn block_plugin(&self, kind: BlockType) -> Option<&dyn BlockPlugin> {
         self.0.iter().find_map(|plugin| {
             let block = plugin.block_at()?;

@@ -9,6 +9,7 @@ use block_toc::Toc;
 use editor::{
     Block, BlockAttrs, BlockData, Document, Editor, EditorView, GraphemeOffset, Point, Registry,
 };
+use editor_devtool::{PerformancePlugin, PerformanceProbe, use_devtool_window};
 use freya::{
     prelude::*,
     winit::platform::windows::{BackdropType, WindowExtWindows},
@@ -18,9 +19,11 @@ use theme::use_window_theme;
 use toolbar::Toolbar;
 
 fn main() {
+    let performance = PerformanceProbe::new();
     launch(
-        LaunchConfig::new().with_window(
-            WindowConfig::new(|| {
+        LaunchConfig::new().with_plugin(PerformancePlugin::new(performance.clone())).with_window({
+            let performance = performance.clone();
+            WindowConfig::new(move || {
                 let registry = registry();
                 let mut editor =
                     Editor::new(sample_document(), registry.schema(block_paragraph::KIND));
@@ -28,7 +31,7 @@ fn main() {
                 sample_quote(&mut editor);
                 sample_callout(&mut editor);
 
-                App { editor, registry, key: DiffKey::None }
+                App { editor, registry, performance: performance.clone(), key: DiffKey::None }
             })
             .with_title("Giấy")
             .with_transparency(true)
@@ -36,8 +39,8 @@ fn main() {
             .with_window_handle(|window| {
                 window.set_system_backdrop(BackdropType::MainWindow);
             })
-            .with_size(900., 700.),
-        ),
+            .with_size(900., 700.)
+        }),
     )
 }
 
@@ -46,6 +49,7 @@ fn main() {
 struct App {
     editor: Editor,
     registry: Registry,
+    performance: PerformanceProbe,
     key: DiffKey,
 }
 
@@ -59,9 +63,10 @@ impl Component for App {
     fn render(&self) -> impl IntoElement {
         let theme = use_window_theme();
 
-        // The editing state is built once, when the window mounts; the toolbar
-        // and the block list share it.
-        let editor = use_state(|| self.editor.clone());
+        // The editing state is built once, when the window mounts; the toolbar,
+        // the block list and the devtool window share it.
+        let editor = use_hook(|| State::create_global(self.editor.clone()));
+        let devtool = use_devtool_window(editor, self.performance.clone());
         let theme = theme.read();
         let text_color = theme.color(ColorRole::TextPrimary);
 
@@ -70,6 +75,7 @@ impl Component for App {
             .max_height(Size::Fill)
             .background(Color::TRANSPARENT)
             .color(text_color)
+            .on_global_key_down(devtool.on_global_key_down())
             .padding(5.)
             .child(
                 rect()

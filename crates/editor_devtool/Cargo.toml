@@ -1,0 +1,16 @@
+[package]
+name = "editor_devtool"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+editor = { path = "../editor" }
+freya = { workspace = true, features = ["code-editor"] }
+freya-winit.workspace = true
+theme = { path = "../theme" }
+tree-sitter-json = "0.24"
+
+[dev-dependencies]
+freya-testing.workspace = true
+serde_json.workspace = true

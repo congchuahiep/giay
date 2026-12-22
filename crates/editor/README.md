@@ -1,8 +1,7 @@
 # editor
 
 A small block based WYSIWYG editor built with [Freya](https://docs.rs/freya).
-This crate is the library; the demo window lives in `crates/app`, the formatting
-toolbar in `crates/toolbar`, and one crate per plugin in `crates/plugins`.
+This crate is the library; block plugins live in `crates/plugins`.
 
 ```sh
 cargo run -p app
@@ -82,7 +81,6 @@ drawn as plain text. The default kind is the caller's choice, because
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+E` | toggles bold / italic / code over the selection |
 | `Ctrl+A` | selects the whole document |
 | `@` in a block | opens the mention list; picking one replaces the query with an atom |
-| Toolbar (`crates/toolbar`) | changes the block kind and toggles marks on the selected blocks |
 
 The theme follows the operating system preference, and the caret and selection
 colours come from the active theme so they stay visible on light and dark

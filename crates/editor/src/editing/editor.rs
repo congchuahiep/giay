@@ -27,14 +27,34 @@ use super::{Point, Selection};
 /// The document, the caret and the selection, edited as one unit.
 #[derive(Clone, PartialEq)]
 pub struct Editor {
+    /// The block tree being edited.
     pub(super) doc: Document,
+
+    /// The rules for each block kind the editor knows.
     pub(super) schema: Schema,
+
+    /// The anchor and focus of the selection; equal when it is a caret.
     selection: Selection,
+
+    /// The IME composition and the point where it started, when composing.
     preedit: Option<(Point, String)>,
+
+    /// Whether a pointer drag is updating the selection.
     dragging: bool,
+
+    /// The last block asked to take keyboard focus, with its request sequence.
     focus_request: Option<(BlockId, u64)>,
+
+    /// The last block asked to scroll into view, with its request sequence.
     scroll_request: Option<(BlockId, u64)>,
+
+    /// The sequence shared by focus and scroll requests.
     seq: u64,
+
+    /// Counts document mutations; caret, selection and request changes do not
+    /// touch it. Using to check if the document has changed since the last
+    /// focus or scroll request.
+    document_revision: u64,
 }
 
 impl Editor {
@@ -55,6 +75,7 @@ impl Editor {
             focus_request: None,
             scroll_request: None,
             seq: 0,
+            document_revision: 0,
         }
     }
 }
@@ -226,6 +247,7 @@ impl Editor {
         if self.doc.blocks().is_empty() {
             let id = BlockId::new();
             self.doc.blocks.push(Block::new(id, self.schema.default_kind()));
+            self.touch_document();
             return Some(Point { block_id: id, index: GraphemeOffset::ZERO });
         }
 
@@ -294,6 +316,15 @@ impl Editor {
     /// Returns the document being edited.
     pub fn document(&self) -> &Document {
         &self.doc
+    }
+
+    /// The counter that increments whenever the document is mutated.
+    ///
+    /// Mutable block access, structural rewrites and block insertion bump it.
+    /// Caret, selection, preedit, dragging, focus request and scroll request
+    /// changes leave it unchanged.
+    pub fn document_revision(&self) -> u64 {
+        self.document_revision
     }
 
     /// Returns whether the editor is currently dragging.
@@ -898,11 +929,14 @@ impl Editor {
             None
         }
 
-        find(&mut self.doc.blocks, block)
+        self.touch_document();
+        let found = find(&mut self.doc.blocks, block)?;
+        Some(found)
     }
 
     fn block_mut_at_path(&mut self, path: &Path) -> Option<&mut Block> {
         let (first, rest) = path.split_first()?;
+        self.touch_document();
         let mut block = self.doc.blocks.get_mut(*first)?;
         for index in rest {
             block = block.children.get_mut(*index)?;
@@ -978,13 +1012,15 @@ impl Editor {
         }
 
         self.doc.blocks = normalized;
+        self.touch_document();
     }
 
     fn siblings_mut_at_path(&mut self, path: &Path) -> Option<&mut Vec<Block>> {
-        match path.len() {
-            1 => Some(&mut self.doc.blocks),
-            _ => self.block_mut_at_path(&path.parent()?).map(|block| &mut block.children),
+        if path.len() == 1 {
+            self.touch_document();
+            return Some(&mut self.doc.blocks);
         }
+        self.block_mut_at_path(&path.parent()?).map(|block| &mut block.children)
     }
 
     /// Remove `id` block with its subtree, returning the block.
@@ -995,14 +1031,19 @@ impl Editor {
 
         Some(siblings.remove(index))
     }
+
+    /// Record that the document has been mutated.
+    fn touch_document(&mut self) {
+        self.document_revision = self.document_revision.wrapping_add(1);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{
-        ATOM_PLACEHOLDER, AtomType, Block, BlockRule, BlockType, Document, Inline, InlineText,
-        Schema,
+        ATOM_PLACEHOLDER, AtomType, Block, BlockAttrs, BlockRule, BlockType, Document, Inline,
+        InlineText, Schema,
     };
 
     /// A kind the core knows nothing about.
@@ -1187,6 +1228,32 @@ mod tests {
         assert_eq!(editor.document().blocks().len(), 1);
         assert_eq!(text_of(&editor, ids[0]), "oree");
         assert_eq!(editor.caret().index, GraphemeOffset::new(1));
+    }
+
+    #[test]
+    fn document_revision_changes_only_when_the_document_changes() {
+        let mut editor = editor(&[(TEXT, "one")]);
+        let initial = editor.document_revision();
+        let block = ids(&editor)[0];
+
+        editor.place_caret(Point { block_id: block, index: GraphemeOffset::new(1) }, false);
+        editor.select_all();
+        editor.set_preedit("a".to_string());
+        editor.set_dragging(true);
+        editor.scroll_to_block(block);
+        editor.refocus_at_selection();
+        assert_eq!(editor.document_revision(), initial);
+
+        editor.insert_text(block, GraphemeOffset::ZERO, "x");
+        let changed = editor.document_revision();
+        assert_ne!(changed, initial);
+
+        editor.toggle_mark(block, GraphemeOffset::ZERO..GraphemeOffset::new(1), Mark::Bold);
+        let changed_by_mark = editor.document_revision();
+        assert_ne!(changed_by_mark, changed);
+
+        editor.set_block_kind(block, TEXT, BlockAttrs::default());
+        assert_ne!(editor.document_revision(), changed_by_mark);
     }
 
     #[test]

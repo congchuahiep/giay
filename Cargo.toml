@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/demo", "crates/plugins/*", "crates/editor", "crates/icons", "crates/theme", "crates/toolbar", "crates/ui", "crates/ui_behaviours"]
+members = ["crates/app", "crates/demo", "crates/plugins/*", "crates/editor", "crates/editor_devtool", "crates/icons", "crates/theme", "crates/toolbar", "crates/ui", "crates/ui_behaviours"]
 default-members = ["crates/app"]
 
 [workspace.package]
@@ -10,6 +10,7 @@ edition = "2024"
 [workspace.dependencies]
 freya = { git = "https://github.com/freya-rs/freya", rev = "b80ba4f2d2f1983e8163a1930e274613a5ec9910" }
 freya-testing = { git = "https://github.com/freya-rs/freya", rev = "b80ba4f2d2f1983e8163a1930e274613a5ec9910" }
+freya-winit = { git = "https://github.com/freya-rs/freya", rev = "b80ba4f2d2f1983e8163a1930e274613a5ec9910", default-features = false }
 serde_json = "1"
 unicode-segmentation = "1"
 bytes = "1"
