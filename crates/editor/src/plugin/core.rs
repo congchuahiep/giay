@@ -12,8 +12,9 @@ use crate::model::{AtomType, Block, BlockData, BlockRule, BlockType, Inline, Inl
 use super::caret_selection::CaretSelection;
 
 /// The parts of a block a plugin draws from: the block, the state it belongs to,
-/// the theme, the paragraph the editor already built, and the elements the
-/// block's children are drawn as.
+/// the theme, the paragraph the editor already built, the elements the block's
+/// children are drawn as, and whether the block is selected as a whole or holds
+/// the selection focus on a void block.
 pub struct BlockParts<'a> {
     /// The block being drawn.
     pub block: &'a Block,
@@ -25,6 +26,14 @@ pub struct BlockParts<'a> {
     pub text: Paragraph,
     /// The elements the block's children are drawn as, in order.
     pub children: Vec<Element>,
+    /// The measured size of the block wrapper.
+    pub block_size: Size2D,
+    /// Whether the block is selected as a whole. Void plugins fill their drawn
+    /// surface while this is true; the editor draws a wrapper overlay over a
+    /// non-void block while this is true.
+    pub is_block_selected: bool,
+    /// Whether the editor selection focus is in this block.
+    pub is_selection_focused: bool,
 }
 
 /// One HTML element a paste reads, with the runs already carrying their marks.

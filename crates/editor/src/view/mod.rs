@@ -4,7 +4,9 @@
 mod block;
 mod editor;
 mod overlays;
+mod selection;
 mod span;
 
 pub use editor::EditorView;
 pub use overlays::PluginOverlays;
+pub use selection::block_selection_overlay;

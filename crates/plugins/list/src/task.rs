@@ -64,7 +64,9 @@ fn checkbox(block: &Block, state: State<Editor>, checked: bool) -> Element {
 
     let on_press = move |_: Event<PressEventData>| {
         let mut state = state;
-        state.write().set_block_attrs(id, attrs.clone());
+        let mut editor = state.write();
+        let mut tx = editor.transaction();
+        tx.set_block_attrs(id, attrs.clone());
     };
 
     Element::from(
@@ -137,8 +139,10 @@ mod tests {
         let mut editor = editor(&[(TASK, BlockAttrs::from_flag(CHECKED, true), "done")]);
         let id = editor.document().blocks()[0].id();
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, false);
-
-        editor.insert_newline_at_selection();
+        {
+            let mut tx = editor.transaction();
+            tx.insert_newline_at_selection();
+        }
 
         let blocks = editor.document().blocks();
         assert_eq!(blocks.len(), 2);
@@ -159,7 +163,10 @@ mod tests {
         let mut pasted = editor(&[(TASK, BlockAttrs::default(), "")]);
         let target = pasted.document().blocks()[0].id();
         pasted.place_caret(Point { block_id: target, index: GraphemeOffset::ZERO }, false);
-        registry.paste(&mut pasted, &html);
+        {
+            let mut tx = pasted.transaction();
+            registry.paste(&mut tx, &html);
+        }
 
         let block = &pasted.document().blocks()[0];
         assert_eq!(plain, "done");

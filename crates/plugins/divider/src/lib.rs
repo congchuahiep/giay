@@ -2,6 +2,7 @@
 
 use editor::{
     Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, HtmlElement, Plugin,
+    block_selection_overlay,
 };
 use freya::prelude::*;
 
@@ -44,7 +45,13 @@ impl BlockPlugin for Divider {
                         .height(Size::px(2.))
                         .background(line),
                 )
-                .child(parts.text.color(Color::TRANSPARENT)),
+                .child(parts.text.color(Color::TRANSPARENT))
+                .maybe_child(block_selection_overlay(
+                    parts.theme,
+                    parts.block_size,
+                    parts.is_block_selected,
+                    parts.is_selection_focused,
+                )),
         )
     }
 
@@ -55,12 +62,180 @@ impl BlockPlugin for Divider {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use super::*;
-    use editor::BlockId;
+    use editor::{
+        BlockData, BlockId, BlockPlugin, BlockType, Document, Editor, EditorView, GraphemeOffset,
+        Key, NamedKey, Plugin, Point, Registry,
+    };
+    use freya::components::Theme;
+    use freya::elements::paragraph::Paragraph;
+    use freya_testing::prelude::*;
+
+    /// The kind the editor falls back to.
+    const TEXT: BlockType = BlockType::new("text");
+
+    struct TextBlock;
+
+    impl Plugin for TextBlock {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
+            Some(self)
+        }
+    }
+
+    impl BlockPlugin for TextBlock {
+        fn kind(&self) -> BlockType {
+            TEXT
+        }
+    }
+
+    fn sync(runner: &mut TestingRunner) {
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+    }
+
+    fn paragraph_area(runner: &TestingRunner, text: &str) -> Option<Area> {
+        runner.find(|node, element| {
+            Paragraph::try_downcast(element)
+                .filter(|paragraph| {
+                    paragraph.spans.iter().map(|span| span.text.as_ref()).collect::<String>()
+                        == text
+                })
+                .map(|_| node.layout().area)
+        })
+    }
+
+    fn line_color(runner: &TestingRunner) -> Option<Color> {
+        runner.find(|node, element| {
+            Rect::try_downcast(element)
+                .filter(|_| node.layout().area.size.height == 2.)
+                .and_then(|rect| rect.style.background.as_color())
+        })
+    }
+
+    fn selection_fill_area(runner: &TestingRunner, color: Color) -> Option<Area> {
+        runner.find(|node, element| {
+            Rect::try_downcast(element)
+                .filter(|rect| rect.style.background.as_color() == Some(color))
+                .map(|_| node.layout().area)
+        })
+    }
+
+    fn focus_ring_area(runner: &TestingRunner, color: Color) -> Option<Area> {
+        runner.find(|node, element| {
+            Rect::try_downcast(element)
+                .filter(|rect| {
+                    rect.style
+                        .borders
+                        .iter()
+                        .any(|border| border.fill == color && border.width.top == 2.)
+                })
+                .map(|_| node.layout().area)
+        })
+    }
 
     #[test]
     fn a_divider_is_a_void_block() {
         assert!(Divider.rule().is_void);
+    }
+
+    #[test]
+    fn a_focused_divider_is_selected_as_a_block_and_keeps_its_caret_hidden() {
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Divider)]);
+        let editor = Editor::new(
+            Document::from_blocks([
+                BlockData::from_text(TEXT, "before"),
+                BlockData::new(KIND, Vec::new()),
+                BlockData::from_text(TEXT, "after"),
+            ]),
+            registry.schema(TEXT),
+        );
+        let divider_id = editor.document().blocks()[1].id();
+        let theme_handle = Rc::new(RefCell::new(None::<State<Theme>>));
+        let theme_state = theme_handle.clone();
+        let (mut runner, mut state) = TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                rect().expanded().child(EditorView::new(editor, registry))
+            },
+            (400., 300.).into(),
+            move |runner| {
+                runner.provide_root_context(|| {
+                    let state = State::create(light_theme());
+                    *theme_state.borrow_mut() = Some(state);
+                    state
+                });
+                runner.provide_root_context(|| State::create(editor.clone()))
+            },
+            1.,
+        );
+        sync(&mut runner);
+        let theme_state = *theme_handle.borrow().as_ref().unwrap();
+        let theme = theme_state.read();
+        let primary = theme.color(ColorRole::Primary);
+        let highlight = theme.color(ColorRole::TextHighlight);
+        let border = theme.color(ColorRole::Border);
+        drop(theme);
+        assert_eq!(line_color(&runner), Some(border));
+        assert!(selection_fill_area(&runner, highlight).is_none());
+        assert!(focus_ring_area(&runner, primary).is_none());
+
+        let divider_box = runner
+            .find(|node, element| {
+                Rect::try_downcast(element)
+                    .filter(|_| node.layout().area.size.height == 28.)
+                    .map(|_| node.layout().area)
+            })
+            .expect("divider box");
+        runner.click_cursor((
+            (divider_box.origin.x + divider_box.size.width / 2.) as f64,
+            (divider_box.origin.y + divider_box.size.height / 2.) as f64,
+        ));
+        sync(&mut runner);
+        assert_eq!(state.read().caret().block_id, divider_id);
+        assert!(selection_fill_area(&runner, highlight).is_none());
+        assert!(focus_ring_area(&runner, primary).is_some());
+
+        let before = paragraph_area(&runner, "before").expect("before paragraph");
+        runner.click_cursor((
+            (before.origin.x + before.size.width / 2.) as f64,
+            (before.origin.y + before.size.height / 2.) as f64,
+        ));
+        sync(&mut runner);
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        sync(&mut runner);
+
+        assert_eq!(state.read().caret().block_id, divider_id);
+        assert_eq!(line_color(&runner), Some(border));
+        assert!(selection_fill_area(&runner, highlight).is_none());
+        assert!(focus_ring_area(&runner, primary).is_some());
+        let cursor = runner.find(|_, element| {
+            Paragraph::try_downcast(element)
+                .filter(|paragraph| paragraph.spans.is_empty())
+                .map(|paragraph| paragraph.cursor_style_data.color)
+        });
+        assert_eq!(cursor, Some(Color::TRANSPARENT));
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        sync(&mut runner);
+        assert_ne!(state.read().caret().block_id, divider_id);
+        assert_eq!(line_color(&runner), Some(border));
+        assert!(selection_fill_area(&runner, highlight).is_none());
+        assert!(focus_ring_area(&runner, primary).is_none());
+
+        let after_id = state.read().document().blocks()[2].id();
+        {
+            let mut editor = state.write();
+            editor.place_caret(Point { block_id: divider_id, index: GraphemeOffset::ZERO }, false);
+            editor.place_caret(Point { block_id: after_id, index: GraphemeOffset::ZERO }, true);
+        }
+        sync(&mut runner);
+        assert!(selection_fill_area(&runner, highlight).is_some());
+        assert!(focus_ring_area(&runner, primary).is_none());
     }
 
     #[test]

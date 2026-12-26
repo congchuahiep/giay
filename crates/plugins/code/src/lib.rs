@@ -59,9 +59,13 @@ impl BlockPlugin for Code {
 
         match key {
             NamedKey::Enter if modifiers.contains(Modifiers::SHIFT) => {
-                editor.insert_newline_at_selection()
+                let mut tx = editor.transaction();
+                tx.insert_newline_at_selection();
             }
-            NamedKey::Enter => editor.insert_text_at_selection("\n"),
+            NamedKey::Enter => {
+                let mut tx = editor.transaction();
+                tx.insert_text_at_selection("\n");
+            }
             // TODO: A real `\t` would need the paragraph's text to differ from the
             // block's text, and the caret, the selection and hit-testing all use
             // the paragraph's offsets. Three ways to do it later:
@@ -70,7 +74,10 @@ impl BlockPlugin for Code {
             //    texts differ;
             // 3. an inline placeholder with the tab's width, whose byte offsets
             //    must match what `measured_cursor_rect` walks.
-            NamedKey::Tab => editor.insert_text_at_selection(INDENT),
+            NamedKey::Tab => {
+                let mut tx = editor.transaction();
+                tx.insert_text_at_selection(INDENT);
+            }
             _ => return false,
         }
 
@@ -92,9 +99,12 @@ impl BlockPlugin for Code {
                 MenuItem::new()
                     .selected(name == active)
                     .on_press(move |_: Event<PressEventData>| {
-                        let mut editor = state.write();
-                        editor.set_block_attrs(id, next.clone());
-                        editor.refocus_at_selection();
+                        let mut state = state.write();
+                        {
+                            let mut tx = state.transaction();
+                            tx.set_block_attrs(id, next.clone());
+                        }
+                        state.refocus_at_selection();
                     })
                     .child(name)
             }),
@@ -129,7 +139,7 @@ impl BlockPlugin for Code {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor::{Document, Schema};
+    use editor::{Document, Editor, Schema};
 
     fn editor() -> Editor {
         Editor::new(Document::new(KIND), Schema::new(BlockType::new("text")))
@@ -169,7 +179,10 @@ mod tests {
     #[test]
     fn shift_enter_splits_the_block_into_the_default_kind() {
         let mut editor = editor();
-        editor.insert_text_at_selection("hi");
+        {
+            let mut tx = editor.transaction();
+            tx.insert_text_at_selection("hi");
+        }
 
         let handled =
             BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Enter), Modifiers::SHIFT);

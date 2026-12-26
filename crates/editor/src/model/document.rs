@@ -132,13 +132,13 @@ impl Document {
     /// -------
     /// ```
     /// # use editor::{
-    /// #     BlockData, BlockRule, BlockType, Document, Editor, GraphemeOffset, Path, Point,
-    /// #     Schema,
+    /// #     BlockData, BlockRule, BlockType, ChildrenRule, Document, Editor, GraphemeOffset, Path,
+    /// #     Point, Schema,
     /// # };
     /// let text = BlockType::new("text");
     /// let quote = BlockType::new("quote");
     /// let mut schema = Schema::new(text);
-    /// schema.insert(quote, BlockRule { is_container: true, ..BlockRule::default() });
+    /// schema.insert(quote, BlockRule { children: ChildrenRule::Any, ..BlockRule::default() });
     /// let mut editor = Editor::new(
     ///     Document::from_blocks([
     ///         BlockData::from_text(quote, "q"),
@@ -152,7 +152,9 @@ impl Document {
     ///
     /// // Tab on the paragraph under the quote makes it the quote's child.
     /// editor.place_caret(Point { block_id: paragraph, index: GraphemeOffset::ZERO }, false);
-    /// editor.indent_at_selection();
+    /// let mut tx = editor.transaction();
+    /// tx.indent_at_selection();
+    /// drop(tx);
     ///
     /// assert_eq!(editor.document().path_of(paragraph), Some(Path::new([0, 0])));
     /// ```

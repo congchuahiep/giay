@@ -5,11 +5,27 @@ use std::collections::BTreeMap;
 
 use super::BlockType;
 
+/// How a block kind relates to child blocks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChildrenRule {
+    /// The kind holds no children.
+    #[default]
+    None,
+
+    /// The kind holds any number of children of any kind, and `Tab` can move
+    /// sibling blocks into it.
+    Any,
+
+    /// The kind always holds exactly one child of this kind, and that child
+    /// stays in its slot.
+    Single(BlockType),
+}
+
 /// What a block kind makes the editor do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockRule {
-    /// Whether a block of this kind holds other blocks inside it.
-    pub is_container: bool,
+    /// How a block of this kind relates to child blocks.
+    pub children: ChildrenRule,
 
     /// Whether pressing `Enter` key (making a new block) keeps the kind instead of starting the
     /// schema's default kind.
@@ -54,6 +70,11 @@ impl Schema {
         self.rules.keys().copied().find(|kind| kind.name() == name)
     }
 
+    /// The child rule of `kind`, defaulting to [`ChildrenRule::None`].
+    pub fn children_rule(&self, kind: BlockType) -> ChildrenRule {
+        self.rules.get(&kind).map(|rule| rule.children).unwrap_or_default()
+    }
+
     /// The kind a new block gets: the same kind for a continuation, otherwise
     /// the default kind.
     pub fn continuation(&self, kind: BlockType) -> BlockType {
@@ -75,10 +96,7 @@ impl Schema {
 
     /// Whether blocks of `kind` hold other blocks inside them.
     pub fn is_container(&self, kind: BlockType) -> bool {
-        match self.rules.get(&kind) {
-            Some(rule) => rule.is_container,
-            None => false,
-        }
+        matches!(self.children_rule(kind), ChildrenRule::Any | ChildrenRule::Single(_))
     }
 
     /// Whether blocks of `kind` store their text as written.
@@ -119,7 +137,7 @@ mod tests {
     #[test]
     fn a_container_rule_lets_a_kind_hold_children() {
         let mut schema = Schema::new(TEXT);
-        schema.insert(list(), BlockRule { is_container: true, ..BlockRule::default() });
+        schema.insert(list(), BlockRule { children: ChildrenRule::Any, ..BlockRule::default() });
 
         assert!(schema.is_container(list()));
         assert!(!schema.is_container(TEXT));
@@ -138,5 +156,20 @@ mod tests {
         let schema = Schema::new(BlockType::new("text"));
 
         assert_eq!(schema.continuation(list()), BlockType::new("text"));
+    }
+
+    #[test]
+    fn a_single_child_rule_holds_one_child_of_a_fixed_kind() {
+        let caption = BlockType::new("caption");
+        let figure = BlockType::new("figure");
+        let mut schema = Schema::new(TEXT);
+        schema.insert(
+            figure,
+            BlockRule { children: ChildrenRule::Single(caption), ..BlockRule::default() },
+        );
+
+        assert_eq!(schema.children_rule(figure), ChildrenRule::Single(caption));
+        assert!(schema.is_container(figure));
+        assert_eq!(schema.children_rule(TEXT), ChildrenRule::None);
     }
 }

@@ -3,8 +3,8 @@
 mod picker;
 
 use editor::{
-    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, HtmlElement,
-    Plugin,
+    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, ChildrenRule,
+    HtmlElement, Plugin,
 };
 use freya::prelude::*;
 
@@ -116,7 +116,7 @@ impl BlockPlugin for Callout {
     }
 
     fn rule(&self) -> BlockRule {
-        BlockRule { is_container: true, ..BlockRule::default() }
+        BlockRule { children: ChildrenRule::Any, ..BlockRule::default() }
     }
 }
 
@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_callout_holds_blocks_inside_it() {
-        assert!(Callout.rule().is_container);
+        assert_eq!(Callout.rule().children, ChildrenRule::Any);
     }
 
     #[test]
@@ -233,10 +233,13 @@ mod tests {
         let registry = Registry::new(vec![Box::new(Callout)]);
         let mut editor = editor(&[(TEXT, BlockAttrs::default(), "")]);
 
-        registry.paste(
-            &mut editor,
-            "<aside data-icon=\"⚠️\" data-color=\"red\">note<p>child</p></aside>",
-        );
+        {
+            let mut tx = editor.transaction();
+            registry.paste(
+                &mut tx,
+                "<aside data-icon=\"⚠️\" data-color=\"red\">note<p>child</p></aside>",
+            );
+        }
 
         let block = &editor.document().blocks()[0];
         assert_eq!(block.kind(), KIND);
@@ -253,7 +256,10 @@ mod tests {
         let callout = source.document().blocks()[0].id();
         let child = source.document().blocks()[1].id();
         source.place_caret(Point { block_id: child, index: GraphemeOffset::ZERO }, false);
-        source.indent_at_selection();
+        {
+            let mut tx = source.transaction();
+            tx.indent_at_selection();
+        }
         source.place_caret(Point { block_id: callout, index: GraphemeOffset::ZERO }, false);
         source.place_caret(Point { block_id: child, index: GraphemeOffset::new(5) }, true);
 
@@ -263,7 +269,10 @@ mod tests {
         let mut pasted = editor(&[(TEXT, BlockAttrs::default(), "")]);
         let target = pasted.document().blocks()[0].id();
         pasted.place_caret(Point { block_id: target, index: GraphemeOffset::ZERO }, false);
-        registry.paste(&mut pasted, &html);
+        {
+            let mut tx = pasted.transaction();
+            registry.paste(&mut tx, &html);
+        }
 
         let block = &pasted.document().blocks()[0];
         assert_eq!(block.kind(), KIND);

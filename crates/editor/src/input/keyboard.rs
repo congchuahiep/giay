@@ -28,20 +28,36 @@ pub(crate) fn handle_key(
     let is_ctrl = modifiers.contains(Modifiers::CONTROL) || modifiers.contains(Modifiers::META);
 
     match key {
-        Key::Named(NamedKey::Enter) if !is_shift => editor.insert_newline_at_selection(),
+        Key::Named(NamedKey::Enter) if !is_shift => {
+            let mut tx = editor.transaction();
+            tx.insert_newline_at_selection();
+        }
 
-        Key::Named(NamedKey::Tab) if is_shift => editor.outdent_at_selection(),
+        Key::Named(NamedKey::Tab) if is_shift => {
+            let mut tx = editor.transaction();
+            tx.outdent_at_selection();
+        }
 
-        Key::Named(NamedKey::Tab) => editor.indent_at_selection(),
+        Key::Named(NamedKey::Tab) => {
+            let mut tx = editor.transaction();
+            tx.indent_at_selection();
+        }
 
-        Key::Named(NamedKey::Backspace) => editor.delete_backward_at_selection(),
+        Key::Named(NamedKey::Backspace) => {
+            let mut tx = editor.transaction();
+            tx.delete_backward_at_selection();
+        }
 
-        Key::Named(NamedKey::Delete) => editor.delete_forward_at_selection(),
+        Key::Named(NamedKey::Delete) => {
+            let mut tx = editor.transaction();
+            tx.delete_forward_at_selection();
+        }
 
         Key::Named(
             key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End),
         ) => {
-            if let Some(point) = horizontal_target(editor, key, is_ctrl) {
+            let neighbour = layout.as_ref().map(|layout| layout.neighbour);
+            if let Some(point) = horizontal_target(editor, key, is_ctrl, neighbour, is_shift) {
                 editor.place_caret(point, is_shift);
             }
             if let Some(layout) = &layout {
@@ -73,16 +89,31 @@ pub(crate) fn handle_key(
 
         Key::Character(character) if is_ctrl => match character.to_ascii_lowercase().as_str() {
             "a" => editor.select_all(),
-            "b" => editor.toggle_mark_at_selection(Mark::Bold),
+            "b" => {
+                let mut tx = editor.transaction();
+                tx.toggle_mark_at_selection(Mark::Bold);
+            }
             "c" => clipboard.copy(editor),
-            "e" => editor.toggle_mark_at_selection(Mark::Code),
-            "i" => editor.toggle_mark_at_selection(Mark::Italic),
+            "e" => {
+                let mut tx = editor.transaction();
+                tx.toggle_mark_at_selection(Mark::Code);
+            }
+            "i" => {
+                let mut tx = editor.transaction();
+                tx.toggle_mark_at_selection(Mark::Italic);
+            }
             "v" => clipboard.paste(),
-            "x" => clipboard.cut(editor),
+            "x" => {
+                let mut tx = editor.transaction();
+                clipboard.cut(&mut tx);
+            }
             _ => return false,
         },
 
-        Key::Character(character) => editor.insert_text_at_selection(character),
+        Key::Character(character) => {
+            let mut tx = editor.transaction();
+            tx.insert_text_at_selection(character);
+        }
 
         _ => return false,
     }
@@ -93,10 +124,12 @@ pub(crate) fn handle_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editing::Point;
+    use crate::editing::{Editor, Point, Transaction};
     use crate::input::{ClipboardHost, KeyPlugin};
     use crate::layout::GoalColumn;
-    use crate::model::{Block, BlockData, BlockId, BlockType, Document, GraphemeOffset, Schema};
+    use crate::model::{
+        Block, BlockData, BlockId, BlockRule, BlockType, Document, GraphemeOffset, Schema,
+    };
 
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
@@ -119,7 +152,7 @@ mod tests {
 
     impl ClipboardHost for NoClipboard {
         fn copy(&self, _editor: &Editor) {}
-        fn cut(&self, _editor: &mut Editor) {}
+        fn cut(&self, _tx: &mut Transaction<'_>) {}
         fn paste(&self) {}
     }
 
@@ -248,5 +281,108 @@ mod tests {
         press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::empty());
 
         assert_eq!(editor.focus_request().map(|(block, _)| block), Some(ids[1]));
+    }
+
+    #[test]
+    fn shift_left_across_blocks_selects_the_previous_grapheme_without_a_boundary_stop() {
+        let mut editor = editor(&[(TEXT, "Xin chào"), (TEXT, "bạn")]);
+        let ids = ids(&editor);
+        let first = ids[0];
+        let second = ids[1];
+        editor.place_caret(Point { block_id: second, index: GraphemeOffset::new(1) }, false);
+
+        press(&mut editor, Key::Named(NamedKey::ArrowLeft), Modifiers::SHIFT);
+        assert_eq!(editor.caret(), Point { block_id: second, index: GraphemeOffset::ZERO });
+        assert_eq!(
+            editor.selection_range_in(second),
+            Some(GraphemeOffset::ZERO..GraphemeOffset::new(1))
+        );
+
+        press(&mut editor, Key::Named(NamedKey::ArrowLeft), Modifiers::SHIFT);
+        assert_eq!(editor.caret(), Point { block_id: first, index: GraphemeOffset::new(7) });
+        assert_eq!(
+            editor.selection_range_in(first),
+            Some(GraphemeOffset::new(7)..GraphemeOffset::new(8))
+        );
+        assert_eq!(
+            editor.selection_range_in(second),
+            Some(GraphemeOffset::ZERO..GraphemeOffset::new(1))
+        );
+
+        press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT);
+        assert_eq!(editor.caret(), Point { block_id: first, index: GraphemeOffset::new(8) });
+        assert_eq!(editor.selection_range_in(first), None);
+        assert_eq!(
+            editor.selection_range_in(second),
+            Some(GraphemeOffset::ZERO..GraphemeOffset::new(1))
+        );
+
+        press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT);
+        assert_eq!(editor.caret(), Point { block_id: second, index: GraphemeOffset::new(1) });
+        assert_eq!(editor.selection_range_in(first), None);
+        assert_eq!(editor.selection_range_in(second), None);
+    }
+
+    #[test]
+    fn shift_right_from_the_end_of_a_block_selects_the_first_grapheme_of_the_next_block() {
+        let mut editor = editor(&[(TEXT, "Xin chào"), (TEXT, "bạn")]);
+        let ids = ids(&editor);
+        let first = ids[0];
+        let second = ids[1];
+        editor.place_caret(Point { block_id: first, index: GraphemeOffset::new(8) }, false);
+
+        press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT);
+
+        assert_eq!(editor.caret(), Point { block_id: second, index: GraphemeOffset::new(1) });
+        assert_eq!(editor.selection_range_in(first), None);
+        assert_eq!(
+            editor.selection_range_in(second),
+            Some(GraphemeOffset::ZERO..GraphemeOffset::new(1))
+        );
+    }
+
+    #[test]
+    fn shift_arrows_skip_empty_text_blocks_when_extending_the_selection() {
+        let mut editor = editor(&[(TEXT, "one"), (TEXT, ""), (TEXT, "two")]);
+        let ids = ids(&editor);
+        let first = ids[0];
+        let last = ids[2];
+        editor.place_caret(Point { block_id: last, index: GraphemeOffset::ZERO }, false);
+
+        press(&mut editor, Key::Named(NamedKey::ArrowLeft), Modifiers::SHIFT);
+
+        assert_eq!(editor.caret(), Point { block_id: first, index: GraphemeOffset::new(2) });
+        assert_eq!(
+            editor.selection_range_in(first),
+            Some(GraphemeOffset::new(2)..GraphemeOffset::new(3))
+        );
+    }
+
+    #[test]
+    fn shift_right_from_a_selected_void_block_collapses_onto_the_anchor() {
+        const VOID: BlockType = BlockType::new("void_for_selection");
+        let mut schema = Schema::new(TEXT);
+        schema.insert(VOID, BlockRule { is_void: true, ..BlockRule::default() });
+        let mut editor = Editor::new(
+            Document::from_blocks([
+                BlockData::from_text(TEXT, "one"),
+                BlockData::new(VOID, Vec::new()),
+                BlockData::from_text(TEXT, "two"),
+            ]),
+            schema,
+        );
+        let ids = ids(&editor);
+        let void = ids[1];
+        let last = ids[2];
+        editor.place_caret(Point { block_id: last, index: GraphemeOffset::ZERO }, false);
+
+        press(&mut editor, Key::Named(NamedKey::ArrowLeft), Modifiers::SHIFT);
+        assert_eq!(editor.caret(), Point { block_id: void, index: GraphemeOffset::ZERO });
+        assert!(editor.is_block_selected(void));
+
+        press(&mut editor, Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT);
+        assert_eq!(editor.caret(), Point { block_id: last, index: GraphemeOffset::ZERO });
+        assert!(!editor.is_block_selected(void));
+        assert_eq!(editor.selection_range_in(last), None);
     }
 }

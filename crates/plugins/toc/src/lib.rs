@@ -3,7 +3,7 @@
 use block_heading::{KIND as HEADING, LEVEL};
 use editor::{
     Block, BlockData, BlockId, BlockParts, BlockPlugin, BlockRule, BlockType, Document, Editor,
-    GraphemeOffset, HtmlElement, Inline, Marks, Plugin, Point,
+    GraphemeOffset, HtmlElement, Inline, Marks, Plugin, Point, block_selection_overlay,
 };
 use freya::prelude::*;
 
@@ -43,14 +43,28 @@ impl BlockPlugin for Toc {
     }
 
     fn render(&self, parts: BlockParts<'_>) -> Element {
-        let BlockParts { state, text, .. } = parts;
+        let BlockParts {
+            state,
+            text,
+            theme,
+            block_size,
+            is_block_selected,
+            is_selection_focused,
+            ..
+        } = parts;
 
         Element::from(
             rect()
                 .width(Size::fill())
                 .vertical()
                 .child(text.height(Size::px(0.)).color(Color::TRANSPARENT))
-                .child(TocView::new(state)),
+                .child(TocView::new(state))
+                .maybe_child(block_selection_overlay(
+                    theme,
+                    block_size,
+                    is_block_selected,
+                    is_selection_focused,
+                )),
         )
     }
 
@@ -131,7 +145,9 @@ impl Component for TocView {
                             .width(Size::fill())
                             .font_size(ENTRY_FONT_SIZE)
                             .color(text_color)
-                            .spans_iter(entry_spans(&entry.inlines, code_color).into_iter()),
+                            .spans_iter(
+                                entry_spans(&entry.inlines, text_color, code_color).into_iter(),
+                            ),
                     )
             }))
             .maybe_child(
@@ -171,11 +187,11 @@ fn headings(document: &Document) -> Vec<HeadingEntry> {
 }
 
 /// The spans that draw one heading entry, keeping its inline marks.
-fn entry_spans(inlines: &[Inline], code_color: Color) -> Vec<Span<'static>> {
+fn entry_spans(inlines: &[Inline], text_color: Color, code_color: Color) -> Vec<Span<'static>> {
     inlines
         .iter()
         .map(|inline| match inline {
-            Inline::Text(text) => styled_span(&text.text, text.marks, code_color),
+            Inline::Text(text) => styled_span(&text.text, text.marks, text_color, code_color),
             Inline::Atom(atom) => {
                 Span::new(atom.text().to_string()).text_decoration(TextDecoration::Underline)
             }
@@ -184,22 +200,24 @@ fn entry_spans(inlines: &[Inline], code_color: Color) -> Vec<Span<'static>> {
 }
 
 /// One run of text with its marks applied.
-fn styled_span(text: &str, marks: Marks, code_color: Color) -> Span<'static> {
-    let mut span = Span::new(text.to_string()).text_decoration(TextDecoration::Underline);
+fn styled_span(text: &str, marks: Marks, text_color: Color, code_color: Color) -> Span<'static> {
+    let mut span = Span::new(text.to_string())
+        .text_decoration(TextDecoration::Underline)
+        .color(if marks.code { code_color } else { text_color });
     if marks.bold {
         span = span.font_weight(FontWeight::BOLD);
     }
     if marks.italic {
         span = span.font_slant(FontSlant::Italic);
     }
-    if marks.code {
-        span = span.color(code_color);
-    }
     span
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use super::*;
     use block_heading::Heading;
     use editor::{BlockRule, EditorView, GraphemeOffset, Point, Registry, Schema};
@@ -261,14 +279,20 @@ mod tests {
     fn a_nested_heading_is_listed_in_document_order() {
         let mut schema = Schema::new(TEXT);
         schema.insert(HEADING, Heading.rule());
-        schema.insert(CONTAINER, BlockRule { is_container: true, ..BlockRule::default() });
+        schema.insert(
+            CONTAINER,
+            BlockRule { children: editor::ChildrenRule::Any, ..BlockRule::default() },
+        );
         let mut editor = Editor::new(
             Document::from_blocks([BlockData::new(CONTAINER, Vec::new()), heading(2, "Nested")]),
             schema,
         );
         let nested = editor.document().blocks()[1].id();
         editor.place_caret(Point { block_id: nested, index: GraphemeOffset::ZERO }, false);
-        editor.indent_at_selection();
+        {
+            let mut tx = editor.transaction();
+            tx.indent_at_selection();
+        }
 
         let entries = headings(editor.document());
 
@@ -326,7 +350,10 @@ mod tests {
             Document::from_blocks([BlockData::from_text(TEXT, "text")]),
             registry.schema(TEXT),
         );
-        registry.paste(&mut pasted, "<nav data-plugin-toc=\"\"></nav>");
+        {
+            let mut tx = pasted.transaction();
+            registry.paste(&mut tx, "<nav data-plugin-toc=\"\"></nav>");
+        }
         assert!(pasted.document().blocks().iter().any(|block| block.kind() == KIND));
     }
 
@@ -338,6 +365,7 @@ mod tests {
                 Marks::default().with(editor::Mark::Strikethrough, true),
             ))],
             Color::WHITE,
+            Color::BLACK,
         );
 
         assert_eq!(spans.len(), 1);
@@ -377,6 +405,44 @@ mod tests {
         sync(runner);
     }
 
+    fn paragraph_colors(runner: &TestingRunner, text: &str) -> Vec<Option<Color>> {
+        runner.find_many(|_, element| {
+            Paragraph::try_downcast(element)
+                .filter(|paragraph| {
+                    paragraph.spans.iter().map(|span| span.text.as_ref()).collect::<String>()
+                        == text
+                })
+                .map(|paragraph| {
+                    paragraph
+                        .spans
+                        .first()
+                        .and_then(|span| span.text_style_data.color.as_ref())
+                        .and_then(Fill::as_color)
+                })
+        })
+    }
+
+    fn selection_fill_area(runner: &TestingRunner, color: Color) -> Option<Area> {
+        runner.find(|node, element| {
+            Rect::try_downcast(element)
+                .filter(|rect| rect.style.background.as_color() == Some(color))
+                .map(|_| node.layout().area)
+        })
+    }
+
+    fn focus_ring_area(runner: &TestingRunner, color: Color) -> Option<Area> {
+        runner.find(|node, element| {
+            Rect::try_downcast(element)
+                .filter(|rect| {
+                    rect.style
+                        .borders
+                        .iter()
+                        .any(|border| border.fill == color && border.width.top == 2.)
+                })
+                .map(|_| node.layout().area)
+        })
+    }
+
     #[test]
     fn the_toc_renders_headings_and_updates_when_the_document_changes() {
         let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Heading), Box::new(Toc)]);
@@ -404,8 +470,12 @@ mod tests {
 
         let heading_id = state.read().document().blocks()[1].id();
         let len = state.read().block_len(heading_id).unwrap();
-        state.write().place_caret(Point { block_id: heading_id, index: len }, false);
-        state.write().insert_text_at_selection("!");
+        {
+            let mut editor = state.write();
+            editor.place_caret(Point { block_id: heading_id, index: len }, false);
+            let mut tx = editor.transaction();
+            tx.insert_text_at_selection("!");
+        }
         sync(&mut runner);
 
         assert_eq!(paragraph_count(&runner, "Title!"), 2);
@@ -424,7 +494,9 @@ mod tests {
             registry.schema(TEXT),
         );
         let toc_id = editor.document().blocks()[1].id();
-        let (mut runner, state) = TestingRunner::new(
+        let theme_handle = Rc::new(RefCell::new(None::<State<Theme>>));
+        let theme_state = theme_handle.clone();
+        let (mut runner, mut state) = TestingRunner::new(
             move || {
                 let editor = use_consume::<State<Editor>>();
                 let registry = registry.clone();
@@ -432,21 +504,47 @@ mod tests {
             },
             (400., 300.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| {
+                    let state = State::create(light_theme());
+                    *theme_state.borrow_mut() = Some(state);
+                    state
+                });
                 runner.provide_root_context(|| State::create(editor.clone()))
             },
             1.,
         );
         sync(&mut runner);
+        let theme_state = *theme_handle.borrow().as_ref().unwrap();
+        let theme = theme_state.read();
+        let primary = theme.color(ColorRole::Primary);
+        let highlight = theme.color(ColorRole::TextHighlight);
+        let text_color = theme.color(ColorRole::TextPrimary);
+        drop(theme);
         let before = paragraph_areas(&runner, "before")[0];
         click_area(&mut runner, before);
         assert_eq!(state.read().caret().block_id, state.read().document().blocks()[0].id());
 
         press_down(&mut runner);
         assert_eq!(state.read().caret().block_id, toc_id);
+        assert!(paragraph_colors(&runner, "Title").contains(&Some(text_color)));
+        assert!(selection_fill_area(&runner, highlight).is_none());
+        assert!(focus_ring_area(&runner, primary).is_some());
 
         press_down(&mut runner);
         assert_ne!(state.read().caret().block_id, toc_id);
+        assert!(paragraph_colors(&runner, "Title").contains(&Some(text_color)));
+        assert!(selection_fill_area(&runner, highlight).is_none());
+        assert!(focus_ring_area(&runner, primary).is_none());
+
+        let heading_id = state.read().document().blocks()[2].id();
+        {
+            let mut editor = state.write();
+            editor.place_caret(Point { block_id: toc_id, index: GraphemeOffset::ZERO }, false);
+            editor.place_caret(Point { block_id: heading_id, index: GraphemeOffset::ZERO }, true);
+        }
+        sync(&mut runner);
+        assert!(selection_fill_area(&runner, highlight).is_some());
+        assert!(focus_ring_area(&runner, primary).is_none());
     }
 
     #[test]

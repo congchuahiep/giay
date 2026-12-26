@@ -118,6 +118,10 @@ impl BlockLayouts {
         self.layouts.borrow().get(&id).cloned()
     }
 
+    pub(super) fn remove(&self, id: BlockId) {
+        self.layouts.borrow_mut().remove(&id);
+    }
+
     pub(super) fn set(&self, id: BlockId, layout: BlockLayout) {
         self.layouts.borrow_mut().insert(id, layout);
     }
@@ -175,8 +179,9 @@ mod tests {
 
     use super::*;
     use crate::editing::Editor;
-    use crate::model::{BlockData, BlockRule, BlockType, Document};
+    use crate::model::{BlockData, BlockRule, BlockType, Document, GraphemeOffset};
     use crate::plugin::{BlockParts, BlockPlugin, Plugin, Registry};
+    use freya::components::Theme;
     use freya::elements::paragraph::Paragraph;
     use freya_testing::prelude::*;
 
@@ -438,6 +443,74 @@ mod tests {
         assert_eq!(
             paragraph_area(&runner, "short 0").expect("first block").origin.y,
             dragged.origin.y,
+        );
+    }
+
+    #[test]
+    fn selecting_all_text_in_a_block_keeps_text_highlights() {
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(TallVoid)]);
+        let editor = Editor::new(
+            Document::from_blocks([
+                BlockData::from_text(TEXT, "one"),
+                BlockData::from_text(TEXT, "two"),
+            ]),
+            registry.schema(TEXT),
+        );
+        let first = editor.document().blocks()[0].id();
+        let theme_handle = Rc::new(RefCell::new(None::<State<Theme>>));
+        let theme_state = theme_handle.clone();
+        let (mut runner, mut state) = TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                rect().expanded().child(EditorView::new(editor, registry))
+            },
+            (400., 300.).into(),
+            move |runner| {
+                runner.provide_root_context(|| {
+                    let state = State::create(light_theme());
+                    *theme_state.borrow_mut() = Some(state);
+                    state
+                });
+                runner.provide_root_context(move || State::create(editor.clone()))
+            },
+            1.,
+        );
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let theme_state = *theme_handle.borrow().as_ref().expect("theme state");
+        let highlight = theme_state.read().color(ColorRole::TextHighlight);
+
+        {
+            let mut editor = state.write();
+            editor.place_caret(Point { block_id: first, index: GraphemeOffset::ZERO }, false);
+            editor.place_caret(Point { block_id: first, index: GraphemeOffset::new(3) }, true);
+        }
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+
+        assert!(!state.read().is_block_selected(first));
+        let highlights = runner
+            .find(|_, element| {
+                Paragraph::try_downcast(element)
+                    .filter(|paragraph| {
+                        paragraph.spans.iter().map(|span| span.text.as_ref()).collect::<String>()
+                            == "one"
+                    })
+                    .map(|paragraph| paragraph.highlights.clone())
+            })
+            .expect("selected text paragraph");
+        assert_eq!(highlights, vec![(0, 3)]);
+        assert!(
+            runner
+                .find(|node, element| {
+                    Rect::try_downcast(element)
+                        .filter(|rect| rect.style.background.as_color() == Some(highlight))
+                        .map(|_| node.layout().area)
+                })
+                .is_none()
         );
     }
 

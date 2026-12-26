@@ -8,14 +8,14 @@ use freya::prelude::*;
 
 pub const LIGHT_COLORS: &[(ColorRole, Color)] = &[
     // Brand & Accent
-    (ColorRole::Primary, Color::from_rgb(35, 131, 226)), // #2383E2 xanh Notion
-    (ColorRole::Secondary, Color::from_rgb(211, 229, 239)), // #D3E5EF nền xanh nhạt
-    (ColorRole::Tertiary, Color::from_rgb(0, 119, 212)), // #0077D4 hover primary
+    (ColorRole::Primary, Color::from_rgb(35, 131, 226)), // #2383E2
+    (ColorRole::Secondary, Color::from_rgb(232, 242, 250)), // #E8F2FA
+    (ColorRole::Tertiary, Color::from_rgb(0, 117, 222)), // #0075DE
     // Status
-    (ColorRole::Success, Color::from_rgb(68, 131, 97)), // #448361
-    (ColorRole::Warning, Color::from_rgb(203, 145, 47)), // #CB912F
-    (ColorRole::Error, Color::from_rgb(224, 62, 62)),   // #E03E3E
-    (ColorRole::Info, Color::from_rgb(51, 126, 169)),   // #337EA9
+    (ColorRole::Success, Color::from_rgb(15, 123, 108)), // #0F7B6C
+    (ColorRole::Warning, Color::from_rgb(223, 171, 1)),  // #DFAB01
+    (ColorRole::Error, Color::from_rgb(224, 62, 62)),    // #E03E3E
+    (ColorRole::Info, Color::from_rgb(51, 126, 169)),    // #337EA9
     // Surfaces
     (ColorRole::Background, Color::from_argb(128, 255, 255, 255)), // #FFFFFF
     (ColorRole::SurfacePrimary, Color::from_rgb(233, 233, 231)),   // #E9E9E7
@@ -25,19 +25,19 @@ pub const LIGHT_COLORS: &[(ColorRole, Color)] = &[
     (ColorRole::SurfaceInverseSecondary, Color::from_rgb(135, 133, 127)),
     (ColorRole::SurfaceInverseTertiary, Color::from_rgb(120, 119, 116)),
     // Borders
-    (ColorRole::Border, Color::from_argb(15, 0, 0, 0)),
-    (ColorRole::BorderFocus, Color::from_af32rgb(0.57, 35, 131, 226)),
-    (ColorRole::BorderDisabled, Color::from_rgb(237, 237, 236)),
+    (ColorRole::Border, Color::from_argb(28, 55, 53, 47)), // rgba(55,53,47,0.11)
+    (ColorRole::BorderFocus, Color::from_rgb(35, 131, 226)), // #2383E2
+    (ColorRole::BorderDisabled, Color::from_rgb(223, 220, 217)), // #DFDCD9
     // Text
     (ColorRole::TextPrimary, Color::from_rgb(55, 53, 47)), // #37352F
     (ColorRole::TextSecondary, Color::from_rgb(120, 119, 116)), // #787774
-    (ColorRole::TextPlaceholder, Color::from_rgb(172, 171, 169)),
+    (ColorRole::TextPlaceholder, Color::from_rgb(155, 154, 151)), // #9B9A97
     (ColorRole::TextInverse, Color::WHITE),
-    (ColorRole::TextHighlight, Color::from_rgb(51, 126, 169)), // link
+    (ColorRole::TextHighlight, Color::from_argb(71, 35, 131, 226)), // rgba(35,131,226,0.28)
     // States
-    (ColorRole::Focus, Color::from_rgb(231, 243, 248)), // #E7F3F8
-    (ColorRole::Active, Color::from_rgb(224, 223, 221)),
-    (ColorRole::Disabled, Color::from_rgb(241, 241, 239)),
+    (ColorRole::Focus, Color::from_rgb(232, 242, 250)), // #E8F2FA
+    (ColorRole::Active, Color::from_rgb(239, 238, 236)), // #EFEEEC
+    (ColorRole::Disabled, Color::from_rgb(227, 226, 224)), // #E3E2E0
     // Utility
     (ColorRole::Overlay, Color::from_af32rgb(0.6, 15, 15, 15)),
     (ColorRole::Shadow, Color::from_af32rgb(0.1, 15, 15, 15)),
@@ -45,13 +45,13 @@ pub const LIGHT_COLORS: &[(ColorRole, Color)] = &[
 
 pub const DARK_COLORS: &[(ColorRole, Color)] = &[
     // Brand & Accent
-    (ColorRole::Primary, Color::from_rgb(35, 131, 226)), // #2383E2
-    (ColorRole::Secondary, Color::from_rgb(40, 69, 108)), // #28456C
-    (ColorRole::Tertiary, Color::from_rgb(59, 146, 232)), // hover sáng hơn
+    (ColorRole::Primary, Color::from_rgb(82, 156, 202)), // #529CCA
+    (ColorRole::Secondary, Color::from_rgb(35, 56, 80)), // #233850
+    (ColorRole::Tertiary, Color::from_rgb(109, 168, 214)), // #6DA8D6
     // Status
     (ColorRole::Success, Color::from_rgb(77, 171, 154)), // #4DAB9A
-    (ColorRole::Warning, Color::from_rgb(202, 152, 73)), // #CA9849
-    (ColorRole::Error, Color::from_rgb(223, 84, 82)),    // #DF5452
+    (ColorRole::Warning, Color::from_rgb(255, 220, 73)), // #FFDC49
+    (ColorRole::Error, Color::from_rgb(255, 115, 105)),  // #FF7369
     (ColorRole::Info, Color::from_rgb(82, 156, 202)),    // #529CCA
     // Surfaces
     (ColorRole::Background, Color::from_argb(76, 58, 58, 58)), // #191919
@@ -62,44 +62,44 @@ pub const DARK_COLORS: &[(ColorRole, Color)] = &[
     (ColorRole::SurfaceInverseSecondary, Color::from_rgb(110, 110, 110)),
     (ColorRole::SurfaceInverseTertiary, Color::from_rgb(130, 130, 130)),
     // Borders
-    (ColorRole::Border, Color::from_rgb(47, 47, 47)), // #2F2F2F
-    (ColorRole::BorderFocus, Color::from_af32rgb(0.57, 35, 131, 226)),
-    (ColorRole::BorderDisabled, Color::from_rgb(40, 40, 40)),
+    (ColorRole::Border, Color::from_argb(24, 255, 255, 255)), // rgba(255,255,255,0.094)
+    (ColorRole::BorderFocus, Color::from_rgb(82, 156, 202)),  // #529CCA
+    (ColorRole::BorderDisabled, Color::from_rgb(58, 58, 56)), // #3A3A38
     // Text
-    (ColorRole::TextPrimary, Color::from_rgb(212, 212, 212)), // ~rgba(255,255,255,.81)
+    (ColorRole::TextPrimary, Color::from_rgb(230, 230, 229)), // #E6E6E5
     (ColorRole::TextSecondary, Color::from_rgb(155, 155, 155)), // #9B9B9B
-    (ColorRole::TextPlaceholder, Color::from_rgb(115, 115, 115)),
+    (ColorRole::TextPlaceholder, Color::from_rgb(111, 111, 111)), // #6F6F6F
     (ColorRole::TextInverse, Color::WHITE),
-    (ColorRole::TextHighlight, Color::from_rgb(82, 156, 202)), // #529CCA
+    (ColorRole::TextHighlight, Color::from_argb(89, 82, 156, 202)), // rgba(82,156,202,0.35)
     // States
-    (ColorRole::Focus, Color::from_rgb(36, 52, 72)),
-    (ColorRole::Active, Color::from_rgb(60, 60, 60)),
-    (ColorRole::Disabled, Color::from_rgb(37, 37, 37)),
+    (ColorRole::Focus, Color::from_rgb(35, 56, 80)), // #233850
+    (ColorRole::Active, Color::from_rgb(47, 47, 47)), // #2F2F2F
+    (ColorRole::Disabled, Color::from_rgb(55, 55, 55)), // #373737
     // Utility
     (ColorRole::Overlay, Color::from_af32rgb(0.6, 15, 15, 15)),
-    (ColorRole::Shadow, Color::from_af32rgb(0.5, 0, 0, 0)),
+    (ColorRole::Shadow, Color::from_af32rgb(0.4, 0, 0, 0)),
 ];
 
 /// The code block colors for a light surface.
 pub const LIGHT_CODE: &[(CodeColor, Color)] = &[
     (CodeColor::Background, Color::from_rgb(255, 255, 255)),
-    (CodeColor::Keyword, Color::from_rgb(0xCF, 0x22, 0x2E)),
-    (CodeColor::String, Color::from_rgb(0x0A, 0x30, 0x69)),
-    (CodeColor::Comment, Color::from_rgb(0x6E, 0x77, 0x81)),
-    (CodeColor::Number, Color::from_rgb(0x05, 0x50, 0xAE)),
-    (CodeColor::Function, Color::from_rgb(0x82, 0x50, 0xDF)),
-    (CodeColor::Type, Color::from_rgb(0x95, 0x38, 0x00)),
+    (CodeColor::Keyword, Color::from_rgb(0x00, 0x77, 0xAA)), // #0077AA
+    (CodeColor::String, Color::from_rgb(0x66, 0x99, 0x00)),  // #669900
+    (CodeColor::Comment, Color::from_rgb(0x70, 0x80, 0x90)), // #708090
+    (CodeColor::Number, Color::from_rgb(0x99, 0x00, 0x55)),  // #990055
+    (CodeColor::Function, Color::from_rgb(0xDD, 0x4A, 0x68)), // #DD4A68
+    (CodeColor::Type, Color::from_rgb(0x26, 0x7F, 0x99)),    // #267F99
 ];
 
 /// The code block colors for a dark surface.
 pub const DARK_CODE: &[(CodeColor, Color)] = &[
     (CodeColor::Background, Color::from_rgb(22, 27, 34)),
-    (CodeColor::Keyword, Color::from_rgb(0xFF, 0x7B, 0x72)),
-    (CodeColor::String, Color::from_rgb(0xA5, 0xD6, 0xFF)),
-    (CodeColor::Comment, Color::from_rgb(0x8B, 0x94, 0x9E)),
-    (CodeColor::Number, Color::from_rgb(0x79, 0xC0, 0xFF)),
-    (CodeColor::Function, Color::from_rgb(0xD2, 0xA8, 0xFF)),
-    (CodeColor::Type, Color::from_rgb(0xFF, 0xA6, 0x57)),
+    (CodeColor::Keyword, Color::from_rgb(0xCC, 0x99, 0xCD)), // #CC99CD
+    (CodeColor::String, Color::from_rgb(0x7E, 0xC6, 0x99)),  // #7EC699
+    (CodeColor::Comment, Color::from_rgb(0x99, 0x99, 0x99)), // #999999
+    (CodeColor::Number, Color::from_rgb(0xF8, 0xC5, 0x55)),  // #F8C555
+    (CodeColor::Function, Color::from_rgb(0xF0, 0x8D, 0x49)), // #F08D49
+    (CodeColor::Type, Color::from_rgb(0x67, 0xCD, 0xCC)),    // #67CDCC
 ];
 
 /// The theme `preference` asks for.

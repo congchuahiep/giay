@@ -5,7 +5,7 @@ Every operation in the editor belongs to exactly one of the three layers below. 
 | Layer | Lives in | Knows | Edits | Example |
 | --- | --- | --- | --- | --- |
 | Data | `model` (`Block`, `Document`) | data only | nothing; constructors create new data | `Block::text` |
-| Command | `editing` (`Editor`) | selection, preedit, schema | the document and session state | `Editor::insert_text_at_selection("x")` |
+| Command | `editing` (`Editor` session state, `Transaction` document edits) | selection, preedit, schema | the document and session state | `Transaction::insert_text_at_selection("x")`, `Editor::place_caret(point, false)` |
 | Routing | `input` (`keyboard.rs`) | keys, and the layout port when a key needs it | nothing; it only calls commands | `Key::named(Enter)` |
 
 ## 1. Data: no mutators
@@ -19,15 +19,17 @@ pub fn block(&self, id: BlockId) -> Option<&Block>;
 pub fn blocks(&self) -> &[Block];
 ```
 
-Their fields are `pub(crate)`, so code in the crate can touch them, but **there is no `&mut self` method**. Every edit algorithm lives in `editing`:
+Their fields are `pub(crate)`, so code in the crate can touch them, but **there is no public `&mut self` method**. Every edit algorithm lives in `editing`:
 
-- `editing/editor.rs` holds the commands and the block-tree edit helpers: `block_mut`, `insert_blocks_after`, `insert_child`, `normalize_tree`, `take_block`.
+- `editing/editor.rs` holds the `Editor` state, its read functions, the session-state mutators (`place_caret`, `select_all`, `scroll_to_block`, `set_preedit`, `set_dragging`, `refocus_at_selection`) and `transaction()`.
+- `editing/transaction.rs` holds the commands that change `Document` and the block-tree edit helpers: `block_mut`, `insert_blocks_after`, `insert_child`, `take_block`. It marks dirty blocks and normalizes them in `Drop`.
+- `editing/normalize.rs` enforces `ChildrenRule` on the dirty parts of the tree.
 - `editing/inline.rs` holds the functions for inline lists: `normalize`, `remove_range`, `split_off`, `toggle_mark_range`.
 
 Three properties of the data layer:
 
 - **Reads no hidden state**: it knows no selection, preedit or key.
-- **No in-place edit from outside**: only `Editor` may call the edit helpers.
+- **No document edit from outside**: only a `Transaction` may call the edit helpers; `Editor` itself only mutates session state.
 - **Constructors create valid data**: importers, JSON and CRDT code use `Document::from_blocks` and `Block::with_text`, with no mutator.
 
 ## 2. Command
@@ -35,7 +37,7 @@ Three properties of the data layer:
 A command is a user intent, named after what the user wants rather than how it is done. There are three shapes, told apart by the suffix:
 
 ```rust
-// editing/editor.rs
+// editing/transaction.rs - document commands
 
 // `_at_selection` suffix: the target is the current selection
 pub fn insert_text_at_selection(&mut self, text: &str);
@@ -50,27 +52,35 @@ pub fn remove_range(&mut self, block: BlockId, range: Range<GraphemeOffset>);
 pub fn split_block(&mut self, block: BlockId, at: GraphemeOffset, kind: BlockType, attrs: BlockAttrs);
 pub fn toggle_mark(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: Mark);
 
+// editing/editor.rs - session-state mutators, no transaction needed
+pub fn place_caret(&mut self, point: Point, extend: bool);
+pub fn select_all(&mut self);
+pub fn scroll_to_block(&mut self, block: BlockId);
+pub fn set_preedit(&mut self, text: String);
+pub fn set_dragging(&mut self, dragging: bool);
+pub fn refocus_at_selection(&mut self);
+
 // `_at_path` suffix: takes a Path (model/document.rs)
 pub fn block_at_path(&self, path: &Path) -> Option<&Block>;
 ```
 
-The naming rule applies to methods of `Editor`:
+The naming rule applies to methods of `Transaction` commands and `Editor` methods:
 
 - No suffix: the target comes from the parameters (`BlockId`, `GraphemeOffset`, `Point`). This is the convention of the `model` layer too, so `Editor::block_text` and `Document::block` read the same way.
 - `_at_selection`: the method reads the current selection (`insert_text_at_selection`, `indent_at_selection`).
 - `_at_path`: the parameter is a `Path` (`block_mut_at_path`).
 - A name that already says `selection` or `caret` does not repeat the suffix: `delete_selection` is its own object, while `caret_offset_in`, `preedit_in` and `selection_range_in` take a block and read the part of the selection inside it.
-- Methods that write state carry no source suffix: `place_caret`, `select_all`, `set_preedit`, `set_dragging`.
+- Methods that write session state carry no source suffix: `place_caret`, `select_all`, `set_preedit`, `set_dragging`.
 
 Two terms for two scopes: `range` is a `Range<GraphemeOffset>` inside one block (`remove_range`, `selection_range_in`), `between` is the span between two endpoints (`delete_between`, `block_ids_between`). `across` is not used.
 
 `Document` does not read the selection, so its names describe the read: a read inside one parent carries `_sibling` (`previous_block_sibling`), and a method that takes a `Path` carries `_at_path` (`block_at_path`). `Document` has no `_at` suffix.
 
-A new method of `Editor` must follow this rule.
+A new command method that changes `Document` belongs on `Transaction` and must follow this rule.
 
-Three properties of a command:
+Three properties of a document command:
 
-- **Hidden dependency written in the name**: the `_at_selection` shape reads `self.selection` and `self.preedit`, which are not in the parameters.
+- **Hidden dependency written in the name**: the `_at_selection` shape reads `self.editor.selection` and `self.editor.preedit`, which are not in the parameters.
 - **Hidden effects**: it may clear the preedit, call `request_focus` (incrementing `seq`), change `dragging`, and touch several blocks at once.
 - **The explicit shape does not move the selection**: it returns the position after the edit; the caller calls `place_caret` if the caret should follow.
 
@@ -92,9 +102,19 @@ pub(crate) fn handle_key(
     clipboard: &dyn ClipboardHost,
 ) -> bool {
     match key {
-        Key::Named(NamedKey::Enter) if !shift => editor.insert_newline_at_selection(),
-        Key::Named(NamedKey::Backspace) => editor.delete_backward_at_selection(),
-        Key::Character(character) => editor.insert_text_at_selection(character),
+        Key::Named(NamedKey::Enter) if !shift => {
+            let mut tx = editor.transaction();
+            tx.insert_newline_at_selection();
+        }
+        Key::Named(NamedKey::Backspace) => {
+            let mut tx = editor.transaction();
+            tx.delete_backward_at_selection();
+        }
+        Key::Named(NamedKey::ArrowLeft) => editor.place_caret(point, false),
+        Key::Character(character) => {
+            let mut tx = editor.transaction();
+            tx.insert_text_at_selection(character);
+        }
         // ...
     }
 }
@@ -107,7 +127,7 @@ matching port for measured paragraph layout, so `input` can route vertical
 movement through `layout` without importing Freya paragraph types. That way
 `view` no longer matches on keys, and routing lives in one place.
 
-`input` does not call `.document()`: it only uses the read functions and commands of `Editor` (`block_text`, `block_len`, `next_block`, `previous_block`). The checker blocks `.document()` in this layer.
+`input` does not call `.document()`: it uses read functions and session-state mutators of `Editor` (`block_text`, `block_len`, `next_block`, `previous_block`, `place_caret`), and opens a `Transaction` only for document commands. The checker blocks `.document()` in this layer.
 
 `ArrowUp` and `ArrowDown` are two arms of the same match, not a separate
 path: they pass `CaretLayout` to `layout::caret::vertical_target`, every other
@@ -148,8 +168,9 @@ impl KeyPlugin for Registry {
 
 | Want to add | Put it in |
 | --- | --- |
-| A combination of existing commands (Enter, Backspace, Ctrl+B, select all) | a new command in `Editor` |
-| A new inline edit (formatted paste, replace a range with an atom) | a free function in `editing/inline.rs`, then a command that takes a `BlockId` in `Editor` |
+| A combination of existing commands (Enter, Backspace, Ctrl+B) | a new command on `Transaction` |
+| A session-only command (move caret, select all, scroll, preedit) | a method on `Editor` |
+| A new inline edit (formatted paste, replace a range with an atom) | a free function in `editing/inline.rs`, then a command that takes a `BlockId` on `Transaction` |
 | Copy, cut, paste | the codec in `plugin/clipboard.rs`; `view` reads and writes the clipboard |
 | A new key for existing behaviour | one more arm in `handle_key` |
 | A key specific to one block kind (Tab in a table, Enter in a code block) | that kind's `BlockPlugin::on_key`, in its crate under `crates/plugins` |
@@ -162,10 +183,10 @@ impl KeyPlugin for Registry {
 
 ```rust
 // The target is the current selection
-Editor::toggle_mark_at_selection(Mark::Bold)
+Transaction::toggle_mark_at_selection(Mark::Bold)
 
 // The target is an explicit parameter
-Editor::toggle_mark(block, range, Mark::Bold)
+Transaction::toggle_mark(block, range, Mark::Bold)
 ```
 
 The same "toggle a mark" meaning, differing in who decides the range: the selection or the caller. The `_at_selection` suffix is the only signal; no `_at_selection` method takes an extra `BlockId`, and no explicit method reads the selection by itself.

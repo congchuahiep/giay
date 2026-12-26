@@ -341,9 +341,11 @@ impl Component for MentionRow {
 
 /// Replaces the query with the atom of `person`, and puts the caret after it.
 fn choose(editor: &mut Editor, query: &Query, person: &Person) -> bool {
-    let Some(index) =
-        editor.replace_range_with_atom(query.block, query.range.clone(), atom(person))
-    else {
+    let index = {
+        let mut tx = editor.transaction();
+        tx.replace_range_with_atom(query.block, query.range.clone(), atom(person))
+    };
+    let Some(index) = index else {
         return false;
     };
 

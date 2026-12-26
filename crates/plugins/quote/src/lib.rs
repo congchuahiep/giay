@@ -1,7 +1,8 @@
 //! The quote block kind: a line of text behind a vertical bar.
 
 use editor::{
-    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, HtmlElement, Plugin,
+    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, ChildrenRule, HtmlElement,
+    Plugin,
 };
 use freya::prelude::*;
 
@@ -51,7 +52,7 @@ impl BlockPlugin for Quote {
     }
 
     fn rule(&self) -> BlockRule {
-        BlockRule { is_container: true, ..BlockRule::default() }
+        BlockRule { children: ChildrenRule::Any, ..BlockRule::default() }
     }
 }
 
@@ -77,7 +78,7 @@ mod tests {
 
     #[test]
     fn a_quote_holds_blocks_inside_it() {
-        assert!(Quote.rule().is_container);
+        assert_eq!(Quote.rule().children, ChildrenRule::Any);
     }
 
     #[test]

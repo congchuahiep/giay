@@ -7,3 +7,6 @@ publish = false
 [dependencies]
 editor = { path = "../../editor" }
 freya.workspace = true
+
+[dev-dependencies]
+freya-testing.workspace = true

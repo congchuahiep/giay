@@ -1,0 +1,13 @@
+[package]
+name = "block-image"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+editor = { path = "../../editor" }
+freya = { workspace = true, features = ["remote-asset"] }
+ui_behaviours = { path = "../../ui_behaviours" }
+
+[dev-dependencies]
+freya-testing.workspace = true

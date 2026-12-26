@@ -110,5 +110,5 @@ Reading Markdown needs no MIME, because it is a way of interpreting a `text/plai
 ## Not done yet
 
 - The JSON slot and `text/markdown` (waiting for Freya to open up `DataFormat`).
-- A complete HTML parser: today it only reads `h1`-`h6`, `p`, `div`, `blockquote`, `aside`, `li`, `pre`, `br`, `strong`/`b`, `em`/`i`, `code`, `s`/`del`. Only `blockquote` and `aside` nest: a block element opened inside one becomes a child block, while opening one inside another block element closes that element, so `<div><p>a</p></div>` still produces two blocks as before.
+- A complete HTML parser: today it only reads `h1`-`h6`, `p`, `div`, `blockquote`, `aside`, `figure`, `figcaption`, `img`, `hr`, `nav`, `li`, `pre`, `br`, `strong`/`b`, `em`/`i`, `code`, `s`/`del`. Only `blockquote`, `aside` and `figure` nest: a block element opened inside one becomes a child block, while opening one inside another block element closes that element, so `<div><p>a</p></div>` still produces two blocks as before. An `img` inside a `figure` contributes its attributes to the figure and is not a child block.
 - A Markdown parser and writer.

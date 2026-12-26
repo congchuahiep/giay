@@ -74,7 +74,10 @@ fn applies(state: State<Editor>, id: BlockId, attrs: BlockAttrs) -> impl Fn(Even
     move |_: Event<PressEventData>| {
         let mut state = state;
         let mut editor = state.write();
-        editor.set_block_attrs(id, attrs.clone());
+        {
+            let mut tx = editor.transaction();
+            tx.set_block_attrs(id, attrs.clone());
+        }
         editor.refocus_at_selection();
     }
 }

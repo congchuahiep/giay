@@ -50,40 +50,128 @@ impl PartialEq for GoalColumn {
 }
 
 /// Where a horizontal step lands: one grapheme, one word, or the block edge.
-pub(crate) fn horizontal_target(editor: &Editor, key: &NamedKey, with_word: bool) -> Option<Point> {
+///
+/// With `extend`, a step crossing into another block lands on a grapheme in that
+/// block rather than on the empty boundary between the two blocks. Void blocks
+/// remain stops, and empty or hidden text blocks are skipped.
+pub(crate) fn horizontal_target(
+    editor: &Editor,
+    key: &NamedKey,
+    with_word: bool,
+    lookup: Option<&Neighbour<'_>>,
+    extend: bool,
+) -> Option<Point> {
     let caret = editor.caret();
     let length = editor.block_len(caret.block_id)?;
+    let (selection_start, selection_end) = editor.get_selection_points();
+    let anchor = if selection_start == caret { selection_end } else { selection_start };
 
-    match key {
+    let point = match key {
         NamedKey::ArrowLeft if with_word => {
             let text = editor.block_text(caret.block_id)?;
             let start = word_start_before(&text, caret.index);
             if start != caret.index {
                 Some(Point { block_id: caret.block_id, index: start })
             } else {
-                previous_end(editor, caret.block_id)
+                previous_end(editor, caret.block_id, lookup)
             }
         }
         NamedKey::ArrowLeft if !caret.index.is_zero() => {
             Some(Point { block_id: caret.block_id, index: caret.index - 1 })
         }
-        NamedKey::ArrowLeft => previous_end(editor, caret.block_id),
+        NamedKey::ArrowLeft => previous_end(editor, caret.block_id, lookup),
         NamedKey::ArrowRight if with_word => {
             let text = editor.block_text(caret.block_id)?;
             let end = word_end_after(&text, caret.index);
             if end != caret.index {
                 Some(Point { block_id: caret.block_id, index: end })
             } else {
-                next_start(editor, caret.block_id)
+                next_start(editor, caret.block_id, lookup)
             }
         }
         NamedKey::ArrowRight if caret.index < length => {
             Some(Point { block_id: caret.block_id, index: caret.index + 1 })
         }
-        NamedKey::ArrowRight => next_start(editor, caret.block_id),
+        NamedKey::ArrowRight => next_start(editor, caret.block_id, lookup),
         NamedKey::Home => Some(Point { block_id: caret.block_id, index: GraphemeOffset::ZERO }),
         NamedKey::End => Some(Point { block_id: caret.block_id, index: length }),
         _ => None,
+    }?;
+
+    if !extend || point.block_id == caret.block_id {
+        return Some(point);
+    }
+    if point == anchor && selection_paints_something(editor) {
+        return Some(point);
+    }
+
+    match key {
+        NamedKey::ArrowLeft => selection_left_target(editor, point.block_id, with_word, lookup),
+        NamedKey::ArrowRight => selection_right_target(editor, point.block_id, with_word, lookup),
+        _ => Some(point),
+    }
+}
+
+/// Whether the selection currently paints text or a selected void block.
+fn selection_paints_something(editor: &Editor) -> bool {
+    let (start, end) = editor.get_selection_points();
+    editor.block_ids_between(start.block_id, end.block_id).into_iter().any(|block| {
+        (editor.is_void(block) && editor.is_block_selected(block))
+            || editor.selection_range_in(block).is_some()
+    })
+}
+
+/// The first visible point to the left of a block boundary that a selection can
+/// show: the previous word or grapheme of a text block, or a void block. Empty
+/// or hidden text blocks are skipped.
+fn selection_left_target(
+    editor: &Editor,
+    mut block: BlockId,
+    with_word: bool,
+    lookup: Option<&Neighbour<'_>>,
+) -> Option<Point> {
+    loop {
+        if editor.is_void(block) {
+            return Some(Point { block_id: block, index: GraphemeOffset::ZERO });
+        }
+        let length = editor.block_len(block)?;
+        if !length.is_zero() {
+            let index = if with_word {
+                let text = editor.block_text(block)?;
+                word_start_before(&text, length)
+            } else {
+                length - 1
+            };
+            return Some(Point { block_id: block, index });
+        }
+        block = visible_neighbour(editor, block, true, lookup)?;
+    }
+}
+
+/// The first visible point to the right of a block boundary that a selection can
+/// show: the next word or grapheme of a text block, or a void block. Empty or
+/// hidden text blocks are skipped.
+fn selection_right_target(
+    editor: &Editor,
+    mut block: BlockId,
+    with_word: bool,
+    lookup: Option<&Neighbour<'_>>,
+) -> Option<Point> {
+    loop {
+        if editor.is_void(block) {
+            return Some(Point { block_id: block, index: GraphemeOffset::ZERO });
+        }
+        let length = editor.block_len(block)?;
+        if !length.is_zero() {
+            let index = if with_word {
+                let text = editor.block_text(block)?;
+                word_end_after(&text, GraphemeOffset::ZERO)
+            } else {
+                GraphemeOffset::new(1)
+            };
+            return Some(Point { block_id: block, index });
+        }
+        block = visible_neighbour(editor, block, false, lookup)?;
     }
 }
 
@@ -119,15 +207,15 @@ pub(crate) fn vertical_target(
     let text = editor.block_text(block)?;
 
     if width <= 0.0 {
-        return fallback(editor, block, up);
+        return fallback(editor, block, up, Some(lookup));
     }
     let Some(paragraph) = paragraph_of(holder) else {
-        return fallback(editor, block, up);
+        return fallback(editor, block, up, Some(lookup));
     };
     let Some(caret_rect) =
         paragraph.measured_cursor_rect(&text, grapheme_to_utf16(&text, caret.index))
     else {
-        return fallback(editor, block, up);
+        return fallback(editor, block, up, Some(lookup));
     };
     // The caret stands at the left edge of the glyph it is drawn on, so that is
     // the column to keep, not the middle of the glyph.
@@ -138,16 +226,15 @@ pub(crate) fn vertical_target(
     let current = line_at(&lines, row).unwrap_or(0);
 
     let Some(line_index) = step_line(current, lines.len(), up) else {
-        let neighbour =
-            if up { editor.previous_block(block)? } else { editor.next_block(block)? };
+        let neighbour = visible_neighbour(editor, block, up, Some(lookup))?;
         let Some((neighbour_holder, neighbour_width)) = lookup(neighbour) else {
-            return fallback(editor, block, up);
+            return fallback(editor, block, up, Some(lookup));
         };
         if neighbour_width <= 0.0 {
-            return fallback(editor, block, up);
+            return fallback(editor, block, up, Some(lookup));
         }
         let Some(neighbour_paragraph) = paragraph_of(&neighbour_holder) else {
-            return fallback(editor, block, up);
+            return fallback(editor, block, up, Some(lookup));
         };
         let neighbour_text = editor.block_text(neighbour)?;
         let neighbour_lines = line_boxes(&neighbour_paragraph);
@@ -177,15 +264,15 @@ pub(crate) fn vertical_target(
 }
 
 /// The end of the block above, or the start of the block below.
-fn previous_end(editor: &Editor, block: BlockId) -> Option<Point> {
-    let block = editor.previous_block(block)?;
+fn previous_end(editor: &Editor, block: BlockId, lookup: Option<&Neighbour<'_>>) -> Option<Point> {
+    let block = visible_neighbour(editor, block, true, lookup)?;
     let index = editor.block_len(block).unwrap_or(GraphemeOffset::ZERO);
 
     Some(Point { block_id: block, index })
 }
 
-fn next_start(editor: &Editor, block: BlockId) -> Option<Point> {
-    let block = editor.next_block(block)?;
+fn next_start(editor: &Editor, block: BlockId, lookup: Option<&Neighbour<'_>>) -> Option<Point> {
+    let block = visible_neighbour(editor, block, false, lookup)?;
 
     Some(Point { block_id: block, index: GraphemeOffset::ZERO })
 }
@@ -204,13 +291,40 @@ fn index_at(paragraph: &SkParagraph, text: &str, line: &LineBox, column: f32) ->
     utf16_to_grapheme(text, utf16)
 }
 
-/// The step when layout is not ready yet: the last text of the block above, or
-/// the start of the block below, with no column to remember.
-fn fallback(editor: &Editor, block: BlockId, up: bool) -> Option<(Point, Option<f32>)> {
-    let neighbour = if up { editor.previous_block(block)? } else { editor.next_block(block)? };
+/// The step when layout is not ready yet: the last text of the block above,
+/// or the start of the block below, with no column to remember.
+fn fallback(
+    editor: &Editor,
+    block: BlockId,
+    up: bool,
+    lookup: Option<&Neighbour<'_>>,
+) -> Option<(Point, Option<f32>)> {
+    let neighbour = visible_neighbour(editor, block, up, lookup)?;
     let index = if up { editor.block_len(neighbour)? } else { GraphemeOffset::ZERO };
 
     Some((Point { block_id: neighbour, index }, None))
+}
+
+/// The next block in `up`/`down` order that has a mounted layout.
+///
+/// Blocks that are not rendered, such as a hidden image caption, have no entry
+/// in `lookup` and are skipped.
+fn visible_neighbour(
+    editor: &Editor,
+    block: BlockId,
+    up: bool,
+    lookup: Option<&Neighbour<'_>>,
+) -> Option<BlockId> {
+    let Some(lookup) = lookup else {
+        return if up { editor.previous_block(block) } else { editor.next_block(block) };
+    };
+
+    let mut neighbour = if up { editor.previous_block(block) } else { editor.next_block(block) }?;
+    while lookup(neighbour).is_none() {
+        neighbour =
+            if up { editor.previous_block(neighbour) } else { editor.next_block(neighbour) }?;
+    }
+    Some(neighbour)
 }
 
 #[cfg(test)]

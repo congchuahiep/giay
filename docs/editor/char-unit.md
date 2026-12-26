@@ -30,10 +30,10 @@ pub fn selection_range_in(&self, block: BlockId) -> Option<Range<GraphemeOffset>
 
 `GraphemeOffset` is a newtype, not an alias, so the compiler stops a `usize` that came from a byte, char or UTF-16 offset from being passed by mistake. A length is an offset too: `len_graphemes()` returns the offset just after the last grapheme, so `Point::index` is always comparable with it.
 
-`Block` only returns graphemes from its read functions; insertion lives in `Editor` and returns the position after the insert instead of making the caller add it up:
+`Block` only returns graphemes from its read functions; insertion lives on `Transaction` and returns the position after the insert instead of making the caller add it up:
 
 ```rust
-// editing/editor.rs
+// editing/transaction.rs
 pub fn insert_text(
     &mut self,
     block: BlockId,

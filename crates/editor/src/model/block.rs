@@ -114,6 +114,12 @@ impl BlockAttrs {
             _ => None,
         }
     }
+
+    /// Remove `key`, returning the remaining attributes.
+    pub fn without(mut self, key: &str) -> Self {
+        self.0.remove(key);
+        self
+    }
 }
 
 impl BlockAttrs {

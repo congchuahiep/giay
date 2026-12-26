@@ -2,14 +2,13 @@
 
 use freya::prelude::*;
 
-use crate::editing::Editor;
+use crate::editing::{Editor, Transaction};
 use crate::layout::{GoalColumn, Neighbour};
 use crate::model::BlockId;
 
 /// What a block kind does with a key before the default table sees it.
 pub(crate) trait KeyPlugin {
-    /// Whether the plugin handled the key. `false` lets the key reach the
-    /// default table.
+    /// Whether the plugin handled the key. `false` lets the key reach the default table.
     fn on_key(&self, editor: &mut Editor, key: &Key, modifiers: Modifiers) -> bool;
 }
 
@@ -26,6 +25,6 @@ pub(crate) struct CaretLayout<'a> {
 /// The clipboard a key handler writes to and reads from.
 pub(crate) trait ClipboardHost {
     fn copy(&self, editor: &Editor);
-    fn cut(&self, editor: &mut Editor);
+    fn cut(&self, tx: &mut Transaction<'_>);
     fn paste(&self);
 }

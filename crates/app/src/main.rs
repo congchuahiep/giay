@@ -2,6 +2,7 @@ use block_callout::Callout;
 use block_code::Code;
 use block_divider::Divider;
 use block_heading::{Heading, LEVEL as HEADING_LEVEL};
+use block_image::{Image, ImageCaption};
 use block_list::{Bullet, CHECKED as LIST_CHECKED, Numbered, Task};
 use block_paragraph::Paragraph;
 use block_quote::Quote;
@@ -30,6 +31,7 @@ fn main() {
                 sample_mention(&mut editor);
                 sample_quote(&mut editor);
                 sample_callout(&mut editor);
+                sample_image(&mut editor);
 
                 App { editor, registry, performance: performance.clone(), key: DiffKey::None }
             })
@@ -122,6 +124,8 @@ fn registry() -> Registry {
         Box::new(Task),
         Box::new(Code),
         Box::new(Divider),
+        Box::new(Image::new()),
+        Box::new(ImageCaption),
         Box::new(Mention::new(people())),
     ])
 }
@@ -204,6 +208,13 @@ fn sample_document() -> Document {
         blocks.extend(section());
     }
     blocks.insert(2, BlockData::new(block_toc::KIND, Vec::new()));
+    blocks.insert(
+        3,
+        BlockData::new(block_image::KIND, Vec::new()).with_attrs(
+            BlockAttrs::from_text(block_image::SRC, "https://picsum.photos/640/360")
+                .with_flag(block_image::CAPTION_VISIBLE, true),
+        ),
+    );
 
     Document::from_blocks(blocks)
 }
@@ -215,18 +226,22 @@ fn sample_mention(editor: &mut Editor) {
     };
     let end = editor.block_len(id).unwrap_or(GraphemeOffset::ZERO);
     let alice = Person { id: "u_alice".to_string(), name: "Alice".to_string() };
-
     editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
     editor.place_caret(Point { block_id: id, index: end }, true);
-    editor.insert_text_at_selection("Type ");
-    if let Some(index) = editor.replace_range_with_atom(
-        id,
-        GraphemeOffset::new(5)..GraphemeOffset::new(5),
-        mention::atom(&alice),
-    ) {
+    let index = {
+        let mut tx = editor.transaction();
+        tx.insert_text_at_selection("Type ");
+        tx.replace_range_with_atom(
+            id,
+            GraphemeOffset::new(5)..GraphemeOffset::new(5),
+            mention::atom(&alice),
+        )
+    };
+    if let Some(index) = index {
         editor.place_caret(Point { block_id: id, index }, false);
     }
-    editor.insert_text_at_selection(" to see a mention chip, or @ to pick one.");
+    let mut tx = editor.transaction();
+    tx.insert_text_at_selection(" to see a mention chip, or @ to pick one.");
 }
 
 /// Move the block under the first callout into it, so the sample shows the
@@ -242,7 +257,8 @@ fn sample_callout(editor: &mut Editor) {
     };
 
     editor.place_caret(Point { block_id: child, index: GraphemeOffset::ZERO }, false);
-    editor.indent_at_selection();
+    let mut tx = editor.transaction();
+    tx.indent_at_selection();
 }
 
 /// Move the two blocks under the first quote into it, so the sample shows a
@@ -261,7 +277,28 @@ fn sample_quote(editor: &mut Editor) {
     };
 
     editor.place_caret(Point { block_id: first, index: GraphemeOffset::ZERO }, false);
-    editor.indent_at_selection();
+    {
+        let mut tx = editor.transaction();
+        tx.indent_at_selection();
+    }
     editor.place_caret(Point { block_id: second, index: GraphemeOffset::ZERO }, false);
-    editor.indent_at_selection();
+    let mut tx = editor.transaction();
+    tx.indent_at_selection();
+}
+
+/// Fill the caption child of the sample image.
+fn sample_image(editor: &mut Editor) {
+    let Some(caption) = editor
+        .document()
+        .blocks()
+        .iter()
+        .find(|block| block.kind() == block_image::KIND)
+        .and_then(|image| image.children().first())
+        .map(Block::id)
+    else {
+        return;
+    };
+    editor.place_caret(Point { block_id: caption, index: GraphemeOffset::ZERO }, false);
+    let mut tx = editor.transaction();
+    tx.insert_text_at_selection("Ảnh minh họa");
 }

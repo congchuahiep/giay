@@ -185,7 +185,8 @@ fn updates_when_the_editor_changes() {
         let mut state = state;
         let mut editor = state.write();
         editor.place_caret(Point { block_id: block, index: GraphemeOffset::new(5) }, false);
-        editor.insert_text_at_selection("!");
+        let mut tx = editor.transaction();
+        tx.insert_text_at_selection("!");
     }
     sync(&mut runner);
 

@@ -8,8 +8,9 @@ use freya::prelude::*;
 use ui_behaviours::{Oversize, RevealAlign, RevealOptions, ScrollPadding, use_scroll_reveal_when};
 
 use super::editor::{BlockEnvironment, RevealOrigin};
+use super::selection::block_selection_overlay;
 use super::span::run_span;
-use crate::editing::{Editor, Point};
+use crate::editing::{Editor, Point, Transaction};
 use crate::input;
 use crate::layout::{caret_line, hit_test};
 use crate::model::{
@@ -75,11 +76,14 @@ impl Component for BlockView {
         let id = self.id;
         let BlockEnvironment { caret_reveal, geometry, goal_column, layouts, plugins, scroll } =
             self.environment.clone();
+        let cleanup_layouts = layouts.clone();
 
+        use_drop(move || cleanup_layouts.remove(id));
         let theme = use_theme();
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
         let holder = use_state(ParagraphHolder::default);
+        let block_size = use_state(Size2D::zero);
         let applied_focus = use_hook(|| Cell::new(0u64));
         let paragraph_area = use_hook(|| Rc::new(Cell::new(None::<Area>)));
         let block_area = use_hook(|| Rc::new(Cell::new(None::<Area>)));
@@ -93,7 +97,8 @@ impl Component for BlockView {
             preedit,
             focus_index,
             is_void,
-            holds_caret,
+            is_selection_focused,
+            is_block_selected,
         ) = {
             let state = editor.read();
             let doc = state.document();
@@ -102,19 +107,24 @@ impl Component for BlockView {
             let alt_text = block.text_plain();
             let caret =
                 state.caret_offset_in(id).map(|offset| grapheme_to_utf16(&model_text, offset));
-            let highlights = state.selection_range_in(id).map(|range| {
-                (
-                    grapheme_to_utf16(&model_text, range.start),
-                    grapheme_to_utf16(&model_text, range.end),
-                )
-            });
+            let is_block_selected = state.is_block_selected(id);
+            let highlights = if is_block_selected {
+                None
+            } else {
+                state.selection_range_in(id).map(|range| {
+                    (
+                        grapheme_to_utf16(&model_text, range.start),
+                        grapheme_to_utf16(&model_text, range.end),
+                    )
+                })
+            };
             let preedit =
                 state.preedit_in(id).map(|(offset, composing)| (offset, composing.to_string()));
             let focus = state.caret();
             let focus_index =
                 (focus.block_id == id).then(|| grapheme_to_utf16(&model_text, focus.index));
             let is_void = state.is_void(id);
-            let holds_caret = focus.block_id == id;
+            let is_selection_focused = focus.block_id == id;
 
             (
                 block,
@@ -125,7 +135,8 @@ impl Component for BlockView {
                 preedit,
                 focus_index,
                 is_void,
-                holds_caret,
+                is_selection_focused,
+                is_block_selected,
             )
         };
 
@@ -152,7 +163,7 @@ impl Component for BlockView {
             .map(|inner| inner.paragraph.max_width())
             .unwrap_or(0.0);
         layouts.set(id, BlockLayout { holder: holder.read().clone(), width });
-        if holds_caret {
+        if is_selection_focused {
             geometry.remember_holder(id, holder.read().clone());
         }
         let caret = (focus() != Focus::Not).then_some(caret).flatten();
@@ -215,8 +226,10 @@ impl Component for BlockView {
             let block_area = block_area.clone();
             let reveal = reveal.clone();
             let scroll_reveal = scroll_reveal.clone();
+            let mut block_size = block_size;
             move |event: Event<SizedEventData>| {
                 block_area.set(Some(event.area));
+                block_size.set_if_modified(event.area.size);
                 if is_void {
                     reveal.refresh();
                 }
@@ -229,6 +242,7 @@ impl Component for BlockView {
             let goal = goal_column.clone();
             let signal = caret_reveal.clone();
             move |event: Event<MouseEventData>| {
+                event.stop_propagation();
                 goal.clear();
                 let holder = holder.read();
                 let index =
@@ -239,6 +253,27 @@ impl Component for BlockView {
                     let mut state = editor.write();
                     state.set_dragging(true);
                     state.place_caret(Point { block_id: id, index }, false);
+                }
+                let point = editor.peek().caret();
+                signal.record(point, RevealOrigin::Pointer);
+                a11y_id.request_focus();
+            }
+        };
+
+        let on_block_mouse_down = {
+            let goal = goal_column.clone();
+            let signal = caret_reveal.clone();
+            move |event: Event<MouseEventData>| {
+                if !is_void {
+                    return;
+                }
+                event.stop_propagation();
+                goal.clear();
+                let mut editor = editor;
+                {
+                    let mut state = editor.write();
+                    state.set_dragging(true);
+                    state.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
                 }
                 let point = editor.peek().caret();
                 signal.record(point, RevealOrigin::Pointer);
@@ -332,7 +367,7 @@ impl Component for BlockView {
             .width(Size::fill())
             .color(text_color)
             .cursor(CursorIcon::Text)
-            .cursor_color(text_color)
+            .cursor_color(if is_void { Color::TRANSPARENT } else { text_color })
             .highlight_color(theme.color(ColorRole::TextHighlight))
             .cursor_index(caret)
             .highlights(highlights.map(|range| vec![range]))
@@ -366,18 +401,29 @@ impl Component for BlockView {
             })
             .collect::<Vec<Element>>();
 
+        let block_size = block_size();
         let element = plugins.render(BlockParts {
             block: &block,
             state: editor,
             theme: &theme,
             text,
             children,
+            block_size,
+            is_block_selected,
+            is_selection_focused,
         });
 
         rect()
             .width(Size::fill())
             .on_sized(EventHandler::new(on_block_sized).stacked())
+            .on_mouse_down(on_block_mouse_down)
             .child(element)
+            .maybe_child(block_selection_overlay(
+                &theme,
+                block_size,
+                is_block_selected && !is_void,
+                false,
+            ))
     }
 
     fn render_key(&self) -> DiffKey {
@@ -509,9 +555,9 @@ impl input::ClipboardHost for ViewClipboard {
         self.write(self.plugins.copy(editor));
     }
 
-    fn cut(&self, editor: &mut Editor) {
-        let data = self.plugins.copy(editor);
-        editor.delete_selection();
+    fn cut(&self, tx: &mut Transaction<'_>) {
+        let data = self.plugins.copy(tx);
+        tx.delete_selection();
         self.write(data);
     }
 
@@ -522,12 +568,14 @@ impl input::ClipboardHost for ViewClipboard {
         spawn_global(async move {
             if let Ok(DataValue::Text(html)) = Clipboard::get(DataFormat::Html).await {
                 let mut state = editor.write();
-                plugins.paste(&mut state, &html);
+                let mut tx = state.transaction();
+                plugins.paste(&mut tx, &html);
                 return;
             }
             if let Ok(text) = Clipboard::get_text().await {
                 let mut state = editor.write();
-                plugins.paste_plain(&mut state, &text);
+                let mut tx = state.transaction();
+                plugins.paste_plain(&mut tx, &text);
             }
         });
     }

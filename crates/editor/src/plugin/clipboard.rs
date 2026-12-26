@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
-use crate::editing::Editor;
+use crate::editing::{Editor, Transaction};
 use crate::model::{
     AttrValue, Block, BlockAttrs, BlockData, BlockId, BlockType, Inline, InlineAtom, InlineText,
     Mark, Marks, Schema,
@@ -37,28 +37,28 @@ impl Registry {
 
     /// Replace the selection with the blocks `html` carries, falling back to its
     /// text when it carries no envelope.
-    pub fn paste(&self, editor: &mut Editor, html: &str) {
-        let default_kind = editor.default_kind();
+    pub fn paste(&self, tx: &mut Transaction<'_>, html: &str) {
+        let default_kind = tx.default_kind();
         if let Some(blocks) = self.blocks_from_html(html, default_kind) {
-            editor.insert_blocks_at_selection(blocks);
+            tx.insert_blocks_at_selection(blocks);
             return;
         }
 
-        self.paste_plain(editor, &html_to_plain(html));
+        self.paste_plain(tx, &html_to_plain(html));
     }
 
     /// Replace the selection with the blocks `text` describes.
-    pub fn paste_plain(&self, editor: &mut Editor, text: &str) {
+    pub fn paste_plain(&self, tx: &mut Transaction<'_>, text: &str) {
         if text.is_empty() {
             return;
         }
 
-        if editor.is_verbatim_at_caret() {
-            editor.insert_text_at_selection(text);
+        if tx.is_verbatim_at_caret() {
+            tx.insert_text_at_selection(text);
             return;
         }
 
-        editor.insert_blocks_at_selection(blocks_from_plain(text, editor.default_kind()));
+        tx.insert_blocks_at_selection(blocks_from_plain(text, tx.default_kind()));
     }
 }
 
@@ -421,7 +421,7 @@ fn attribute(html: &str, name: &str) -> Option<String> {
 
 /// Whether the block element named `tag` holds other block elements inside it.
 fn is_container(tag: &str) -> bool {
-    matches!(tag, "blockquote" | "aside")
+    matches!(tag, "blockquote" | "aside" | "figure")
 }
 
 /// The text `html` shows, with every tag dropped and a blank line between two
@@ -443,8 +443,8 @@ fn html_to_plain(html: &str) -> String {
         match name {
             "br" => text.push('\n'),
             _ if tag.starts_with('/') => match name {
-                "p" | "div" | "blockquote" | "aside" | "nav" | "li" | "tr" | "pre" | "h1"
-                | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                "p" | "div" | "blockquote" | "aside" | "figure" | "figcaption" | "nav" | "li"
+                | "tr" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                     text.push_str("\n\n");
                 }
                 _ => {}
@@ -496,7 +496,7 @@ impl Parser<'_> {
     fn close(&mut self, name: &str) {
         match name {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "aside"
-            | "nav" | "li" => self.close_element(name),
+            | "figure" | "figcaption" | "nav" | "li" => self.close_element(name),
             "ul" | "ol" => {
                 self.lists.pop();
             }
@@ -549,9 +549,24 @@ impl Parser<'_> {
             return;
         }
 
+        if name == "img" {
+            self.close_blocks();
+            if let Some(figure) = self.open.last_mut().filter(|element| element.tag == "figure") {
+                figure.attrs.extend(attrs);
+            } else {
+                self.push(HtmlElement {
+                    tag: "img".to_string(),
+                    attrs,
+                    inlines: Vec::new(),
+                    children: Vec::new(),
+                });
+            }
+            return;
+        }
+
         match name {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "div" | "blockquote" | "aside"
-            | "nav" | "li" => self.open_element(name, attrs),
+            | "figure" | "figcaption" | "nav" | "li" => self.open_element(name, attrs),
             "ul" => self.lists.push(false),
             "ol" => self.lists.push(true),
             "br" => {
@@ -721,7 +736,9 @@ fn decode_entities(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::editing::Point;
-    use crate::model::{AtomType, BlockId, BlockRule, Document, GraphemeOffset, InlineAtom};
+    use crate::model::{
+        AtomType, BlockId, BlockRule, ChildrenRule, Document, GraphemeOffset, InlineAtom,
+    };
     use crate::plugin::{AtomPlugin, BlockPlugin, Plugin};
     use freya::prelude::*;
 
@@ -813,7 +830,11 @@ mod tests {
     fn document_json_matches_the_clipboard_envelope() {
         let mut editor = make_editor(&[(TEXT, BlockAttrs::from_number("level", 2), "Body")]);
         let id = editor.document().blocks()[0].id();
-        editor.toggle_mark(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), Mark::Bold);
+        editor.transaction().toggle_mark(
+            id,
+            GraphemeOffset::ZERO..GraphemeOffset::new(4),
+            Mark::Bold,
+        );
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
@@ -833,7 +854,11 @@ mod tests {
     fn document_json_pretty_matches_the_compact_envelope() {
         let mut editor = make_editor(&[(TEXT, BlockAttrs::from_number("level", 2), "Body")]);
         let id = editor.document().blocks()[0].id();
-        editor.toggle_mark(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), Mark::Bold);
+        editor.transaction().toggle_mark(
+            id,
+            GraphemeOffset::ZERO..GraphemeOffset::new(4),
+            Mark::Bold,
+        );
 
         let pretty = document_json_pretty(&editor);
         let pretty_value: Value = serde_json::from_str(&pretty).unwrap();
@@ -913,7 +938,10 @@ mod tests {
         assert!(html.contains("data-wysiwyg"));
 
         let mut pasted = make_editor(&[(TEXT, BlockAttrs::default(), "")]);
-        atom_registry().paste(&mut pasted, &html);
+        {
+            let mut tx = pasted.transaction();
+            atom_registry().paste(&mut tx, &html);
+        }
 
         let Inline::Atom(atom) = &pasted.document().blocks()[0].inlines()[0] else { panic!() };
         assert_eq!(atom.kind(), AtomType::new("mention"));
@@ -925,7 +953,11 @@ mod tests {
     fn a_json_envelope_round_trips_attrs_and_marks() {
         let mut editor = make_editor(&[(TEXT, BlockAttrs::from_number("level", 2), "Body")]);
         let id = editor.document().blocks()[0].id();
-        editor.toggle_mark(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), Mark::Bold);
+        editor.transaction().toggle_mark(
+            id,
+            GraphemeOffset::ZERO..GraphemeOffset::new(4),
+            Mark::Bold,
+        );
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
@@ -934,7 +966,10 @@ mod tests {
         assert!(html.contains("data-wysiwyg"));
 
         let mut pasted = make_editor(&[(TEXT, BlockAttrs::default(), "")]);
-        registry().paste(&mut pasted, &html);
+        {
+            let mut tx = pasted.transaction();
+            registry().paste(&mut tx, &html);
+        }
 
         assert_eq!(pasted.document().blocks()[0].attrs().number("level"), Some(2));
         assert!(
@@ -948,7 +983,10 @@ mod tests {
     fn a_blank_line_starts_a_block_and_a_single_newline_stays_inside_it() {
         let mut editor = make_editor(&[(TEXT, BlockAttrs::default(), "")]);
 
-        registry().paste_plain(&mut editor, "one\ntwo\n\nthree");
+        {
+            let mut tx = editor.transaction();
+            registry().paste_plain(&mut tx, "one\ntwo\n\nthree");
+        }
 
         assert_eq!(texts(&editor), ["one\ntwo", "three"]);
     }
@@ -957,7 +995,10 @@ mod tests {
     fn an_html_fragment_pastes_its_text() {
         let mut editor = make_editor(&[(TEXT, BlockAttrs::default(), "")]);
 
-        registry().paste(&mut editor, "<p>one &amp; two</p><p>three</p>");
+        {
+            let mut tx = editor.transaction();
+            registry().paste(&mut tx, "<p>one &amp; two</p><p>three</p>");
+        }
 
         assert_eq!(texts(&editor), ["one & two", "three"]);
     }
@@ -1084,6 +1125,33 @@ mod tests {
     }
 
     #[test]
+    fn a_figure_reads_the_img_attrs_and_keeps_only_its_figcaption_child() {
+        let elements = parse_html(
+            "<figure data-plugin-image=\"\"><img src=\"https://example.com/a.png\"><figcaption>cap</figcaption></figure>",
+        );
+
+        assert_eq!(elements.len(), 1);
+        assert_eq!(elements[0].tag, "figure");
+        assert_eq!(elements[0].attrs.get("src"), Some(&"https://example.com/a.png".to_string()));
+        assert_eq!(elements[0].children.len(), 1);
+        assert_eq!(elements[0].children[0].tag, "figcaption");
+        assert_eq!(
+            elements[0].children[0].inlines,
+            [Inline::Text(InlineText::new("cap", Marks::default()))]
+        );
+    }
+
+    #[test]
+    fn a_standalone_img_element_carries_its_src() {
+        let elements = parse_html("<p>a</p><img src=\"https://example.com/b.png\"><p>c</p>");
+
+        assert_eq!(elements.len(), 3);
+        assert_eq!(elements[1].tag, "img");
+        assert_eq!(elements[1].attrs.get("src"), Some(&"https://example.com/b.png".to_string()));
+        assert!(elements[1].children.is_empty());
+    }
+
+    #[test]
     fn a_copied_quote_carries_its_child_and_leaves_the_rest_out() {
         let mut quote = Block::with_text(BlockId::new(), QUOTE, "own");
         let child = Block::with_text(BlockId::new(), TEXT, "child");
@@ -1091,7 +1159,9 @@ mod tests {
         let (quote_id, child_id) = (quote.id(), child.id());
         quote.children.push(child);
         quote.children.push(after);
-        let mut editor = Editor::new(Document::from_tree(vec![quote]), Schema::new(TEXT));
+        let mut schema = Schema::new(TEXT);
+        schema.insert(QUOTE, BlockRule { children: ChildrenRule::Any, ..BlockRule::default() });
+        let mut editor = Editor::new(Document::from_tree(vec![quote]), schema);
         editor.place_caret(Point { block_id: quote_id, index: GraphemeOffset::ZERO }, false);
         editor.place_caret(Point { block_id: child_id, index: GraphemeOffset::new(5) }, true);
 
