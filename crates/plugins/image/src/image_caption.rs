@@ -106,15 +106,14 @@ fn split_caption(editor: &mut Editor) -> bool {
     if !is_image_child(editor) {
         return false;
     }
-    let (start, end) = editor.get_selection_points();
-    if start != end {
-        let mut tx = editor.transaction();
-        tx.delete_selection();
-    }
-    let caret = editor.caret();
     let default_kind = editor.default_kind();
     let created = {
         let mut tx = editor.transaction();
+        let (start, end) = tx.get_selection_points();
+        if start != end {
+            tx.delete_selection();
+        }
+        let caret = tx.caret();
         tx.split_block(caret.block_id, caret.index, default_kind, BlockAttrs::default())
     };
     let Some(created) = created else {
@@ -122,10 +121,6 @@ fn split_caption(editor: &mut Editor) -> bool {
     };
 
     editor.place_caret(Point { block_id: created, index: GraphemeOffset::ZERO }, false);
-    {
-        let mut tx = editor.transaction();
-        tx.outdent_at_selection();
-    }
     editor.refocus_at_selection();
     true
 }

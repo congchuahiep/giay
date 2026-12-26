@@ -118,7 +118,7 @@ fn registry() -> Registry {
         Box::new(Heading),
         Box::new(Quote),
         Box::new(Toc),
-        Box::new(Callout),
+        Box::new(Callout::new()),
         Box::new(Bullet),
         Box::new(Numbered),
         Box::new(Task),

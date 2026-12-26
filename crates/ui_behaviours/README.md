@@ -2,7 +2,7 @@
 
 Interaction behaviors for Freya components.
 
-Instead of a finished component, `ui_behaviours` gives you the pieces that make up a control: a popup that opens, measures, and places itself; a listbox that tracks the highlighted item; a selection that remembers the chosen value; a binding that reports value changes; and a scroll viewport that offsets its content on the mouse wheel and draws its own scrollbar. Combine only the pieces a component needs.
+Instead of a finished component, `ui_behaviours` gives you the pieces that make up a control: a popup that opens, measures, and places itself; a listbox that tracks the highlighted item; a gridbox that tracks the highlighted cell in a two-dimensional grid; a selection that remembers the chosen value; a binding that reports value changes; and a scroll viewport that offsets its content on the mouse wheel and draws its own scrollbar. Combine only the pieces a component needs.
 
 See `DECISIONS.md` for settled decisions and open work.
 
@@ -10,6 +10,7 @@ See `DECISIONS.md` for settled decisions and open work.
 | --- | --- |
 | `use_popup` | Opens and closes a floating panel, measures its trigger, and places the panel inside a viewport. |
 | `use_listbox` | Tracks the highlighted item and moves it with ArrowUp and ArrowDown. |
+| `use_gridbox` | Tracks the highlighted cell in a grid with a given column count and moves it with the four arrow keys. Left and right wrap; up and down stay in the same column when the next row has no such cell. |
 | `use_selection` | Chooses one value and remembers it over a binding. |
 | `use_binding` | Holds a value and reports changes through a callback. |
 | `use_scroll` | Clips a vertical viewport, scrolls its content with the mouse wheel or touchpad (tunable with `with_speed` and `with_touchpad_speed`), clamps the offset at both ends, consumes the wheel at those ends so outer viewports stay still, reveals an area with `scroll_to`, `scroll_by`, and `reveal`, and includes a styled vertical scrollbar with thumb drag, track presses, auto-hide in seconds (`with_auto_hide`), and overlay or fixed reserved gutter placement (`with_scrollbar_placement`). |

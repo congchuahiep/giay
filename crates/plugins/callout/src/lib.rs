@@ -4,11 +4,11 @@ mod picker;
 
 use editor::{
     Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, ChildrenRule,
-    HtmlElement, Plugin,
+    Editor, HtmlElement, Key, Modifiers, Plugin,
 };
 use freya::prelude::*;
 
-use picker::icon_picker;
+use picker::{Pickers, icon_picker, icon_picker_on_key, new_pickers};
 
 /// The kind of a callout.
 pub const KIND: BlockType = BlockType::new("callout");
@@ -53,8 +53,24 @@ const DATA_ICON: &str = "data-icon";
 const DATA_COLOR: &str = "data-color";
 
 /// A callout: an icon and a tinted surface around a line of text and the blocks
-/// inside it.
-pub struct Callout;
+/// inside it. Pressing `Ctrl+Enter` in the callout opens its icon picker.
+pub struct Callout {
+    pickers: Pickers,
+}
+
+impl Callout {
+    /// Creates a callout plugin with no open icon picker.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { pickers: new_pickers() }
+    }
+}
+
+impl Default for Callout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Plugin for Callout {
     fn block_at(&self) -> Option<&dyn BlockPlugin> {
@@ -89,10 +105,14 @@ impl BlockPlugin for Callout {
         KIND
     }
 
+    fn on_key(&self, editor: &mut Editor, key: &Key, modifiers: Modifiers) -> bool {
+        icon_picker_on_key(&self.pickers, editor, key, modifiers)
+    }
+
     fn render(&self, parts: BlockParts<'_>) -> Element {
         let role = role_of(parts.block);
         let accent = parts.theme.color(role);
-        let icon = icon_picker(parts.block, parts.state);
+        let icon = icon_picker(parts.block.id(), parts.state, self.pickers.clone());
 
         Element::from(
             rect()
@@ -122,8 +142,12 @@ impl BlockPlugin for Callout {
 
 /// The icon `block` draws: its own when the picker offers it, otherwise the
 /// default.
-fn icon_of(block: &Block) -> &str {
-    block.attrs().text(ICON).filter(|icon| ICONS.contains(icon)).unwrap_or(DEFAULT_ICON)
+fn icon_of(block: &Block) -> &'static str {
+    block
+        .attrs()
+        .text(ICON)
+        .and_then(|icon| ICONS.iter().copied().find(|candidate| *candidate == icon))
+        .unwrap_or(DEFAULT_ICON)
 }
 
 /// The name of the color `block` draws: its own when the palette offers it,
@@ -145,7 +169,9 @@ fn role_of(block: &Block) -> ColorRole {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor::{Document, Editor, GraphemeOffset, Point, Registry, Schema};
+    use editor::{Document, Editor, EditorView, GraphemeOffset, Point, Registry, Schema};
+    use freya::elements::paragraph::Paragraph;
+    use freya_testing::prelude::*;
 
     /// The kind the editor falls back to.
     const TEXT: BlockType = BlockType::new("text");
@@ -156,7 +182,7 @@ mod tests {
 
     fn editor(blocks: &[(BlockType, BlockAttrs, &str)]) -> Editor {
         let mut schema = Schema::new(TEXT);
-        schema.insert(KIND, Callout.rule());
+        schema.insert(KIND, Callout::new().rule());
 
         Editor::new(
             Document::from_blocks(blocks.iter().map(|(kind, attrs, text)| {
@@ -177,19 +203,19 @@ mod tests {
 
     #[test]
     fn a_callout_holds_blocks_inside_it() {
-        assert_eq!(Callout.rule().children, ChildrenRule::Any);
+        assert_eq!(Callout::new().rule().children, ChildrenRule::Any);
     }
 
     #[test]
     fn enter_does_not_continue_a_callout() {
-        assert!(!Callout.rule().is_continuation);
-        assert!(!Callout.rule().is_void);
+        assert!(!Callout::new().rule().is_continuation);
+        assert!(!Callout::new().rule().is_void);
     }
 
     #[test]
     fn a_callout_reads_its_icon_and_color_from_html() {
         let element = element("aside", &[(DATA_ICON, "⚠️"), (DATA_COLOR, "red")]);
-        let data = Callout.from_html(&element).unwrap();
+        let data = Callout::new().from_html(&element).unwrap();
 
         assert_eq!(data.kind, KIND);
         assert_eq!(data.attrs.text(ICON), Some("⚠️"));
@@ -198,7 +224,7 @@ mod tests {
 
     #[test]
     fn a_callout_without_html_attrs_keeps_no_attrs() {
-        let data = Callout.from_html(&element("aside", &[])).unwrap();
+        let data = Callout::new().from_html(&element("aside", &[])).unwrap();
 
         assert_eq!(data.attrs, BlockAttrs::default());
     }
@@ -209,7 +235,7 @@ mod tests {
         let block = &editor.document().blocks()[0];
 
         assert_eq!(
-            Callout.html(block, "a"),
+            Callout::new().html(block, "a"),
             "<aside data-icon=\"⚠️\" data-color=\"red\">a</aside>"
         );
     }
@@ -225,12 +251,12 @@ mod tests {
 
     #[test]
     fn a_paragraph_element_is_not_a_callout() {
-        assert!(Callout.from_html(&element("p", &[])).is_none());
+        assert!(Callout::new().from_html(&element("p", &[])).is_none());
     }
 
     #[test]
     fn a_callout_aside_pastes_with_its_icon_color_and_child() {
-        let registry = Registry::new(vec![Box::new(Callout)]);
+        let registry = Registry::new(vec![Box::new(Callout::new())]);
         let mut editor = editor(&[(TEXT, BlockAttrs::default(), "")]);
 
         {
@@ -249,6 +275,129 @@ mod tests {
         assert_eq!(block.children()[0].text_plain(), "child");
     }
 
+    fn launch(editor: Editor) -> (TestingRunner, State<Editor>) {
+        let registry = Registry::new(vec![Box::new(Callout::new())]);
+        TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                rect().expanded().child(EditorView::new(editor, registry))
+            },
+            (500., 400.).into(),
+            move |runner| {
+                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(editor.clone()))
+            },
+            1.,
+        )
+    }
+
+    fn sync(runner: &mut TestingRunner) {
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+    }
+
+    fn label_area(runner: &TestingRunner, text: &str) -> Option<Area> {
+        runner.find(|node, element| {
+            Label::try_downcast(element)
+                .filter(|label| label.text == text)
+                .map(|_| node.layout().area)
+        })
+    }
+
+    fn paragraph_area(runner: &TestingRunner, text: &str) -> Option<Area> {
+        runner.find(|node, element| {
+            Paragraph::try_downcast(element)
+                .filter(|paragraph| {
+                    paragraph.spans.iter().map(|span| span.text.as_ref()).collect::<String>()
+                        == text
+                })
+                .map(|_| node.layout().area)
+        })
+    }
+
+    fn open_picker(runner: &mut TestingRunner) {
+        let area = paragraph_area(runner, "note").expect("callout text");
+        runner.click_cursor((
+            (area.origin.x + area.size.width / 2.) as f64,
+            (area.origin.y + area.size.height / 2.) as f64,
+        ));
+        sync(runner);
+        runner.send_event(PlatformEvent::Keyboard {
+            name: KeyboardEventName::KeyDown,
+            key: Key::Named(NamedKey::Enter),
+            code: Code::Unidentified,
+            modifiers: Modifiers::CONTROL,
+        });
+        sync(runner);
+    }
+
+    #[test]
+    fn the_icon_picker_opens_with_a_shortcut_and_uses_six_square_columns() {
+        let schema = Registry::new(vec![Box::new(Callout::new())]).schema(KIND);
+        let editor =
+            Editor::new(Document::from_blocks([BlockData::from_text(KIND, "note")]), schema);
+        let (mut runner, _) = launch(editor);
+        sync(&mut runner);
+        assert!(label_area(&runner, "⚠️").is_none());
+
+        open_picker(&mut runner);
+        assert!(label_area(&runner, "⚠️").is_some());
+
+        let cells = runner.find_many(|node, element| {
+            Rect::try_downcast(element)
+                .filter(|_| node.layout().area.size.width == 32.)
+                .filter(|_| node.layout().area.size.height == 32.)
+                .map(|_| node.layout().area)
+        });
+        assert_eq!(cells.len(), ICONS.len());
+        let first_row = cells.iter().filter(|area| area.origin.y == cells[0].origin.y).count();
+        assert_eq!(first_row, 6);
+        let steps = cells
+            .iter()
+            .filter(|area| area.origin.y == cells[0].origin.y)
+            .map(|area| area.origin.x)
+            .collect::<Vec<_>>();
+        for pair in steps.windows(2) {
+            assert!((pair[1] - pair[0] - steps[1] + steps[0]).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn the_icon_picker_moves_with_arrows_and_chooses_with_enter() {
+        let schema = Registry::new(vec![Box::new(Callout::new())]).schema(KIND);
+        let editor =
+            Editor::new(Document::from_blocks([BlockData::from_text(KIND, "note")]), schema);
+        let (mut runner, state) = launch(editor);
+        sync(&mut runner);
+
+        open_picker(&mut runner);
+        runner.press_key(Key::Named(NamedKey::ArrowRight));
+        sync(&mut runner);
+        runner.press_key(Key::Named(NamedKey::Enter));
+        sync(&mut runner);
+
+        let block = state.read().document().blocks()[0].id();
+        assert_eq!(state.read().document().block(block).unwrap().attrs().text(ICON), Some("⚠️"));
+        assert!(label_area(&runner, "🚀").is_none());
+    }
+
+    #[test]
+    fn escape_closes_the_icon_picker() {
+        let schema = Registry::new(vec![Box::new(Callout::new())]).schema(KIND);
+        let editor =
+            Editor::new(Document::from_blocks([BlockData::from_text(KIND, "note")]), schema);
+        let (mut runner, _) = launch(editor);
+        sync(&mut runner);
+
+        open_picker(&mut runner);
+        assert!(label_area(&runner, "🚀").is_some());
+        runner.press_key(Key::Named(NamedKey::Escape));
+        sync(&mut runner);
+        assert!(label_area(&runner, "🚀").is_none());
+    }
+
     #[test]
     fn a_callout_keeps_its_icon_color_and_child_through_copy_and_paste() {
         let mut source =
@@ -263,7 +412,7 @@ mod tests {
         source.place_caret(Point { block_id: callout, index: GraphemeOffset::ZERO }, false);
         source.place_caret(Point { block_id: child, index: GraphemeOffset::new(5) }, true);
 
-        let registry = Registry::new(vec![Box::new(Callout)]);
+        let registry = Registry::new(vec![Box::new(Callout::new())]);
         let (_, html) = registry.copy(&source).unwrap();
 
         let mut pasted = editor(&[(TEXT, BlockAttrs::default(), "")]);

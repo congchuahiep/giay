@@ -5,6 +5,7 @@
 mod scrollbar;
 
 pub mod binding;
+pub mod gridbox;
 pub mod listbox;
 pub mod popup;
 pub mod scroll;
@@ -12,6 +13,7 @@ pub mod scroll_reveal;
 pub mod selection;
 
 pub use binding::{Binding, use_binding};
+pub use gridbox::{Gridbox, use_gridbox};
 pub use listbox::{Listbox, use_listbox};
 pub use popup::{Popup, Slot, use_popup};
 pub use scroll::{

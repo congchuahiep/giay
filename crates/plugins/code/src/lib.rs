@@ -7,8 +7,8 @@ mod theme;
 pub use theme::CodeColor;
 
 use editor::{
-    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor, HtmlElement, Key,
-    Modifiers, NamedKey, Plugin,
+    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor, GraphemeOffset,
+    HtmlElement, Key, Modifiers, NamedKey, Plugin, Point, len_graphemes, slice_graphemes,
 };
 use freya::prelude::*;
 
@@ -18,7 +18,7 @@ pub const KIND: BlockType = BlockType::new("code");
 /// The attribute a code block stores its language in.
 pub const LANGUAGE: &str = "language";
 
-/// The spaces Tab writes.
+/// The spaces Tab writes, and the most Shift+Tab removes from a line.
 const INDENT: &str = "    ";
 
 /// The monospace family the platform is most likely to have.
@@ -32,6 +32,100 @@ const FONT_FAMILY: &str = if cfg!(target_os = "windows") {
 
 /// A code block: monospace text, where Enter writes a newline in the block.
 pub struct Code;
+
+/// Removes up to one indent from the caret line or every selected line.
+fn dedent(editor: &mut Editor) -> bool {
+    let caret = editor.caret();
+    let block = caret.block_id;
+    let Some(text) = editor.block_text(block) else {
+        return false;
+    };
+    let (start, end) = editor.get_selection_points();
+    if start.block_id != block || end.block_id != block {
+        return false;
+    }
+
+    let ranges = dedent_ranges(&text, start.index, end.index);
+    if ranges.is_empty() {
+        return false;
+    }
+
+    let next_start = shifted_offset(start.index, &ranges);
+    let next_end = shifted_offset(end.index, &ranges);
+    {
+        let mut tx = editor.transaction();
+        for (line_start, count) in ranges.iter().rev() {
+            let line_end = GraphemeOffset::new(line_start.get() + count.get());
+            tx.remove_range(block, *line_start..line_end);
+        }
+    }
+
+    if start == end {
+        editor.place_caret(Point { block_id: block, index: next_start }, false);
+    } else {
+        editor.place_caret(Point { block_id: block, index: next_start }, false);
+        editor.place_caret(Point { block_id: block, index: next_end }, true);
+    }
+    true
+}
+
+/// The ranges to remove from `text` for the lines between `start` and `end`.
+fn dedent_ranges(
+    text: &str,
+    start: GraphemeOffset,
+    end: GraphemeOffset,
+) -> Vec<(GraphemeOffset, GraphemeOffset)> {
+    let total = len_graphemes(text);
+    let mut starts = vec![GraphemeOffset::ZERO];
+    starts.extend(
+        text.match_indices('\n')
+            .map(|(byte, _)| GraphemeOffset::new(len_graphemes(&text[..byte + 1]))),
+    );
+    let line_of =
+        |offset: GraphemeOffset| starts.partition_point(|start| *start <= offset).saturating_sub(1);
+    let first = line_of(start);
+    let last = if start == end {
+        first
+    } else {
+        let end_line = line_of(end);
+        if end_line > first && starts.get(end_line).copied() == Some(end) {
+            end_line - 1
+        } else {
+            end_line
+        }
+    };
+
+    starts[first..=last]
+        .iter()
+        .filter_map(|line_start| {
+            let remaining = slice_graphemes(text, *line_start..GraphemeOffset::new(total));
+            let count = remaining
+                .chars()
+                .take(INDENT.len())
+                .take_while(|character| *character == ' ')
+                .count();
+            (count > 0).then(|| (*line_start, GraphemeOffset::new(count)))
+        })
+        .collect()
+}
+
+/// The offset `offset` moves to after removing `ranges`.
+fn shifted_offset(
+    offset: GraphemeOffset,
+    ranges: &[(GraphemeOffset, GraphemeOffset)],
+) -> GraphemeOffset {
+    let mut index = offset.get();
+    for (line_start, count) in ranges {
+        let start = line_start.get();
+        let end = start + count.get();
+        if index >= end {
+            index -= count.get();
+        } else if index > start {
+            index = start;
+        }
+    }
+    GraphemeOffset::new(index)
+}
 
 impl Plugin for Code {
     fn block_at(&self) -> Option<&dyn BlockPlugin> {
@@ -74,7 +168,8 @@ impl BlockPlugin for Code {
             //    texts differ;
             // 3. an inline placeholder with the tab's width, whose byte offsets
             //    must match what `measured_cursor_rect` walks.
-            NamedKey::Tab => {
+            NamedKey::Tab if modifiers == Modifiers::SHIFT => return dedent(editor),
+            NamedKey::Tab if modifiers.is_empty() => {
                 let mut tx = editor.transaction();
                 tx.insert_text_at_selection(INDENT);
             }
@@ -174,6 +269,55 @@ mod tests {
 
         assert!(handled);
         assert_eq!(text(&editor), INDENT);
+    }
+
+    #[test]
+    fn shift_tab_dedents_the_current_line() {
+        let mut editor = editor();
+        {
+            let mut tx = editor.transaction();
+            tx.insert_text_at_selection("    let x = 1;");
+        }
+
+        let handled =
+            BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Tab), Modifiers::SHIFT);
+
+        assert!(handled);
+        assert_eq!(text(&editor), "let x = 1;");
+        assert_eq!(editor.caret().index, GraphemeOffset::new(10));
+    }
+
+    #[test]
+    fn shift_tab_dedents_every_selected_line() {
+        let mut editor = editor();
+        {
+            let mut tx = editor.transaction();
+            tx.insert_text_at_selection("  one\n      two\nthree");
+        }
+        let block = editor.document().blocks()[0].id();
+        editor.place_caret(Point { block_id: block, index: GraphemeOffset::ZERO }, false);
+        editor.place_caret(Point { block_id: block, index: GraphemeOffset::new(21) }, true);
+
+        let handled =
+            BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Tab), Modifiers::SHIFT);
+
+        assert!(handled);
+        assert_eq!(text(&editor), "one\n  two\nthree");
+    }
+
+    #[test]
+    fn shift_tab_without_indent_falls_back() {
+        let mut editor = editor();
+        {
+            let mut tx = editor.transaction();
+            tx.insert_text_at_selection("let x = 1;");
+        }
+
+        let handled =
+            BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Tab), Modifiers::SHIFT);
+
+        assert!(!handled);
+        assert_eq!(text(&editor), "let x = 1;");
     }
 
     #[test]

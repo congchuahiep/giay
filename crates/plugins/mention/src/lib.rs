@@ -217,7 +217,15 @@ impl Component for MentionMenu {
             matching(&self.people, &self.query.text).into_iter().cloned().collect();
         let listbox = use_listbox(matches.len());
         let scroll = use_scroll();
-        *self.controls.borrow_mut() = Some(Controls { listbox, popup });
+        let controls = Controls { listbox, popup };
+        let slot = self.controls.clone();
+        use_side_effect_with_deps(&controls, move |controls| {
+            *slot.borrow_mut() = Some(*controls);
+        });
+        let slot = self.controls.clone();
+        use_drop(move || {
+            slot.borrow_mut().take();
+        });
 
         let query_key = (self.query.block, self.query.text.clone());
         use_side_effect_with_deps(&query_key, move |_| popup.open());
@@ -325,7 +333,7 @@ impl Component for MentionRow {
                 .corner_radius(6.)
                 .cursor(CursorIcon::Pointer)
                 .background(if self.highlighted {
-                    theme.color(ColorRole::Active)
+                    theme.color(ColorRole::TextHighlight)
                 } else {
                     Color::TRANSPARENT
                 })
@@ -380,6 +388,33 @@ mod tests {
             Point { block_id, index: GraphemeOffset::new(len_graphemes(text)) },
             false,
         );
+    }
+
+    #[test]
+    fn unmounting_the_menu_clears_the_controls_handle() {
+        let mention = Mention::new(people());
+        let controls = mention.controls.clone();
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(mention)]);
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, "")]),
+            registry.schema(TEXT),
+        );
+        let (mut runner, state) = launch_registry(registry, editor);
+        sync(&mut runner);
+        click_paragraph(&mut runner);
+
+        runner.write_text("@");
+        sync(&mut runner);
+        assert!(controls.borrow().is_some());
+
+        let block = state.read().document().blocks()[0].id();
+        runner.press_key(Key::Named(NamedKey::Backspace));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert!(controls.borrow().is_none());
+        assert_eq!(state.read().block_len(block), Some(GraphemeOffset::ZERO));
+        assert!(label_area(&runner, "@Alice").is_none());
     }
 
     #[test]
@@ -508,7 +543,10 @@ mod tests {
 
     fn launch(editor: Editor) -> (TestingRunner, State<Editor>) {
         let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+        launch_registry(registry, editor)
+    }
 
+    fn launch_registry(registry: Registry, editor: Editor) -> (TestingRunner, State<Editor>) {
         TestingRunner::new(
             move || {
                 let editor = use_consume::<State<Editor>>();
@@ -524,10 +562,43 @@ mod tests {
         )
     }
 
+    fn launch_with_theme(editor: Editor) -> (TestingRunner, State<Editor>, State<Theme>) {
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+        let theme_handle = Rc::new(RefCell::new(None::<State<Theme>>));
+        let captured = theme_handle.clone();
+        let (runner, state) = TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                rect().expanded().child(EditorView::new(editor, registry))
+            },
+            (500., 400.).into(),
+            move |runner| {
+                runner.provide_root_context(|| {
+                    let theme = State::create(light_theme());
+                    *captured.borrow_mut() = Some(theme);
+                    theme
+                });
+                runner.provide_root_context(|| State::create(editor.clone()))
+            },
+            1.,
+        );
+        let theme = *theme_handle.borrow().as_ref().expect("theme state");
+        (runner, state, theme)
+    }
+
     fn label_area(runner: &TestingRunner, text: &str) -> Option<Area> {
         runner.find(|node, element| {
             Label::try_downcast(element)
                 .filter(|label| label.text == text)
+                .map(|_| node.layout().area)
+        })
+    }
+
+    fn highlight_areas(runner: &TestingRunner, color: Color) -> Vec<Area> {
+        runner.find_many(|node, element| {
+            Rect::try_downcast(element)
+                .filter(|rect| rect.style.background.as_color() == Some(color))
                 .map(|_| node.layout().area)
         })
     }
@@ -654,6 +725,30 @@ mod tests {
         sync(&mut runner);
 
         assert!(label_area(&runner, "@Alice").is_some());
+    }
+
+    #[test]
+    fn arrow_keys_move_the_visible_highlight() {
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
+        let editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, "")]),
+            registry.schema(TEXT),
+        );
+        let (mut runner, _, theme) = launch_with_theme(editor);
+        sync(&mut runner);
+        click_paragraph(&mut runner);
+
+        runner.write_text("@");
+        sync(&mut runner);
+        let highlight = theme.read().color(ColorRole::TextHighlight);
+        let before = highlight_areas(&runner, highlight);
+        assert_eq!(before.len(), 1);
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        sync(&mut runner);
+        let after = highlight_areas(&runner, highlight);
+        assert_eq!(after.len(), 1);
+        assert!(after[0].origin.y > before[0].origin.y);
     }
 
     #[test]
