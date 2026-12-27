@@ -20,6 +20,9 @@ const CELL_GAP: f32 = 2.;
 /// The padding inside the picker panel, in pixels.
 const PANEL_PADDING: f32 = 6.;
 
+/// The width and height of the icon box, in pixels.
+const ICON_BOX_SIZE: f32 = 24.;
+
 /// The width of the picker panel, in pixels: six 32px cells, five 2px gaps
 /// and 6px padding on each side.
 const PANEL_WIDTH: f32 = 214.;
@@ -122,9 +125,12 @@ impl Component for IconPicker {
         let active_index = ICONS.iter().position(|icon| *icon == active).unwrap_or(0);
         let trigger = popup.trigger(
             rect()
+                .width(Size::px(ICON_BOX_SIZE))
+                .height(Size::px(ICON_BOX_SIZE))
+                .center()
                 .cursor(CursorIcon::Pointer)
-                .padding(Gaps::new_all(4.))
                 .corner_radius(6.)
+                .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
                 .on_press(move |event: Event<PressEventData>| {
                     event.stop_propagation();
                     let opening = !popup.is_open();
@@ -159,10 +165,12 @@ impl Component for IconPicker {
                 .padding(Gaps::new_all(PANEL_PADDING))
                 .vertical()
                 .spacing(CELL_GAP)
+                .cursor(CursorIcon::Pointer)
                 .background(theme.color(ColorRole::SurfaceSecondary))
                 .corner_radius(10.)
                 .border(Border::new().fill(theme.color(ColorRole::Border)).width(1.))
                 .color(theme.color(ColorRole::TextPrimary))
+                .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
                 .on_press(|event: Event<PressEventData>| event.stop_propagation())
                 .children(rows),
             bounds,
@@ -206,6 +214,7 @@ impl Component for IconOption {
             .height(Size::px(CELL_SIZE))
             .center()
             .corner_radius(6.)
+            .cursor(CursorIcon::Pointer)
             .background(background)
             .border(border)
             .on_pointer_enter(move |_| hovering.set_if_modified(true))

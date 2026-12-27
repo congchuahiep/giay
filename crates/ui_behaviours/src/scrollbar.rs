@@ -129,22 +129,23 @@ impl Scrollbar {
     }
 
     fn press_thumb(&self, event: &Event<PointerEventData>) {
-        if !event.data().is_primary() {
+        if !event.data().is_primary() || self.geometry().is_none() {
             return;
         }
-        let Some(geometry) = self.geometry() else {
-            return;
-        };
 
         event.stop_propagation();
         event.prevent_default();
-        self.scroll.set_hovered(true);
-        let mut dragging = self.dragging;
-        dragging.set_if_modified(Some(Drag {
-            pointer_y: event.global_location().y as f32,
-            offset: self.scroll.offset().clamp(0., geometry.range),
-        }));
-        self.reset_idle();
+        self.start_thumb_drag(event.global_location().y as f32);
+    }
+
+    fn press_thumb_mouse(&self, event: &Event<MouseEventData>) {
+        if event.button != Some(MouseButton::Left) || self.geometry().is_none() {
+            return;
+        }
+
+        event.stop_propagation();
+        event.prevent_default();
+        self.start_thumb_drag(event.global_location.y as f32);
     }
 
     fn press_track(&self, event: &Event<PointerEventData>) {
@@ -160,14 +161,31 @@ impl Scrollbar {
         }
 
         event.prevent_default();
-        self.scroll.set_hovered(true);
-        let thumb_top = (event.element_location().y as f32 - MARGIN).clamp(0., geometry.travel);
-        let offset = thumb_top / geometry.travel * geometry.range;
-        self.scroll.scroll_to(offset);
-        let mut dragging = self.dragging;
-        dragging
-            .set_if_modified(Some(Drag { pointer_y: event.global_location().y as f32, offset }));
-        self.reset_idle();
+        self.start_track_press(
+            geometry,
+            event.element_location().y as f32,
+            event.global_location().y as f32,
+        );
+    }
+
+    fn press_track_mouse(&self, event: &Event<MouseEventData>) {
+        event.stop_propagation();
+        if event.button != Some(MouseButton::Left) {
+            return;
+        }
+        let Some(geometry) = self.geometry() else {
+            return;
+        };
+        if geometry.travel <= 0. {
+            return;
+        }
+
+        event.prevent_default();
+        self.start_track_press(
+            geometry,
+            event.element_location.y as f32,
+            event.global_location.y as f32,
+        );
     }
 
     fn release(&self, event: &Event<PointerEventData>) {
@@ -184,6 +202,30 @@ impl Scrollbar {
         if let Some(idle) = self.idle {
             idle.reset();
         }
+    }
+
+    fn start_thumb_drag(&self, pointer_y: f32) {
+        let Some(geometry) = self.geometry() else {
+            return;
+        };
+
+        self.scroll.set_hovered(true);
+        let mut dragging = self.dragging;
+        dragging.set_if_modified(Some(Drag {
+            pointer_y,
+            offset: self.scroll.offset().clamp(0., geometry.range),
+        }));
+        self.reset_idle();
+    }
+
+    fn start_track_press(&self, geometry: Geometry, element_y: f32, pointer_y: f32) {
+        self.scroll.set_hovered(true);
+        let thumb_top = (element_y - MARGIN).clamp(0., geometry.travel);
+        let offset = thumb_top / geometry.travel * geometry.range;
+        self.scroll.scroll_to(offset);
+        let mut dragging = self.dragging;
+        dragging.set_if_modified(Some(Drag { pointer_y, offset }));
+        self.reset_idle();
     }
 }
 
@@ -225,13 +267,22 @@ impl Component for ScrollbarView {
         let (thumb_width, thumb_right) =
             if active { (ACTIVE_THUMB_WIDTH, 3.) } else { (THUMB_WIDTH, 4.) };
         let track_length = (geometry.viewport_height - MARGIN * 2.).max(0.);
+        // Scrollbar hit areas sit on the overlay layer and claim mouse presses,
+        // so a block hit shell cannot swallow the press that starts a drag.
         let thumb = rect()
+            .layer(Layer::Overlay)
             .position(Position::new_absolute().top(MARGIN + geometry.thumb_offset).left(0.))
             .width(Size::px(BAR_WIDTH))
             .height(Size::px(geometry.thumb_length))
             .on_pointer_down(
                 EventHandler::new(move |event: Event<PointerEventData>| {
                     scrollbar.press_thumb(&event);
+                })
+                .stacked(),
+            )
+            .on_mouse_down(
+                EventHandler::new(move |event: Event<MouseEventData>| {
+                    scrollbar.press_thumb_mouse(&event);
                 })
                 .stacked(),
             )
@@ -244,12 +295,19 @@ impl Component for ScrollbarView {
                     .background(if active { style.active_thumb } else { style.thumb }),
             );
         rect()
+            .layer(Layer::Overlay)
             .position(Position::new_absolute().top(0.).right(right))
             .width(Size::px(if visible { BAR_WIDTH } else { 0. }))
             .height(Size::px(if visible { geometry.viewport_height } else { 0. }))
             .on_pointer_down(
                 EventHandler::new(move |event: Event<PointerEventData>| {
                     scrollbar.press_track(&event);
+                })
+                .stacked(),
+            )
+            .on_mouse_down(
+                EventHandler::new(move |event: Event<MouseEventData>| {
+                    scrollbar.press_track_mouse(&event);
                 })
                 .stacked(),
             )

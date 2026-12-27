@@ -3,7 +3,7 @@
 use block_heading::{KIND as HEADING, LEVEL};
 use editor::{
     Block, BlockData, BlockId, BlockParts, BlockPlugin, BlockRule, BlockType, Document, Editor,
-    GraphemeOffset, HtmlElement, Inline, Marks, Plugin, Point, block_selection_overlay,
+    GraphemeOffset, HtmlElement, Inline, Marks, Plugin, Point, block_selection_fill, focus_ring,
 };
 use freya::prelude::*;
 
@@ -47,9 +47,9 @@ impl BlockPlugin for Toc {
             state,
             text,
             theme,
-            block_size,
+            content_size,
             is_block_selected,
-            is_selection_focused,
+            is_caret_focused,
             ..
         } = parts;
 
@@ -59,12 +59,10 @@ impl BlockPlugin for Toc {
                 .vertical()
                 .child(text.height(Size::px(0.)).color(Color::TRANSPARENT))
                 .child(TocView::new(state))
-                .maybe_child(block_selection_overlay(
-                    theme,
-                    block_size,
-                    is_block_selected,
-                    is_selection_focused,
-                )),
+                .maybe_child(
+                    is_block_selected.then(|| block_selection_fill(theme, content_size)).flatten(),
+                )
+                .maybe_child(is_caret_focused.then(|| focus_ring(theme, content_size))),
         )
     }
 

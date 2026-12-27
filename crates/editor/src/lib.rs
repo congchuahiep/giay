@@ -20,7 +20,7 @@ pub use model::{
     slice_graphemes,
 };
 pub use plugin::{
-    AtomPlugin, BlockParts, BlockPlugin, CaretSelection, HtmlElement, Plugin, Registry,
-    document_json, document_json_pretty,
+    AtomPlugin, BODY_LINE_HEIGHT, BlockParts, BlockPlugin, CaretSelection, HtmlElement, Plugin,
+    Registry, document_json, document_json_pretty,
 };
-pub use view::{EditorView, PluginOverlays, block_selection_overlay};
+pub use view::{EditorView, PluginOverlays, block_selection_fill, focus_ring};

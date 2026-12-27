@@ -1,14 +1,14 @@
 //! Display components for the image block.
 
 use editor::{
-    BlockAttrs, BlockId, Editor, GraphemeOffset, Key, NamedKey, Point, block_selection_overlay,
+    BlockAttrs, BlockId, Editor, GraphemeOffset, Key, NamedKey, Point, block_selection_fill,
+    focus_ring,
 };
 use freya::components::{
     Asset, AssetAge, AssetCacher, AssetConfiguration, DecodeMode, DecodeSize, ImageSource, Url,
     use_asset,
 };
 use freya::elements::image::{ImageHandle, SamplingMode};
-use freya::engine::prelude::{BlendMode, Paint, SkRect, color_filters};
 use freya::prelude::*;
 use ui_behaviours::{Popup, use_popup};
 
@@ -21,6 +21,15 @@ use crate::image::{
 /// The width of the right-edge resize handle, in pixels.
 const RESIZE_HANDLE_WIDTH: f32 = 8.;
 
+/// Relative layer that paints the image fill above the clipped image subtree.
+const CONTENT_OVERLAY_LAYER: i16 = 4;
+
+/// Relative layer that paints focus rings and hover controls above the fill.
+const CONTROLS_LAYER: i16 = 5;
+
+/// Relative layer that paints resize handles above the controls.
+const HANDLE_LAYER: i16 = 6;
+
 /// The image block component: the viewer, the caption child, hover controls
 /// and the URL dialog.
 #[derive(PartialEq)]
@@ -31,7 +40,7 @@ pub(crate) struct ImageBlockView {
     children: Vec<Element>,
     available_width: f32,
     is_block_selected: bool,
-    is_selection_focused: bool,
+    is_caret_focused: bool,
     dialogs: Dialogs,
     key: DiffKey,
 }
@@ -44,7 +53,7 @@ impl ImageBlockView {
         children: Vec<Element>,
         available_width: f32,
         is_block_selected: bool,
-        is_selection_focused: bool,
+        is_caret_focused: bool,
         dialogs: Dialogs,
     ) -> Self {
         Self {
@@ -54,7 +63,7 @@ impl ImageBlockView {
             children,
             available_width,
             is_block_selected,
-            is_selection_focused,
+            is_caret_focused,
             dialogs,
             key: DiffKey::None,
         }
@@ -142,9 +151,7 @@ impl Component for ImageBlockView {
         });
 
         let theme = theme.read();
-        let selection_color = theme.color(ColorRole::TextHighlight);
         let surface = theme.color(ColorRole::SurfaceSecondary);
-        let border = theme.color(ColorRole::Border);
         let muted = theme.color(ColorRole::TextSecondary);
         let error_color = theme.color(ColorRole::Error);
         let bounds = Popup::window_bounds(root_size);
@@ -237,33 +244,31 @@ impl Component for ImageBlockView {
             }
         };
 
+        let surface_box =
+            rect().width(Size::fill()).height(Size::fill()).overflow(Overflow::Clip).child(
+                match parsed {
+                    Some(url) => ImageContent {
+                        source: ImageSource::from(url),
+                        natural,
+                        width: frame_width,
+                        height: frame_height,
+                        surface,
+                        muted,
+                        error_color,
+                    }
+                    .into_element(),
+                    None => placeholder_image(surface, muted),
+                },
+            );
+
         let frame = rect()
             .width(Size::fill())
             .height(Size::px(frame_height))
+            .cursor(CursorIcon::Pointer)
             .on_pointer_enter(on_pointer_enter)
             .on_pointer_leave(on_pointer_leave)
             .on_pointer_down(on_image_down)
-            .child(match parsed {
-                Some(url) => ImageContent {
-                    source: ImageSource::from(url),
-                    natural,
-                    width: frame_width,
-                    height: frame_height,
-                    selected: self.is_block_selected,
-                    selection_color,
-                    surface,
-                    muted,
-                    error_color,
-                }
-                .into_element(),
-                None => placeholder_image(
-                    self.is_block_selected,
-                    selection_color,
-                    surface,
-                    border,
-                    muted,
-                ),
-            })
+            .child(surface_box)
             .maybe_child(controls_visible.then(|| {
                 rect()
                     .position(Position::new_absolute().top(0.).left(0.))
@@ -272,7 +277,8 @@ impl Component for ImageBlockView {
                     .horizontal()
                     .main_align(Alignment::End)
                     .spacing(6.)
-                    .layer(Layer::Relative(1))
+                    .layer(Layer::Relative(CONTROLS_LAYER))
+                    .cursor(CursorIcon::Pointer)
                     .child(ImageAlignmentMenu {
                         editor: self.editor,
                         block_id: self.block_id,
@@ -281,16 +287,21 @@ impl Component for ImageBlockView {
                         align,
                         bounds,
                     })
-                    .child(Button::new().compact().on_press(on_toggle_caption.clone()).child(
-                        label().font_size(12.).text(if caption_visible {
-                            "Hide caption"
-                        } else {
-                            "Show caption"
-                        }),
-                    ))
                     .child(
                         Button::new()
                             .compact()
+                            .cursor(CursorIcon::Pointer)
+                            .on_press(on_toggle_caption.clone())
+                            .child(label().font_size(12.).text(if caption_visible {
+                                "Hide caption"
+                            } else {
+                                "Show caption"
+                            })),
+                    )
+                    .child(
+                        Button::new()
+                            .compact()
+                            .cursor(CursorIcon::Pointer)
                             .on_press(on_open_url.clone())
                             .child(label().font_size(12.).text("Change")),
                     )
@@ -311,12 +322,16 @@ impl Component for ImageBlockView {
                     EventHandler::new(on_resize_right_down),
                 )
             }))
-            .maybe_child(block_selection_overlay(
-                &theme,
-                frame_size,
-                false,
-                self.is_selection_focused,
-            ));
+            .maybe_child(
+                self.is_block_selected
+                    .then(|| block_selection_fill(&theme, frame_size))
+                    .flatten()
+                    .map(|fill| fill.layer(Layer::Relative(CONTENT_OVERLAY_LAYER))),
+            )
+            .maybe_child(
+                self.is_caret_focused
+                    .then(|| focus_ring(&theme, frame_size).layer(Layer::Relative(CONTROLS_LAYER))),
+            );
 
         let figure = rect()
             .width(Size::px(frame_width))
@@ -417,6 +432,7 @@ impl Component for ImageAlignmentMenu {
                 .corner_radius(10.)
                 .border(Border::new().fill(border).width(1.))
                 .color(text_color)
+                .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
                 .on_press(|event: Event<PressEventData>| event.stop_propagation())
                 .on_global_key_down(move |event: Event<KeyboardEventData>| {
                     if popup.is_open() && popup.on_key(&event.key) {
@@ -533,10 +549,12 @@ impl Component for ImageUrlDialog {
                 .padding(Gaps::new_all(16.))
                 .vertical()
                 .spacing(10.)
+                .cursor(CursorIcon::Default)
                 .background(surface)
                 .corner_radius(12.)
                 .border(Border::new().fill(border).width(1.))
                 .color(text_color)
+                .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
                 .on_press(|event: Event<PressEventData>| event.stop_propagation())
                 .on_global_key_down(on_escape)
                 .child(label().font_size(14.).text("Image URL"))
@@ -559,8 +577,20 @@ impl Component for ImageUrlDialog {
                         .horizontal()
                         .main_align(Alignment::End)
                         .spacing(8.)
-                        .child(Button::new().compact().on_press(on_cancel).child("Cancel"))
-                        .child(Button::new().compact().on_press(on_save).child("Save")),
+                        .child(
+                            Button::new()
+                                .compact()
+                                .cursor(CursorIcon::Pointer)
+                                .on_press(on_cancel)
+                                .child("Cancel"),
+                        )
+                        .child(
+                            Button::new()
+                                .compact()
+                                .cursor(CursorIcon::Pointer)
+                                .on_press(on_save)
+                                .child("Save"),
+                        ),
                 ),
             bounds,
         );
@@ -620,29 +650,13 @@ fn commit_url(
 }
 
 /// The placeholder shown when an image block has no valid URL.
-fn placeholder_image(
-    selected: bool,
-    selection_color: Color,
-    surface: Color,
-    border: Color,
-    muted: Color,
-) -> Element {
+fn placeholder_image(surface: Color, muted: Color) -> Element {
     rect()
-        .width(Size::px(360.))
-        .height(Size::px(160.))
+        .width(Size::fill())
+        .height(Size::fill())
         .center()
         .background(surface)
-        .corner_radius(8.)
-        .border(Border::new().fill(border).width(1.))
         .child(label().font_size(13.).color(muted).text("Image has no valid URL"))
-        .maybe_child(selected.then(|| {
-            rect()
-                .position(Position::new_absolute().top(0.).left(0.))
-                .width(Size::px(360.))
-                .height(Size::px(160.))
-                .corner_radius(8.)
-                .background(selection_color)
-        }))
         .into_element()
 }
 
@@ -666,7 +680,7 @@ fn resize_handle(
         .width(Size::px(RESIZE_HANDLE_WIDTH))
         .height(Size::px(frame_height))
         .cursor(cursor)
-        .layer(Layer::Relative(2))
+        .layer(Layer::Relative(HANDLE_LAYER))
         .center()
         .on_pointer_down(on_pointer_down)
         .child(
@@ -680,16 +694,13 @@ fn resize_handle(
         .into_element()
 }
 
-/// Loads an image URL and draws the selection fill over its visible pixels while
-/// the block is selected as a whole.
+/// Loads an image URL and reports the image's natural size.
 #[derive(PartialEq)]
 struct ImageContent {
     source: ImageSource,
     natural: State<Option<Size2D>>,
     width: f32,
     height: f32,
-    selected: bool,
-    selection_color: Color,
     surface: Color,
     muted: Color,
     error_color: Color,
@@ -697,7 +708,6 @@ struct ImageContent {
 
 impl Component for ImageContent {
     fn render(&self) -> impl IntoElement {
-        let size = use_state(Size2D::zero);
         let sampling_mode = SamplingMode::default();
         let asset_config = AssetConfiguration::new(
             (&self.source, None::<DecodeSize>, &sampling_mode),
@@ -715,95 +725,43 @@ impl Component for ImageContent {
         use_side_effect_with_deps(&natural_size, move |natural_size| {
             natural.set_if_modified(*natural_size);
         });
-        let on_sized = {
-            let mut size = size;
-            move |event: Event<SizedEventData>| {
-                size.set_if_modified(event.area.size);
-            }
-        };
-        let content_size = size();
-        let viewer_opacity = if self.selected && cached.is_some() { 0.0 } else { 1.0 };
-        let wash = self.selection_color;
 
-        rect()
-            .width(Size::px(self.width))
-            .height(Size::px(self.height))
-            .on_sized(EventHandler::new(on_sized))
-            .child(
-                ImageViewer::new(self.source.clone())
-                    .decode_mode(DecodeMode::Source)
-                    .width(Size::px(self.width))
-                    .height(Size::px(self.height))
-                    .aspect_ratio(AspectRatio::None)
-                    .a11y_alt("Image")
-                    .opacity(viewer_opacity)
-                    .loading_placeholder(
+        rect().width(Size::px(self.width)).height(Size::px(self.height)).child(
+            ImageViewer::new(self.source.clone())
+                .decode_mode(DecodeMode::Source)
+                .width(Size::px(self.width))
+                .height(Size::px(self.height))
+                .aspect_ratio(AspectRatio::None)
+                .a11y_alt("Image")
+                .loading_placeholder(
+                    rect()
+                        .width(Size::px(self.width))
+                        .height(Size::px(self.height))
+                        .center()
+                        .background(self.surface)
+                        .child(label().font_size(13.).color(self.muted).text("Loading image..."))
+                        .into_element(),
+                )
+                .error_renderer({
+                    let error_color = self.error_color;
+                    let surface = self.surface;
+                    let width = self.width;
+                    let height = self.height;
+                    move |message: String| {
                         rect()
-                            .width(Size::px(self.width))
-                            .height(Size::px(self.height))
+                            .width(Size::px(width))
+                            .height(Size::px(height))
                             .center()
-                            .background(self.surface)
+                            .background(surface)
                             .child(
-                                label().font_size(13.).color(self.muted).text("Loading image..."),
+                                label()
+                                    .font_size(13.)
+                                    .color(error_color)
+                                    .text(format!("Could not load image: {message}")),
                             )
-                            .into_element(),
-                    )
-                    .error_renderer({
-                        let error_color = self.error_color;
-                        let surface = self.surface;
-                        let width = self.width;
-                        let height = self.height;
-                        move |message: String| {
-                            rect()
-                                .width(Size::px(width))
-                                .height(Size::px(height))
-                                .center()
-                                .background(surface)
-                                .child(
-                                    label()
-                                        .font_size(13.)
-                                        .color(error_color)
-                                        .text(format!("Could not load image: {message}")),
-                                )
-                                .into_element()
-                        }
-                    }),
-            )
-            .maybe_child((self.selected && content_size.width > 0.).then(|| {
-                let cached = cached.clone();
-                let wash_rect = wash;
-                rect()
-                    .position(Position::new_absolute().top(0.).left(0.))
-                    .width(Size::px(content_size.width))
-                    .height(Size::px(content_size.height))
-                    .background(RenderCallback::new(move |context| {
-                        let RenderTarget::Background { canvas, .. } = &context.target else {
-                            return;
-                        };
-                        let rect =
-                            SkRect::from_xywh(0., 0., context.size.width, context.size.height);
-                        if let Some(handle) = &cached {
-                            let Some(filter) = color_filters::blend(wash_rect, BlendMode::SrcATop)
-                            else {
-                                return;
-                            };
-                            let mut paint = Paint::default();
-                            paint.set_anti_alias(true);
-                            paint.set_color_filter(filter);
-                            canvas.draw_image_rect_with_sampling_options(
-                                &handle.image,
-                                None,
-                                rect,
-                                SamplingMode::default().sampling_options(),
-                                &paint,
-                            );
-                        } else {
-                            let mut paint = Paint::default();
-                            paint.set_anti_alias(true);
-                            paint.set_color(wash_rect);
-                            canvas.draw_rect(rect, &paint);
-                        }
-                    }))
-            }))
+                            .into_element()
+                    }
+                }),
+        )
     }
 }

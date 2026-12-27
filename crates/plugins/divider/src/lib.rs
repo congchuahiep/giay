@@ -2,7 +2,7 @@
 
 use editor::{
     Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, HtmlElement, Plugin,
-    block_selection_overlay,
+    block_selection_fill, focus_ring,
 };
 use freya::prelude::*;
 
@@ -46,12 +46,15 @@ impl BlockPlugin for Divider {
                         .background(line),
                 )
                 .child(parts.text.color(Color::TRANSPARENT))
-                .maybe_child(block_selection_overlay(
-                    parts.theme,
-                    parts.block_size,
-                    parts.is_block_selected,
-                    parts.is_selection_focused,
-                )),
+                .maybe_child(
+                    parts
+                        .is_block_selected
+                        .then(|| block_selection_fill(parts.theme, parts.content_size))
+                        .flatten(),
+                )
+                .maybe_child(
+                    parts.is_caret_focused.then(|| focus_ring(parts.theme, parts.content_size)),
+                ),
         )
     }
 

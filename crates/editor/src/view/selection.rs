@@ -1,47 +1,67 @@
-//! The overlay a selected block draws over its own content.
+//! Shared visuals for blocks: selection fill and focus ring.
 
 use freya::prelude::*;
 
-/// Radius of the selection fill and focus ring around a block, in pixels.
-const BLOCK_CORNER_RADIUS: f32 = 8.;
+/// Padding between a block's hit shell and its body, in pixels.
+pub(super) const HIT_SHELL_PADDING: f32 = 4.;
 
-/// Width of the focus ring around a void block, in pixels.
+/// Width of a focus ring around a block, in pixels.
 const FOCUS_RING_WIDTH: f32 = 2.;
 
-/// The overlay a block draws over itself when it is selected as a whole.
+/// Distance between a block's content and its focus ring, in pixels.
+const FOCUS_RING_OFFSET: f32 = 2.;
+
+/// Radius of the selection fill and focus ring, in pixels.
 ///
-/// `size` is the measured size of the block the overlay covers. `is_selected`
-/// fills the overlay with [`ColorRole::TextHighlight`]; `is_focused` draws a
-/// [`ColorRole::Primary`] border outside the block. Returns `None` when neither
-/// is set. The overlay ignores pointer events, so clicks still reach the block
-/// beneath it.
-pub fn block_selection_overlay(
-    theme: &Theme,
-    size: Size2D,
-    is_selected: bool,
-    is_focused: bool,
-) -> Option<Element> {
-    if (!is_selected && !is_focused) || size.width <= 0. || size.height <= 0. {
+/// Matches the two-pixel distance between a block's content and focus box.
+const CORNER_RADIUS: f32 = FOCUS_RING_OFFSET;
+
+/// The selection highlight over a block's drawn surface.
+///
+/// `size` is the measured size of the surface the highlight covers. Returns
+/// `None` when either side is zero. The overlay ignores pointer events.
+pub fn block_selection_fill(theme: &Theme, size: Size2D) -> Option<Rect> {
+    block_selection_fill_at(theme, size, 0., 0.)
+}
+
+/// The selection highlight offset by `(x, y)` within its parent.
+pub(super) fn block_selection_fill_at(theme: &Theme, size: Size2D, x: f32, y: f32) -> Option<Rect> {
+    if size.width <= 0. || size.height <= 0. {
         return None;
     }
 
-    let mut overlay = rect()
-        .position(Position::new_absolute().top(0.).left(0.))
-        .width(Size::px(size.width))
-        .height(Size::px(size.height))
-        .corner_radius(BLOCK_CORNER_RADIUS)
+    Some(
+        rect()
+            .position(Position::new_absolute().top(y).left(x))
+            .width(Size::px(size.width))
+            .height(Size::px(size.height))
+            .corner_radius(CORNER_RADIUS)
+            .background(theme.color(ColorRole::TextHighlight))
+            .interactive(false),
+    )
+}
+
+/// The focus ring around a block's own content.
+///
+/// `size` is the measured size of the content surface. The ring is rounded and
+/// sits [`FOCUS_RING_OFFSET`] pixels outside that surface. A block without
+/// children has equal focus and paint boxes. A block with children has a paint
+/// box covering its whole body, including children, and a focus box covering
+/// only the block's own content. The ring ignores pointer events.
+pub fn focus_ring(theme: &Theme, size: Size2D) -> Rect {
+    let mut ring = rect()
+        .position(Position::new_absolute().top(-FOCUS_RING_OFFSET).left(-FOCUS_RING_OFFSET))
+        .width(Size::px((size.width + FOCUS_RING_OFFSET * 2.).max(0.)))
+        .height(Size::px((size.height + FOCUS_RING_OFFSET * 2.).max(0.)))
+        .corner_radius(CORNER_RADIUS)
         .interactive(false);
-    if is_selected {
-        overlay = overlay.background(theme.color(ColorRole::TextHighlight));
-    }
-    if is_focused {
-        overlay = overlay.border(
+    if size.width > 0. && size.height > 0. {
+        ring = ring.border(
             Border::new()
                 .fill(theme.color(ColorRole::Primary))
                 .width(FOCUS_RING_WIDTH)
                 .alignment(BorderAlignment::Outer),
         );
     }
-
-    Some(overlay.into_element())
+    ring
 }

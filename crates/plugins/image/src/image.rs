@@ -323,9 +323,9 @@ impl BlockPlugin for Image {
             parts.state,
             Element::from(parts.text),
             parts.children,
-            parts.block_size.width,
+            parts.content_size.width,
             parts.is_block_selected,
-            parts.is_selection_focused,
+            parts.is_caret_focused,
             self.dialogs.clone(),
         )
         .into_element()
@@ -412,7 +412,6 @@ mod tests {
     use freya::components::Theme;
     use freya::elements::image::Image as FreyaImage;
     use freya::elements::paragraph::Paragraph;
-    use freya::engine::prelude::SkImage;
     use freya_testing::prelude::*;
 
     use super::*;
@@ -975,17 +974,26 @@ mod tests {
         )
     }
 
+    fn wait_for_loaded_image(runner: &mut TestingRunner) -> Area {
+        for _ in 0..200 {
+            runner.poll(Duration::from_millis(10), Duration::from_millis(50));
+            runner.sync_and_update();
+            let found = runner.find(|node, element| {
+                FreyaImage::try_downcast(element)
+                    .filter(|_| (node.layout().area.size.width - 100.).abs() < 1.)
+                    .map(|_| node.layout().area)
+            });
+            if let Some(area) = found {
+                return area;
+            }
+        }
+        panic!("loaded image");
+    }
+
     fn sync(runner: &mut TestingRunner) {
         for _ in 0..4 {
             runner.sync_and_update();
         }
-    }
-
-    fn snapshot(runner: &mut TestingRunner) -> SkImage {
-        runner.sync_and_update();
-        SkImage::from_encoded(runner.render())
-            .and_then(|image| image.make_raster_image(None, None))
-            .unwrap()
     }
 
     fn colored_rect_area(runner: &TestingRunner, color: Color) -> Option<Area> {
@@ -1031,6 +1039,36 @@ mod tests {
     }
 
     #[test]
+    fn an_image_focus_ring_excludes_its_caption() {
+        let (editor, image, _) = image_editor(None, Some("cap"));
+        let (mut runner, mut state, theme) = launch_with_theme(editor);
+        let primary = theme.read().color(ColorRole::Primary);
+        let placeholder = runner
+            .find(|node, element| {
+                Rect::try_downcast(element)
+                    .filter(|_| node.layout().area.size == Size2D::new(360., 160.))
+                    .map(|_| node.layout().area)
+            })
+            .expect("placeholder box");
+        let caption = paragraph_area(&runner, "cap").expect("caption");
+
+        {
+            let mut editor = state.write();
+            editor.place_caret(point(image, 0), false);
+            editor.refocus_at_selection();
+        }
+        sync(&mut runner);
+        let ring = focus_ring_area(&runner, primary).expect("image focus ring");
+        assert_eq!(
+            ring.size,
+            Size2D::new(placeholder.size.width + 4., placeholder.size.height + 4.)
+        );
+        assert!((ring.origin.x - (placeholder.origin.x - 2.)).abs() < 0.5);
+        assert!((ring.origin.y - (placeholder.origin.y - 2.)).abs() < 0.5);
+        assert!(ring.origin.y + ring.size.height <= caption.origin.y + 1.);
+    }
+
+    #[test]
     fn a_focused_placeholder_gets_a_ring_while_a_selected_range_gets_the_fill() {
         let (editor, _, _) = image_editor(None, None);
         let (mut runner, mut state, theme) = launch_with_theme(editor);
@@ -1044,7 +1082,18 @@ mod tests {
         sync(&mut runner);
         assert!(colored_rect_area(&runner, highlight).is_none());
         let ring = focus_ring_area(&runner, primary).expect("image focus ring");
-        assert_eq!(ring.size, Size2D::new(360., 160.));
+        assert_eq!(ring.size, Size2D::new(364., 164.));
+        let radius = runner.find(|_, element| {
+            Rect::try_downcast(element)
+                .filter(|rect| {
+                    rect.style
+                        .borders
+                        .iter()
+                        .any(|border| border.fill == primary && border.width.top == 2.)
+                })
+                .map(|rect| rect.style.corner_radius.top_left())
+        });
+        assert_eq!(radius, Some(2.));
         assert!(ring.origin.x + ring.size.width < 500.);
 
         let before = paragraph_area(&runner, "before").expect("before paragraph");
@@ -1090,19 +1139,21 @@ mod tests {
         let (editor, image, _) = image_editor(Some(&src), None);
         let (mut runner, mut state, theme) = launch_with_theme(editor);
         let primary = theme.read().color(ColorRole::Primary);
+        let highlight = theme.read().color(ColorRole::TextHighlight);
 
-        let mut image_area = None;
-        for _ in 0..40 {
-            runner.poll(Duration::from_millis(10), Duration::from_millis(50));
-            runner.sync_and_update();
-            if let Some(area) = runner
-                .find(|node, element| FreyaImage::try_downcast(element).map(|_| node.layout().area))
-            {
-                image_area = Some(area);
-                break;
-            }
-        }
-        let image_area = image_area.expect("loaded image");
+        let image_area = wait_for_loaded_image(&mut runner);
+        let surface = runner
+            .find(|node, element| {
+                Rect::try_downcast(element)
+                    .filter(|rect| {
+                        rect.effect.as_ref().is_some_and(|effect| effect.overflow == Overflow::Clip)
+                            && node.layout().area.size == image_area.size
+                    })
+                    .map(|_| node.layout().area)
+            })
+            .expect("clipped image surface");
+        assert_eq!(surface.size, image_area.size);
+        assert_eq!(surface.origin, image_area.origin);
         assert!(callback_rect_area(&runner).is_none());
         assert!(focus_ring_area(&runner, primary).is_none());
 
@@ -1114,8 +1165,8 @@ mod tests {
         sync(&mut runner);
         assert!(callback_rect_area(&runner).is_none());
         let ring = focus_ring_area(&runner, primary).expect("image focus ring");
-        assert!((ring.size.width - image_area.size.width).abs() < 1.);
-        assert!((ring.size.height - image_area.size.height).abs() < 1.);
+        assert!((ring.size.width - image_area.size.width - 4.).abs() < 1.);
+        assert!((ring.size.height - image_area.size.height - 4.).abs() < 1.);
 
         let after = state.read().document().blocks()[2].id();
         {
@@ -1124,40 +1175,25 @@ mod tests {
             editor.place_caret(point(after, 0), true);
         }
         sync(&mut runner);
-        let wash = callback_rect_area(&runner).expect("selected image fill");
-        assert!((wash.size.width - image_area.size.width).abs() < 1.);
-        assert!((wash.size.height - image_area.size.height).abs() < 1.);
+        assert!(callback_rect_area(&runner).is_none());
+        let fill = colored_rect_area(&runner, highlight).expect("selected image fill");
+        assert!((fill.size.width - image_area.size.width).abs() < 1.);
+        assert!((fill.size.height - image_area.size.height).abs() < 1.);
         assert!(focus_ring_area(&runner, primary).is_none());
     }
 
     #[test]
-    fn a_selected_image_washes_only_its_visible_pixels() {
+    fn a_selected_image_uses_a_rectangular_fill() {
         let port = serve_png_once(WASH_PNG);
         let src = format!("http://127.0.0.1:{port}/wash.png");
         let (editor, image, _) = image_editor(Some(&src), None);
-        let (mut runner, mut state, _) = launch_with_theme(editor);
+        let (mut runner, mut state, theme) = launch_with_theme(editor);
+        let highlight = theme.read().color(ColorRole::TextHighlight);
 
-        let mut image_area = None;
-        for _ in 0..40 {
-            runner.poll(Duration::from_millis(10), Duration::from_millis(50));
-            runner.sync_and_update();
-            if let Some(area) = runner
-                .find(|node, element| FreyaImage::try_downcast(element).map(|_| node.layout().area))
-            {
-                image_area = Some(area);
-                break;
-            }
-        }
-        let area = image_area.expect("loaded image");
+        let area = wait_for_loaded_image(&mut runner);
         assert_eq!(area.size, Size2D::new(100., 50.));
-        let left = ((area.origin.x + 20.).round() as i32, (area.origin.y + 25.).round() as i32);
-        let right = ((area.origin.x + 80.).round() as i32, (area.origin.y + 25.).round() as i32);
-        sync(&mut runner);
-        let before = snapshot(&mut runner);
-        let before_left = before.peek_pixels().unwrap().get_color(left);
-        let before_right = before.peek_pixels().unwrap().get_color(right);
-        assert!(before_left.r() > 240 && before_left.g() < 20 && before_left.b() < 20);
-        assert!(before_right.r() > 240 && before_right.g() > 240 && before_right.b() > 240);
+        assert!(callback_rect_area(&runner).is_none());
+        assert!(colored_rect_area(&runner, highlight).is_none());
 
         let after_block = state.read().document().blocks()[2].id();
         {
@@ -1166,15 +1202,12 @@ mod tests {
             editor.place_caret(point(after_block, 0), true);
         }
         sync(&mut runner);
-        let after = snapshot(&mut runner);
-        let after_left = after.peek_pixels().unwrap().get_color(left);
-        let after_right = after.peek_pixels().unwrap().get_color(right);
-        assert!(after_left.r() < before_left.r() - 30);
-        assert!(after_left.g() > before_left.g() + 20);
-        assert!(after_left.b() > before_left.b() + 30);
-        assert_eq!(after_right.r(), before_right.r());
-        assert_eq!(after_right.g(), before_right.g());
-        assert_eq!(after_right.b(), before_right.b());
+        assert!(callback_rect_area(&runner).is_none());
+        let fill = colored_rect_area(&runner, highlight).expect("selected image fill");
+        assert!((fill.size.width - area.size.width).abs() < 1.);
+        assert!((fill.size.height - area.size.height).abs() < 1.);
+        assert!((fill.origin.x - area.origin.x).abs() < 1.);
+        assert!((fill.origin.y - area.origin.y).abs() < 1.);
     }
 
     #[test]
@@ -1400,7 +1433,7 @@ mod tests {
         let left_origin =
             label_area(&runner, "Image has no valid URL").expect("image placeholder").origin.x;
         let left_shift = centered_origin - left_origin;
-        assert!((left_shift - 70.).abs() < 2., "left shift was {left_shift}");
+        assert!((left_shift - 66.).abs() < 2., "left shift was {left_shift}");
 
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
         runner.move_cursor(center(placeholder));
@@ -1435,7 +1468,7 @@ mod tests {
         let right_origin =
             label_area(&runner, "Image has no valid URL").expect("image placeholder").origin.x;
         let right_shift = right_origin - centered_origin;
-        assert!((right_shift - 70.).abs() < 2., "right shift was {right_shift}");
+        assert!((right_shift - 66.).abs() < 2., "right shift was {right_shift}");
     }
 
     #[test]
@@ -1445,18 +1478,7 @@ mod tests {
         let (editor, image, _) = image_editor(Some(&src), None);
         let (mut runner, state, _) = launch_with_theme(editor);
 
-        let mut image_area = None;
-        for _ in 0..40 {
-            runner.poll(Duration::from_millis(10), Duration::from_millis(50));
-            runner.sync_and_update();
-            if let Some(area) = runner
-                .find(|node, element| FreyaImage::try_downcast(element).map(|_| node.layout().area))
-            {
-                image_area = Some(area);
-                break;
-            }
-        }
-        let area = image_area.expect("loaded image");
+        let area = wait_for_loaded_image(&mut runner);
         assert_eq!(area.size, Size2D::new(100., 50.));
 
         let y = (area.origin.y + area.size.height / 2.) as f64;

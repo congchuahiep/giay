@@ -1,8 +1,8 @@
 //! The quote block kind: a line of text behind a vertical bar.
 
 use editor::{
-    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, ChildrenRule, HtmlElement,
-    Plugin,
+    BODY_LINE_HEIGHT, Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType,
+    ChildrenRule, HtmlElement, Plugin,
 };
 use freya::prelude::*;
 
@@ -12,7 +12,7 @@ pub const KIND: BlockType = BlockType::new("quote");
 /// The width of the bar, in pixels.
 const BAR_WIDTH: f32 = 3.0;
 
-/// The space between the bar and the text, in pixels.
+/// The space from the left edge of a quote to its text, in pixels.
 const TEXT_INDENT: f32 = 14.0;
 
 /// A quote: a line of text behind a vertical bar.
@@ -39,16 +39,9 @@ impl BlockPlugin for Quote {
 
     fn render(&self, parts: BlockParts<'_>) -> Element {
         let bar = parts.theme.color(ColorRole::TextSecondary);
+        let text = Element::from(parts.text.line_height(BODY_LINE_HEIGHT));
 
-        Element::from(
-            rect()
-                .width(Size::fill())
-                .border(Border::left(bar, BAR_WIDTH))
-                .padding(Gaps::new(0., 0., 0., TEXT_INDENT))
-                .spacing(2.)
-                .child(parts.text)
-                .children(parts.children),
-        )
+        Element::from(QuoteBody { bar, text, children: parts.children })
     }
 
     fn rule(&self) -> BlockRule {
@@ -56,10 +49,58 @@ impl BlockPlugin for Quote {
     }
 }
 
+/// A quote body: the left bar and the content column it lines up with.
+#[derive(PartialEq)]
+struct QuoteBody {
+    bar: Color,
+    text: Element,
+    children: Vec<Element>,
+}
+
+impl Component for QuoteBody {
+    fn render(&self) -> impl IntoElement {
+        let content_height = use_state(|| 0_f32);
+        let on_content_sized = {
+            let mut content_height = content_height;
+            EventHandler::new(move |event: Event<SizedEventData>| {
+                content_height.set_if_modified(event.area.size.height);
+            })
+        };
+
+        rect()
+            .width(Size::fill())
+            .horizontal()
+            .content(Content::Flex)
+            .child(
+                rect()
+                    .width(Size::px(BAR_WIDTH))
+                    .height(Size::px(content_height()))
+                    .background(self.bar)
+                    .interactive(false),
+            )
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding(Gaps::new(0., 0., 0., TEXT_INDENT - BAR_WIDTH))
+                    .spacing(2.)
+                    .on_sized(on_content_sized)
+                    .child(self.text.clone())
+                    .children(self.children.clone()),
+            )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor::{BlockId, Inline, InlineText, Marks};
+    use editor::{
+        BlockId, Document, Editor, EditorView, GraphemeOffset, Inline, InlineText, Marks, Point,
+        Registry,
+    };
+    use freya::elements::paragraph::Paragraph;
+    use freya_testing::prelude::*;
+
+    const TEXT: BlockType = BlockType::new("text");
 
     fn element(tag: &str, inlines: Vec<Inline>) -> HtmlElement {
         HtmlElement {
@@ -96,5 +137,88 @@ mod tests {
     #[test]
     fn a_paragraph_element_is_not_a_quote() {
         assert!(Quote.from_html(&element("p", Vec::new())).is_none());
+    }
+
+    #[test]
+    fn a_quote_draws_a_bar_child_and_aligns_its_nested_block() {
+        let registry = Registry::new(vec![Box::new(Quote)]);
+        let mut editor = Editor::new(
+            Document::from_blocks([
+                BlockData::from_text(TEXT, "before"),
+                BlockData::from_text(KIND, "quoted"),
+                BlockData::from_text(TEXT, "child"),
+            ]),
+            registry.schema(TEXT),
+        );
+        let child = editor.document().blocks()[2].id();
+        editor.place_caret(Point { block_id: child, index: GraphemeOffset::ZERO }, false);
+        {
+            let mut tx = editor.transaction();
+            tx.indent_at_selection();
+        }
+        let (mut runner, _) = TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                rect().expanded().child(EditorView::new(editor, registry))
+            },
+            (400., 300.).into(),
+            move |runner| {
+                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(editor.clone()));
+            },
+            1.,
+        );
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+
+        let paragraph_area = |text: &str| {
+            runner
+                .find(|node, element| {
+                    Paragraph::try_downcast(element)
+                        .filter(|paragraph| {
+                            paragraph
+                                .spans
+                                .iter()
+                                .map(|span| span.text.as_ref())
+                                .collect::<String>()
+                                == text
+                        })
+                        .map(|_| node.layout().area)
+                })
+                .expect(text)
+        };
+        let quoted = paragraph_area("quoted");
+        let child = paragraph_area("child");
+        assert!(
+            (child.origin.x - quoted.origin.x).abs() < 1.,
+            "child starts at {}, quote text at {}",
+            child.origin.x,
+            quoted.origin.x
+        );
+
+        let (bar, bar_color) = runner
+            .find(|node, element| {
+                Rect::try_downcast(element)
+                    .filter(|rect| {
+                        node.layout().area.size.width == BAR_WIDTH
+                            && rect.style.background.as_color().is_some()
+                    })
+                    .map(|rect| (node.layout().area, rect.style.background.as_color().unwrap()))
+            })
+            .expect("quote bar");
+        assert!((bar.origin.y - quoted.origin.y).abs() < 1.);
+        assert!(
+            bar.origin.y + bar.size.height >= child.origin.y + child.size.height - 0.5,
+            "bar {bar:?} child {child:?} quoted {quoted:?}"
+        );
+        assert!(bar.size.height < 100., "bar should cover only the quote, got {bar:?}");
+        let bordered = runner.find(|_, element| {
+            Rect::try_downcast(element)
+                .filter(|rect| rect.style.borders.iter().any(|border| border.fill == bar_color))
+                .map(|_| ())
+        });
+        assert!(bordered.is_none(), "quote still draws a border");
     }
 }

@@ -11,10 +11,13 @@ use crate::model::{AtomType, Block, BlockData, BlockRule, BlockType, Inline, Inl
 
 use super::caret_selection::CaretSelection;
 
+/// The line-height multiplier of body text shared by paragraph, list, quote and
+/// callout blocks.
+pub const BODY_LINE_HEIGHT: f32 = 1.5;
+
 /// The parts of a block a plugin draws from: the block, the state it belongs to,
 /// the theme, the paragraph the editor already built, the elements the block's
-/// children are drawn as, and whether the block is selected as a whole or holds
-/// the selection focus on a void block.
+/// children are drawn as, and the block selection and focus state.
 pub struct BlockParts<'a> {
     /// The block being drawn.
     pub block: &'a Block,
@@ -26,14 +29,18 @@ pub struct BlockParts<'a> {
     pub text: Paragraph,
     /// The elements the block's children are drawn as, in order.
     pub children: Vec<Element>,
-    /// The measured size of the block wrapper.
-    pub block_size: Size2D,
-    /// Whether the block is selected as a whole. Void plugins fill their drawn
-    /// surface while this is true; the editor draws a wrapper overlay over a
-    /// non-void block while this is true.
+    /// The measured width and height of the block body inside the hit shell padding.
+    pub content_size: Size2D,
+    /// Whether the block is selected as a whole.
     pub is_block_selected: bool,
-    /// Whether the editor selection focus is in this block.
-    pub is_selection_focused: bool,
+    /// Whether the selection focus is in this block.
+    ///
+    /// A collapsed selection focus is the caret. A block without children has
+    /// equal paint and focus boxes. A block with children has a paint box
+    /// covering its whole body, including children, and a focus box covering
+    /// only the block's own content. Void blocks draw a focus ring around their
+    /// content while this is true.
+    pub is_caret_focused: bool,
 }
 
 /// One HTML element a paste reads, with the runs already carrying their marks.
@@ -104,9 +111,9 @@ pub trait BlockPlugin: Plugin {
         false
     }
 
-    /// The element a block is drawn as, around the text the editor built.
+    /// The elements a block is drawn as, around the text the editor built.
     fn render(&self, parts: BlockParts<'_>) -> Element {
-        Element::from(parts.text)
+        Element::from(parts.text.line_height(BODY_LINE_HEIGHT))
     }
 
     /// The rule the editor keeps for this kind.

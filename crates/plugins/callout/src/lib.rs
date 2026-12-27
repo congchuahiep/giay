@@ -3,8 +3,8 @@
 mod picker;
 
 use editor::{
-    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, ChildrenRule,
-    Editor, HtmlElement, Key, Modifiers, Plugin,
+    BODY_LINE_HEIGHT, Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType,
+    ChildrenRule, Editor, HtmlElement, Key, Modifiers, Plugin,
 };
 use freya::prelude::*;
 
@@ -44,7 +44,7 @@ const TINT_ALPHA: f32 = 0.12;
 const GAP: f32 = 10.;
 
 /// The padding inside the tinted surface, in pixels.
-const PADDING: f32 = 10.;
+const PADDING: f32 = 12.;
 
 /// The HTML attribute a callout writes its icon in.
 const DATA_ICON: &str = "data-icon";
@@ -129,7 +129,7 @@ impl BlockPlugin for Callout {
                     rect()
                         .width(Size::fill())
                         .spacing(2.)
-                        .child(parts.text)
+                        .child(parts.text.line_height(BODY_LINE_HEIGHT))
                         .children(parts.children),
                 ),
         )
@@ -396,6 +396,38 @@ mod tests {
         runner.press_key(Key::Named(NamedKey::Escape));
         sync(&mut runner);
         assert!(label_area(&runner, "🚀").is_none());
+    }
+
+    #[test]
+    fn a_callout_aligns_its_icon_and_children_with_its_text() {
+        let mut editor = editor(&[
+            (KIND, BlockAttrs::default(), "note"),
+            (TEXT, BlockAttrs::default(), "child"),
+        ]);
+        let child = editor.document().blocks()[1].id();
+        editor.place_caret(Point { block_id: child, index: GraphemeOffset::ZERO }, false);
+        {
+            let mut tx = editor.transaction();
+            tx.indent_at_selection();
+        }
+        let (mut runner, _) = launch(editor);
+        sync(&mut runner);
+
+        let text = paragraph_area(&runner, "note").expect("callout text");
+        let child = paragraph_area(&runner, "child").expect("callout child");
+        let icon = label_area(&runner, DEFAULT_ICON).expect("callout icon");
+        assert!(
+            (child.origin.x - text.origin.x).abs() < 1.,
+            "child starts at {}, text at {}",
+            child.origin.x,
+            text.origin.x
+        );
+        let text_center = text.origin.y + text.size.height / 2.;
+        let icon_center = icon.origin.y + icon.size.height / 2.;
+        assert!(
+            (icon_center - text_center).abs() < 1.5,
+            "icon center is {icon_center}, first line center is {text_center}"
+        );
     }
 
     #[test]

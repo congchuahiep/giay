@@ -1,4 +1,5 @@
-//! The block list: one scrolling element per block.
+//! The block list: one scrolling surface with a centered, width-capped
+//! content column.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -9,11 +10,17 @@ use ui_behaviours::{Scroll, use_scroll};
 
 use crate::editing::{Editor, Point};
 use crate::layout::GoalColumn;
-use crate::model::BlockId;
+use crate::model::{Block, BlockId};
 use crate::plugin::{CaretSelection, Registry};
 
-use super::block::{BlockLayout, BlockView};
+use super::block::{BlockLayout, BlockView, fill_blank_bottom};
 use super::overlays::PluginOverlays;
+
+/// Minimum height of the transparent blank footer below the block list.
+const BLANK_FOOTER_MIN_HEIGHT: f32 = 320.;
+
+/// Maximum width of the centered content column holding blocks, in pixels.
+const EDITOR_CONTENT_MAX_WIDTH: f32 = 800.;
 
 /// The block list: one scrolling element per block.
 #[derive(PartialEq)]
@@ -57,6 +64,8 @@ impl Component for EditorView {
         let geometry = use_hook(CaretSelection::new);
         let scroll = use_scroll().with_speed(0.4);
         let caret_reveal = use_hook(CaretReveal::default);
+        let editor_height = use_state(|| 0_f32);
+        let blocks_height = use_state(|| 0_f32);
 
         let blocks = {
             let state = editor.read();
@@ -81,12 +90,76 @@ impl Component for EditorView {
             .into_iter()
             .map(|(id, kind)| BlockView::new(id, kind, editor, environment.clone()));
 
+        let on_blocks_sized = {
+            let mut blocks_height = blocks_height;
+            move |event: Event<SizedEventData>| {
+                blocks_height.set_if_modified(event.area.size.height);
+            }
+        };
+        let blocks = rect()
+            .width(Size::fill())
+            .on_sized(EventHandler::new(on_blocks_sized).stacked())
+            .children(blocks);
+
+        let footer_height = (editor_height() - blocks_height()).max(BLANK_FOOTER_MIN_HEIGHT);
+        let on_footer_mouse_down = {
+            let mut editor = editor;
+            let signal = caret_reveal.clone();
+            move |event: Event<MouseEventData>| {
+                event.stop_propagation();
+                let last = {
+                    let state = editor.read();
+                    state.document().blocks().last().map(Block::id)
+                };
+                let Some(last) = last else {
+                    return;
+                };
+                let point = {
+                    let mut state = editor.write();
+                    fill_blank_bottom(&mut state, last)
+                };
+                if let Some(point) = point {
+                    signal.record(point, RevealOrigin::Pointer);
+                }
+            }
+        };
+        let footer = rect()
+            .width(Size::fill())
+            .height(Size::px(footer_height))
+            .on_mouse_down(on_footer_mouse_down);
+
+        // The surface spans the whole scrolling width so background gestures
+        // such as rubber band selection can live here. The content column
+        // centers the block list at a readable width inside it.
+        let editor_content = rect()
+            .width(Size::fill())
+            .max_width(Size::px(EDITOR_CONTENT_MAX_WIDTH))
+            .vertical()
+            .child(blocks);
+        let editor_surface = rect()
+            .width(Size::fill())
+            .vertical()
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .horizontal()
+                    .main_align(Alignment::Center)
+                    .child(editor_content),
+            )
+            .child(footer);
         let content = scroll.content(
-            rect().layout(self.layout.clone()).width(Size::fill()).spacing(2.).children(blocks),
+            rect().layout(self.layout.clone()).width(Size::fill()).vertical().child(editor_surface),
         );
+        let on_editor_sized = {
+            let mut editor_height = editor_height;
+            move |event: Event<SizedEventData>| {
+                editor_height.set_if_modified(event.area.size.height);
+            }
+        };
         rect()
             .width(Size::fill())
             .height(Size::fill())
+            .on_sized(EventHandler::new(on_editor_sized).stacked())
             .child(scroll.viewport(rect().width(Size::fill()).height(Size::fill()).child(content)))
             .child(PluginOverlays::new(editor, plugins, geometry))
     }
@@ -107,29 +180,39 @@ pub(super) struct BlockEnvironment {
     pub(super) scroll: Scroll,
 }
 
-/// Every block's layout, keyed by block.
+/// Every block's layout and measured outer area, keyed by block.
 #[derive(Clone, Default)]
 pub(super) struct BlockLayouts {
     layouts: Rc<RefCell<HashMap<BlockId, BlockLayout>>>,
+    areas: Rc<RefCell<HashMap<BlockId, Area>>>,
 }
 
 impl BlockLayouts {
+    pub(super) fn area(&self, id: BlockId) -> Option<Area> {
+        self.areas.borrow().get(&id).copied()
+    }
+
     pub(super) fn get(&self, id: BlockId) -> Option<BlockLayout> {
         self.layouts.borrow().get(&id).cloned()
     }
 
     pub(super) fn remove(&self, id: BlockId) {
         self.layouts.borrow_mut().remove(&id);
+        self.areas.borrow_mut().remove(&id);
     }
 
     pub(super) fn set(&self, id: BlockId, layout: BlockLayout) {
         self.layouts.borrow_mut().insert(id, layout);
     }
+
+    pub(super) fn set_area(&self, id: BlockId, area: Area) {
+        self.areas.borrow_mut().insert(id, area);
+    }
 }
 
 impl PartialEq for BlockLayouts {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.layouts, &other.layouts)
+        Rc::ptr_eq(&self.layouts, &other.layouts) && Rc::ptr_eq(&self.areas, &other.areas)
     }
 }
 
@@ -179,7 +262,7 @@ mod tests {
 
     use super::*;
     use crate::editing::Editor;
-    use crate::model::{BlockData, BlockRule, BlockType, Document, GraphemeOffset};
+    use crate::model::{BlockData, BlockRule, BlockType, ChildrenRule, Document, GraphemeOffset};
     use crate::plugin::{BlockParts, BlockPlugin, Plugin, Registry};
     use freya::components::Theme;
     use freya::elements::paragraph::Paragraph;
@@ -187,6 +270,9 @@ mod tests {
 
     const TEXT: BlockType = BlockType::new("test_text");
     const VOID: BlockType = BlockType::new("test_void");
+    const CONTAINER: BlockType = BlockType::new("test_container");
+    const SINGLE_CONTAINER: BlockType = BlockType::new("test_single_container");
+    const SINGLE_CHILD: BlockType = BlockType::new("test_single_child");
 
     struct TextBlock;
 
@@ -228,25 +314,113 @@ mod tests {
         }
     }
 
+    struct Container;
+
+    impl Plugin for Container {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
+            Some(self)
+        }
+    }
+
+    impl BlockPlugin for Container {
+        fn kind(&self) -> BlockType {
+            CONTAINER
+        }
+
+        fn render(&self, parts: BlockParts<'_>) -> Element {
+            let BlockParts { text, children, .. } = parts;
+            rect()
+                .width(Size::fill())
+                .vertical()
+                .padding(Gaps::new(0., 0., 12., 0.))
+                .child(text.height(Size::px(0.)))
+                .children(children)
+                .into_element()
+        }
+
+        fn rule(&self) -> BlockRule {
+            BlockRule { children: ChildrenRule::Any, ..BlockRule::default() }
+        }
+    }
+
+    struct SingleContainer;
+
+    impl Plugin for SingleContainer {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
+            Some(self)
+        }
+    }
+
+    impl BlockPlugin for SingleContainer {
+        fn kind(&self) -> BlockType {
+            SINGLE_CONTAINER
+        }
+
+        fn render(&self, parts: BlockParts<'_>) -> Element {
+            let BlockParts { text, children, .. } = parts;
+            rect()
+                .width(Size::fill())
+                .vertical()
+                .padding(Gaps::new(0., 0., 12., 0.))
+                .child(text.height(Size::px(0.)))
+                .children(children)
+                .into_element()
+        }
+
+        fn rule(&self) -> BlockRule {
+            BlockRule { children: ChildrenRule::Single(SINGLE_CHILD), ..BlockRule::default() }
+        }
+    }
+
+    struct SingleChild;
+
+    impl Plugin for SingleChild {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
+            Some(self)
+        }
+    }
+
+    impl BlockPlugin for SingleChild {
+        fn kind(&self) -> BlockType {
+            SINGLE_CHILD
+        }
+    }
+
     fn launch(blocks: Vec<BlockData>, size: (f32, f32)) -> TestingRunner {
         let registry = Registry::new(vec![Box::new(TextBlock), Box::new(TallVoid)]);
+        launch_with_state(blocks, registry, size).0
+    }
+
+    fn launch_with_state(
+        blocks: Vec<BlockData>,
+        registry: Registry,
+        size: (f32, f32),
+    ) -> (TestingRunner, State<Editor>) {
         let editor = Editor::new(Document::from_blocks(blocks), registry.schema(TEXT));
-        let mut runner = TestingRunner::new(
+        let state_slot = Rc::new(RefCell::new(None::<State<Editor>>));
+        let state_handle = state_slot.clone();
+        let (mut runner, _) = TestingRunner::new(
             move || {
-                let editor = use_state(|| editor.clone());
+                let editor = use_consume::<State<Editor>>();
                 let registry = registry.clone();
                 rect().expanded().child(EditorView::new(editor, registry))
             },
             size.into(),
-            |runner| {
+            move |runner| {
                 runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(move || {
+                    let state = State::create(editor.clone());
+                    *state_handle.borrow_mut() = Some(state);
+                    state
+                });
             },
             1.,
-        )
-        .0;
-        runner.sync_and_update();
-        runner.sync_and_update();
-        runner
+        );
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let state = (*state_slot.borrow()).expect("editor state");
+        (runner, state)
     }
 
     fn label_area(runner: &TestingRunner, text: &str) -> Option<Area> {
@@ -435,6 +609,7 @@ mod tests {
 
         runner.press_cursor((350., 10.));
         runner.move_cursor((350., 40.));
+        runner.sync_and_update();
         let dragged = paragraph_area(&runner, "short 0").expect("first block");
         assert!(before.origin.y - dragged.origin.y > 0.);
 
@@ -529,7 +704,367 @@ mod tests {
         }
 
         let top = label_area(&runner, "Void").expect("void block");
-        assert!((top.origin.y - 60.).abs() < 4., "void top was {}", top.origin.y);
+        assert!((top.origin.y - 64.).abs() < 4., "void top was {}", top.origin.y);
         assert!(top.origin.y + 500. > 300.);
+    }
+
+    fn default_registry() -> Registry {
+        Registry::new(vec![
+            Box::new(TextBlock),
+            Box::new(TallVoid),
+            Box::new(Container),
+            Box::new(SingleContainer),
+            Box::new(SingleChild),
+        ])
+    }
+
+    #[test]
+    fn blocks_have_a_shared_hit_shell_and_touch() {
+        let (runner, _) = launch_with_state(
+            vec![BlockData::from_text(TEXT, "one"), BlockData::from_text(TEXT, "two")],
+            default_registry(),
+            (300., 300.),
+        );
+        let first = paragraph_area(&runner, "one").expect("first paragraph");
+        let second = paragraph_area(&runner, "two").expect("second paragraph");
+
+        assert!((first.origin.x - 4.).abs() < 1.);
+        assert!((second.origin.x - 4.).abs() < 1.);
+        assert!((first.size.height - 24.).abs() < 1.);
+        assert!((second.origin.y - first.origin.y - 32.).abs() < 1.);
+    }
+
+    #[test]
+    fn block_hit_shell_shows_a_text_cursor() {
+        let (mut runner, _) = launch_with_state(
+            vec![BlockData::from_text(TEXT, "one")],
+            default_registry(),
+            (300., 300.),
+        );
+        let paragraph = paragraph_area(&runner, "one").expect("paragraph");
+
+        runner
+            .move_cursor((f64::from(paragraph.origin.x - 2.), f64::from(paragraph.origin.y + 8.)));
+        for _ in 0..2 {
+            runner.sync_and_update();
+        }
+
+        assert_eq!(runner.cursor_icon(), CursorIcon::Text);
+    }
+
+    #[test]
+    fn editor_content_is_centered_and_capped_at_eight_hundred_pixels() {
+        let (runner, _) = launch_with_state(
+            vec![BlockData::from_text(TEXT, "wide")],
+            default_registry(),
+            (1000., 300.),
+        );
+        let paragraph = paragraph_area(&runner, "wide").expect("paragraph");
+
+        assert!(
+            (paragraph.origin.x - 104.).abs() < 1.,
+            "paragraph starts at {}",
+            paragraph.origin.x
+        );
+        assert!(
+            (paragraph.size.width - 792.).abs() < 1.,
+            "paragraph width is {}",
+            paragraph.size.width
+        );
+    }
+
+    #[test]
+    fn editor_content_uses_the_available_width_below_eight_hundred_pixels() {
+        let (runner, _) = launch_with_state(
+            vec![BlockData::from_text(TEXT, "narrow")],
+            default_registry(),
+            (400., 300.),
+        );
+        let paragraph = paragraph_area(&runner, "narrow").expect("paragraph");
+
+        assert!((paragraph.origin.x - 4.).abs() < 1.);
+        assert!((paragraph.size.width - 392.).abs() < 1.);
+    }
+
+    #[test]
+    fn blank_footer_in_the_side_gutter_inserts_a_paragraph() {
+        let (mut runner, state) = launch_with_state(
+            vec![BlockData::from_text(TEXT, "one")],
+            default_registry(),
+            (1000., 700.),
+        );
+        let first = paragraph_area(&runner, "one").expect("paragraph");
+        assert!((first.origin.x - 104.).abs() < 1.);
+
+        runner.click_cursor((20., 650.));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+
+        let state = state.read();
+        let blocks = state.document().blocks();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(state.caret().block_id, blocks[1].id());
+    }
+
+    #[test]
+    fn nested_blocks_align_with_the_top_level_content() {
+        let inner = BlockData {
+            kind: CONTAINER,
+            attrs: Default::default(),
+            inlines: Vec::new(),
+            children: vec![BlockData::from_text(TEXT, "nested")],
+        };
+        let outer = BlockData {
+            kind: CONTAINER,
+            attrs: Default::default(),
+            inlines: Vec::new(),
+            children: vec![inner],
+        };
+        let (runner, _) = launch_with_state(
+            vec![outer, BlockData::from_text(TEXT, "top")],
+            default_registry(),
+            (300., 300.),
+        );
+        let nested = paragraph_area(&runner, "nested").expect("nested paragraph");
+        let top = paragraph_area(&runner, "top").expect("top paragraph");
+
+        assert!(
+            (nested.origin.x - top.origin.x).abs() < 1.,
+            "nested paragraph starts at {}, top-level at {}",
+            nested.origin.x,
+            top.origin.x
+        );
+    }
+
+    #[test]
+    fn clicking_padding_places_the_nearest_caret() {
+        let (mut runner, state) = launch_with_state(
+            vec![BlockData::from_text(TEXT, "one"), BlockData::from_text(TEXT, "two")],
+            default_registry(),
+            (300., 300.),
+        );
+        let first = paragraph_area(&runner, "one").expect("first paragraph");
+        let _second = paragraph_area(&runner, "two").expect("second paragraph");
+        let first_id = state.read().document().blocks()[0].id();
+        let second_id = state.read().document().blocks()[1].id();
+
+        runner.click_cursor((2., 2.));
+        runner.sync_and_update();
+        assert_eq!(state.read().caret(), Point { block_id: first_id, index: GraphemeOffset::ZERO });
+
+        runner.click_cursor((
+            (first.origin.x + first.size.width + 2.) as f64,
+            (first.origin.y + first.size.height + 2.) as f64,
+        ));
+        runner.sync_and_update();
+        assert_eq!(
+            state.read().caret(),
+            Point { block_id: first_id, index: GraphemeOffset::new(3) }
+        );
+
+        let boundary = first.origin.y + first.size.height + 4.;
+        runner.click_cursor((5., (boundary - 1.) as f64));
+        runner.sync_and_update();
+        assert_eq!(state.read().caret().block_id, first_id);
+
+        runner.click_cursor((5., (boundary + 1.) as f64));
+        runner.sync_and_update();
+        assert_eq!(
+            state.read().caret(),
+            Point { block_id: second_id, index: GraphemeOffset::ZERO }
+        );
+    }
+
+    #[test]
+    fn clicking_padding_after_scrolling_uses_the_moved_paragraph() {
+        let blocks: Vec<_> =
+            (0..12).map(|index| BlockData::from_text(TEXT, &format!("short {index}"))).collect();
+        let (mut runner, state) = launch_with_state(blocks, default_registry(), (360., 300.));
+        runner.scroll((180., 150.), (0., -100.));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let third_id = state.read().document().blocks()[3].id();
+        let paragraph = paragraph_area(&runner, "short 3").expect("third paragraph");
+        assert!(paragraph.origin.y > 4.);
+
+        runner.click_cursor(((paragraph.origin.x + 6.) as f64, (paragraph.origin.y - 2.) as f64));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().caret().block_id, third_id);
+    }
+
+    #[test]
+    fn dragging_from_padding_waits_for_a_paragraph() {
+        let (mut runner, state) = launch_with_state(
+            vec![BlockData::from_text(TEXT, "abcdef")],
+            default_registry(),
+            (300., 300.),
+        );
+        let paragraph = paragraph_area(&runner, "abcdef").expect("paragraph");
+        let pad_x = paragraph.origin.x + 10.;
+        let pad_y = paragraph.origin.y - 2.;
+
+        runner.press_cursor((pad_x as f64, pad_y as f64));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let pressed = state.read().get_selection_points();
+        assert_eq!(pressed.0, pressed.1);
+        let anchor = pressed.0;
+        assert_eq!(anchor.block_id, state.read().document().blocks()[0].id());
+
+        runner.move_cursor(((pad_x + 20.) as f64, pad_y as f64));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().get_selection_points(), (anchor, anchor));
+
+        let focus_x = (paragraph.origin.x + paragraph.size.width - 2.) as f64;
+        let focus_y = (paragraph.origin.y + paragraph.size.height / 2.) as f64;
+        runner.move_cursor((focus_x, focus_y));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let (start, end) = state.read().get_selection_points();
+        assert_eq!(start, anchor);
+        assert_eq!(start.block_id, end.block_id);
+        assert!(end.index > start.index);
+
+        runner.release_cursor((focus_x, focus_y));
+        runner.sync_and_update();
+    }
+
+    #[test]
+    fn the_blank_footer_focuses_an_empty_default_or_inserts_one() {
+        let (mut runner, state) = launch_with_state(
+            vec![BlockData::from_text(TEXT, "one")],
+            default_registry(),
+            (400., 700.),
+        );
+        let first = paragraph_area(&runner, "one").expect("first paragraph");
+        let first_id = state.read().document().blocks()[0].id();
+
+        runner.click_cursor((200., 650.));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let inserted = {
+            let state = state.read();
+            let blocks = state.document().blocks();
+            assert_eq!(blocks.len(), 2);
+            assert_eq!(blocks[1].kind(), TEXT);
+            assert!(blocks[1].inlines().is_empty());
+            assert_eq!(
+                state.caret(),
+                Point { block_id: blocks[1].id(), index: GraphemeOffset::ZERO }
+            );
+            blocks[1].id()
+        };
+
+        click_area(&mut runner, first);
+        assert_eq!(state.read().caret().block_id, first_id);
+        runner.click_cursor((200., 650.));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().document().blocks().len(), 2);
+        assert_eq!(state.read().caret().block_id, inserted);
+        assert_eq!(state.read().caret().index, GraphemeOffset::ZERO);
+    }
+
+    #[test]
+    fn the_blank_footer_has_a_minimum_height_of_320px() {
+        let blocks: Vec<_> =
+            (0..8).map(|index| BlockData::from_text(TEXT, &format!("short {index}"))).collect();
+        let (mut runner, _) = launch_with_state(blocks, default_registry(), (400., 300.));
+        let first = paragraph_area(&runner, "short 0").expect("first paragraph");
+
+        runner.scroll((200., 150.), (0., -1000.));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let scrolled = paragraph_area(&runner, "short 0").expect("first paragraph");
+        let max_offset = 8. * 32. + 320. - 300.;
+        assert!((scrolled.origin.y - (first.origin.y - max_offset)).abs() < 2.);
+    }
+
+    #[test]
+    fn a_container_blank_bottom_inserts_a_paragraph_after_its_last_child() {
+        let container = BlockData {
+            kind: CONTAINER,
+            attrs: Default::default(),
+            inlines: Vec::new(),
+            children: vec![BlockData::from_text(TEXT, "child")],
+        };
+        let (mut runner, state) =
+            launch_with_state(vec![container], default_registry(), (300., 300.));
+        let child = paragraph_area(&runner, "child").expect("child paragraph");
+        let click_y = child.origin.y + child.size.height + 10.;
+
+        runner.click_cursor((150., click_y as f64));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let state = state.read();
+        let blocks = state.document().blocks();
+        assert_eq!(blocks.len(), 1);
+        let children = blocks[0].children();
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[1].kind(), TEXT);
+        assert!(children[1].inlines().is_empty());
+        assert_eq!(
+            state.caret(),
+            Point { block_id: children[1].id(), index: GraphemeOffset::ZERO }
+        );
+    }
+
+    #[test]
+    fn a_single_container_does_not_create_a_blank_child() {
+        let child = BlockData::from_text(SINGLE_CHILD, "child");
+        let container = BlockData {
+            kind: SINGLE_CONTAINER,
+            attrs: Default::default(),
+            inlines: Vec::new(),
+            children: vec![child],
+        };
+        let (mut runner, state) =
+            launch_with_state(vec![container], default_registry(), (300., 300.));
+        let child = paragraph_area(&runner, "child").expect("child paragraph");
+        let child_id = state.read().document().blocks()[0].children()[0].id();
+        let click_y = child.origin.y + child.size.height + 10.;
+
+        runner.click_cursor((150., click_y as f64));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let state = state.read();
+        let blocks = state.document().blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].children().len(), 1);
+        assert_eq!(blocks[0].children()[0].id(), child_id);
+    }
+
+    #[test]
+    fn a_root_blank_bottom_inserts_after_an_empty_non_default_block() {
+        let (mut runner, state) = launch_with_state(
+            vec![BlockData::from_text(TEXT, "one"), BlockData::new(VOID, Vec::new())],
+            default_registry(),
+            (400., 700.),
+        );
+
+        runner.click_cursor((200., 600.));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let state = state.read();
+        let blocks = state.document().blocks();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[1].kind(), VOID);
+        assert_eq!(blocks[2].kind(), TEXT);
+        assert!(blocks[2].inlines().is_empty());
+        assert_eq!(state.caret(), Point { block_id: blocks[2].id(), index: GraphemeOffset::ZERO });
     }
 }

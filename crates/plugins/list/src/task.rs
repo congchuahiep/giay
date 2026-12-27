@@ -71,7 +71,9 @@ fn checkbox(block: &Block, state: State<Editor>, checked: bool) -> Element {
 
     Element::from(
         rect()
-            .padding(Gaps::new(2., 6., 0., 0.))
+            .padding(Gaps::new(0., 6., 0., 0.))
+            .cursor(CursorIcon::Pointer)
+            .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
             .on_press(on_press)
             .child(Checkbox::new().selected(checked).size(16.)),
     )

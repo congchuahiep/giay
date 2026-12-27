@@ -8,11 +8,11 @@ use freya::prelude::*;
 use ui_behaviours::{Oversize, RevealAlign, RevealOptions, ScrollPadding, use_scroll_reveal_when};
 
 use super::editor::{BlockEnvironment, RevealOrigin};
-use super::selection::block_selection_overlay;
+use super::selection::{HIT_SHELL_PADDING, block_selection_fill_at};
 use super::span::run_span;
 use crate::editing::{Editor, Point, Transaction};
 use crate::input;
-use crate::layout::{caret_line, hit_test};
+use crate::layout::{caret_line, hit_test, hit_test_nearest};
 use crate::model::{
     Block, BlockId, BlockType, GraphemeOffset, Inline, InlineAtom, grapheme_to_utf16,
     len_graphemes, split_at_grapheme,
@@ -86,6 +86,7 @@ impl Component for BlockView {
         let block_size = use_state(Size2D::zero);
         let applied_focus = use_hook(|| Cell::new(0u64));
         let paragraph_area = use_hook(|| Rc::new(Cell::new(None::<Area>)));
+        let paragraph_box = use_hook(|| Rc::new(Cell::new(None::<Area>)));
         let block_area = use_hook(|| Rc::new(Cell::new(None::<Area>)));
 
         let (
@@ -97,8 +98,10 @@ impl Component for BlockView {
             preedit,
             focus_index,
             is_void,
-            is_selection_focused,
+            is_caret_focused,
             is_block_selected,
+            allows_any_children,
+            is_nested,
         ) = {
             let state = editor.read();
             let doc = state.document();
@@ -124,7 +127,9 @@ impl Component for BlockView {
             let focus_index =
                 (focus.block_id == id).then(|| grapheme_to_utf16(&model_text, focus.index));
             let is_void = state.is_void(id);
-            let is_selection_focused = focus.block_id == id;
+            let is_caret_focused = focus.block_id == id;
+            let allows_any_children = state.allows_any_children(id);
+            let is_nested = doc.parent_of(id).is_some();
 
             (
                 block,
@@ -135,8 +140,10 @@ impl Component for BlockView {
                 preedit,
                 focus_index,
                 is_void,
-                is_selection_focused,
+                is_caret_focused,
                 is_block_selected,
+                allows_any_children,
+                is_nested,
             )
         };
 
@@ -163,7 +170,7 @@ impl Component for BlockView {
             .map(|inner| inner.paragraph.max_width())
             .unwrap_or(0.0);
         layouts.set(id, BlockLayout { holder: holder.read().clone(), width });
-        if is_selection_focused {
+        if is_caret_focused {
             geometry.remember_holder(id, holder.read().clone());
         }
         let caret = (focus() != Focus::Not).then_some(caret).flatten();
@@ -213,22 +220,26 @@ impl Component for BlockView {
         let on_paragraph_sized = {
             let geometry = geometry.clone();
             let paragraph_area = paragraph_area.clone();
+            let paragraph_box = paragraph_box.clone();
             let reveal = reveal.clone();
             move |event: Event<SizedEventData>| {
                 let caret = editor.peek().caret().block_id == id;
                 geometry.remember_origin(id, event.area.origin, caret);
                 paragraph_area.set(Some(event.visible_area));
+                paragraph_box.set(Some(event.area));
                 reveal.refresh();
             }
         };
 
         let on_block_sized = {
             let block_area = block_area.clone();
+            let layouts = layouts.clone();
             let reveal = reveal.clone();
             let scroll_reveal = scroll_reveal.clone();
             let mut block_size = block_size;
             move |event: Event<SizedEventData>| {
                 block_area.set(Some(event.area));
+                layouts.set_area(id, event.area);
                 block_size.set_if_modified(event.area.size);
                 if is_void {
                     reveal.refresh();
@@ -263,17 +274,58 @@ impl Component for BlockView {
         let on_block_mouse_down = {
             let goal = goal_column.clone();
             let signal = caret_reveal.clone();
+            let layouts = layouts.clone();
+            let block_area = block_area.clone();
+            let paragraph_box = paragraph_box.clone();
+            let text = model_text.clone();
+            let last_child = block.children().last().map(Block::id);
             move |event: Event<MouseEventData>| {
-                if !is_void {
-                    return;
-                }
                 event.stop_propagation();
                 goal.clear();
+
+                if allows_any_children {
+                    if let Some(last) = last_child {
+                        let pointer = event.global_location;
+                        let inside_body = block_area.get().is_some_and(|area| {
+                            let left = area.origin.x + HIT_SHELL_PADDING;
+                            let top = area.origin.y + HIT_SHELL_PADDING;
+                            let right = area.origin.x + area.size.width - HIT_SHELL_PADDING;
+                            let bottom = area.origin.y + area.size.height - HIT_SHELL_PADDING;
+                            let x = pointer.x as f32;
+                            let y = pointer.y as f32;
+                            x >= left && x <= right && y >= top && y <= bottom
+                        });
+                        let below_last = layouts.area(last).is_some_and(|area| {
+                            pointer.y as f32 > area.origin.y + area.size.height
+                        });
+                        if inside_body && below_last {
+                            let point = {
+                                let mut editor_state = editor;
+                                fill_blank_bottom(&mut editor_state.write(), last)
+                            };
+                            if let Some(point) = point {
+                                signal.record(point, RevealOrigin::Pointer);
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                let index = if is_void {
+                    GraphemeOffset::ZERO
+                } else if let Some(area) = paragraph_box.get() {
+                    let x = event.global_location.x as f64 - f64::from(area.origin.x);
+                    let y = event.global_location.y as f64 - f64::from(area.origin.y);
+                    hit_test_nearest(&holder.read(), x, y, &text)
+                } else {
+                    GraphemeOffset::ZERO
+                };
+
                 let mut editor = editor;
                 {
                     let mut state = editor.write();
                     state.set_dragging(true);
-                    state.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+                    state.place_caret(Point { block_id: id, index }, false);
                 }
                 let point = editor.peek().caret();
                 signal.record(point, RevealOrigin::Pointer);
@@ -308,6 +360,7 @@ impl Component for BlockView {
             let mut editor = editor;
             editor.write().set_dragging(false);
         };
+        let on_block_pointer_up = on_global_pointer_up.clone();
 
         let on_key_down = {
             let layouts = layouts.clone();
@@ -402,28 +455,41 @@ impl Component for BlockView {
             .collect::<Vec<Element>>();
 
         let block_size = block_size();
+        let content_size = Size2D::new(
+            (block_size.width - HIT_SHELL_PADDING * 2.).max(0.),
+            (block_size.height - HIT_SHELL_PADDING * 2.).max(0.),
+        );
         let element = plugins.render(BlockParts {
             block: &block,
             state: editor,
             theme: &theme,
             text,
             children,
-            block_size,
+            content_size,
             is_block_selected,
-            is_selection_focused,
+            is_caret_focused,
         });
+        let selection_fill = (is_block_selected && !is_void)
+            .then(|| {
+                block_selection_fill_at(&theme, content_size, HIT_SHELL_PADDING, HIT_SHELL_PADDING)
+            })
+            .flatten();
+
+        // A nested block pulls its shell out by one horizontal shell padding on
+        // each side, so its body aligns with the content of the container that
+        // holds it instead of sitting one shell padding further in.
+        let shell_inset = if is_nested { -HIT_SHELL_PADDING } else { 0. };
 
         rect()
             .width(Size::fill())
+            .margin(Gaps::new(0., shell_inset, 0., shell_inset))
+            .padding(Gaps::new_all(HIT_SHELL_PADDING))
+            .cursor(CursorIcon::Text)
             .on_sized(EventHandler::new(on_block_sized).stacked())
             .on_mouse_down(on_block_mouse_down)
+            .on_global_pointer_up(on_block_pointer_up)
             .child(element)
-            .maybe_child(block_selection_overlay(
-                &theme,
-                block_size,
-                is_block_selected && !is_void,
-                false,
-            ))
+            .maybe_child(selection_fill)
     }
 
     fn render_key(&self) -> DiffKey {
@@ -431,6 +497,27 @@ impl Component for BlockView {
         // half.
         self.key.clone().or(DiffKey::U64(self.id.get().as_u64_pair().1))
     }
+}
+
+/// Focuses the last block when it is an empty default block, or inserts a new
+/// default paragraph after it, then places the caret at offset zero.
+pub(super) fn fill_blank_bottom(editor: &mut Editor, last: BlockId) -> Option<Point> {
+    let focus_last = {
+        let block = editor.document().block(last)?;
+        block.kind() == editor.default_kind() && block.inlines().is_empty()
+    };
+    let point = if focus_last {
+        Point { block_id: last, index: GraphemeOffset::ZERO }
+    } else {
+        let block = Block::new(BlockId::new(), editor.default_kind());
+        let id = block.id();
+        editor.transaction().insert_blocks_after(last, [block]);
+        Point { block_id: id, index: GraphemeOffset::ZERO }
+    };
+    editor.place_caret(point, false);
+    editor.refocus_at_selection();
+    editor.set_dragging(false);
+    Some(point)
 }
 
 /// The window area of the visual line holding `cursor_index` inside

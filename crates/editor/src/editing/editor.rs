@@ -18,7 +18,9 @@
 
 use std::ops::Range;
 
-use crate::model::{Block, BlockId, BlockType, Document, GraphemeOffset, Marks, Schema};
+use crate::model::{
+    Block, BlockId, BlockType, ChildrenRule, Document, GraphemeOffset, Marks, Schema,
+};
 
 use super::inline;
 use super::normalize;
@@ -88,6 +90,13 @@ impl Editor {
 }
 
 impl Editor {
+    /// Whether `block` may hold any number of child blocks.
+    pub fn allows_any_children(&self, block: BlockId) -> bool {
+        self.doc.block(block).is_some_and(|block| {
+            matches!(self.schema.children_rule(block.kind()), ChildrenRule::Any)
+        })
+    }
+
     /// Return the block the caret sits in, if there is one.
     pub fn block_at_caret(&self) -> Option<&Block> {
         self.doc.block(self.caret().block_id)

@@ -65,6 +65,29 @@ maps a `BlockType` or an `AtomType` to its plugin; a kind no plugin claims is
 drawn as plain text. The default kind is the caller's choice, because
 `Registry::schema` and `Document::new` both take it.
 
+The view wraps every block in one shared 4px hit shell. The plugin element fills
+the body inside that padding and receives `content_size`, the measured body size
+inside the shell. A plugin body may place its own content and its child
+`BlockView`s in any layout, so containers such as Quote and Callout own the
+composition. The hit shell handles pointer events in padding and gaps and maps
+them to the nearest caret in the block. A nested block pulls its shell out by
+one horizontal shell padding on each side, so its body lines up with the
+container's own content instead of sitting one shell padding further in.
+
+Block-level visuals distinguish two boxes. The paint box covers the whole body,
+including children, and is reserved for block selection. A block without
+children has focus box equal to paint box. A block with children has a focus box
+covering only its own content, excluding children. Void plugins draw their own
+rounded focus ring around that content with the shared `focus_ring` helper while
+`is_caret_focused` is true; the ring sits two pixels outside the content.
+Divider and TOC use `content_size`; Image uses its frame size so the caption
+child stays outside the ring. Text blocks show the caret instead. The view
+scrolls a full-width `EditorSurface`; inside it, a centered `EditorContent`
+column limits the block list to 800px, and a transparent blank footer spans the
+whole surface below it, at least 320px tall, filling the remaining viewport
+height. Clicking the footer focuses an empty default block or inserts a new
+default paragraph, including from the side gutters.
+
 ## What the editor does
 
 | Input | Result |

@@ -9,4 +9,4 @@ mod span;
 
 pub use editor::EditorView;
 pub use overlays::PluginOverlays;
-pub use selection::block_selection_overlay;
+pub use selection::{block_selection_fill, focus_ring};

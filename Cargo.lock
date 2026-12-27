@@ -680,6 +680,7 @@ version = "0.1.0"
 dependencies = [
  "editor",
  "freya",
+ "freya-testing",
 ]
 
 [[package]]
@@ -695,6 +696,7 @@ version = "0.1.0"
 dependencies = [
  "editor",
  "freya",
+ "freya-testing",
 ]
 
 [[package]]

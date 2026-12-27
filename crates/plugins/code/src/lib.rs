@@ -186,8 +186,10 @@ impl BlockPlugin for Code {
         let active = parts.block.attrs().text(LANGUAGE).unwrap_or("");
         let state = parts.state;
 
-        let picker = Select::new().selected_item(active.to_string()).children(
-            lang::NAMES.iter().copied().map(|name| {
+        let picker = Select::new()
+            .cursor(CursorIcon::Pointer)
+            .selected_item(active.to_string())
+            .children(lang::NAMES.iter().copied().map(|name| {
                 let mut state = state;
                 let next = parts.block.attrs().clone().with_text(LANGUAGE, name);
 
@@ -202,8 +204,7 @@ impl BlockPlugin for Code {
                         state.refocus_at_selection();
                     })
                     .child(name)
-            }),
-        );
+            }));
 
         Element::from(
             rect()
@@ -214,7 +215,10 @@ impl BlockPlugin for Code {
                 .spacing(8.)
                 .border(Border::new().fill(parts.theme.color(ColorRole::Border)).width(1.))
                 .child(
-                    rect().position(Position::new_absolute().top(-28.).right(-16.)).child(picker),
+                    rect()
+                        .position(Position::new_absolute().top(-28.).right(-16.))
+                        .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
+                        .child(picker),
                 )
                 .child(parts.text.font_size(15.).font_family(FONT_FAMILY)),
         )
