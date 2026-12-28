@@ -1,13 +1,18 @@
 //! Turning a point inside or outside a laid-out paragraph into a grapheme offset.
 
-use freya::elements::paragraph::ParagraphCursorExt;
+use freya::elements::paragraph::{ParagraphCursorExt, ParagraphHolder, ParagraphHolderInner};
 use freya::prelude::*;
 
 use super::line::{LineBox, clamp_x, line_boxes};
 use crate::model::{GraphemeOffset, utf16_to_grapheme};
 
 /// Turn a click inside the paragraph into a grapheme offset.
-pub(crate) fn hit_test(holder: &ParagraphHolder, x: f64, y: f64, text: &str) -> GraphemeOffset {
+pub(crate) fn caret_offset_in_paragraph(
+    holder: &ParagraphHolder,
+    x: f64,
+    y: f64,
+    text: &str,
+) -> GraphemeOffset {
     // An empty block has no line to measure, and its start is the only stop.
     if text.is_empty() {
         return GraphemeOffset::ZERO;
@@ -30,41 +35,112 @@ pub(crate) fn hit_test(holder: &ParagraphHolder, x: f64, y: f64, text: &str) -> 
 /// A click above or below the text picks the closest visual line; a click left
 /// or right of that line clamps to its start or end. An empty paragraph yields
 /// offset zero.
-pub(crate) fn hit_test_nearest(
+pub(crate) fn nearest_caret_offset_in_paragraph(
     holder: &ParagraphHolder,
-    x: f64,
-    y: f64,
+    paragraph_area: Area,
     text: &str,
-) -> GraphemeOffset {
-    if text.is_empty() {
-        return GraphemeOffset::ZERO;
+    x: f32,
+    y: f32,
+) -> Option<(GraphemeOffset, f32)> {
+    if paragraph_area.size.height <= 0. {
+        return None;
+    }
+
+    let holder = holder.0.borrow();
+    let inner = holder.as_ref()?;
+    let scale = inner.scale_factor as f32;
+    if scale <= 0. {
+        return None;
+    }
+
+    let lines = lines_with_fallback(&inner.paragraph, paragraph_area, scale);
+    if lines.is_empty() {
+        return None;
+    }
+
+    let local_x = (x - paragraph_area.origin.x) * scale - inner.padding.left();
+    let local_y = (y - paragraph_area.origin.y) * scale - inner.padding.top();
+    let line = nearest_line(&lines, local_y)?;
+    let line_x = clamp_x(local_x, line);
+    let line_y = line.top + line.height / 2.;
+    let offset = if text.is_empty() {
+        GraphemeOffset::ZERO
+    } else {
+        let index = inner.paragraph.cursor_index_at_point((f64::from(line_x), f64::from(line_y)));
+        utf16_to_grapheme(text, index)
+    };
+
+    Some((offset, vertical_distance(line, local_y) / scale))
+}
+
+/// The window-space rects of the visual lines in `holder` inside
+/// `paragraph_area`.
+pub(crate) fn paragraph_line_areas(holder: &ParagraphHolder, paragraph_area: Area) -> Vec<Area> {
+    if paragraph_area.size.height <= 0. {
+        return Vec::new();
     }
 
     let holder = holder.0.borrow();
     let Some(inner) = holder.as_ref() else {
-        return GraphemeOffset::ZERO;
+        return Vec::new();
     };
     let scale = inner.scale_factor as f32;
     if scale <= 0. {
-        return GraphemeOffset::ZERO;
+        return Vec::new();
     }
 
-    let lines = line_boxes(&inner.paragraph);
-    let Some((line_x, line_y)) = nearest_line_point(&lines, x as f32 * scale, y as f32 * scale)
-    else {
-        return GraphemeOffset::ZERO;
-    };
-    let index = inner.paragraph.cursor_index_at_point((f64::from(line_x), f64::from(line_y)));
+    lines_with_fallback(&inner.paragraph, paragraph_area, scale)
+        .iter()
+        .map(|line| window_line_area(line, inner, paragraph_area, scale))
+        .collect()
+}
 
-    utf16_to_grapheme(text, index)
+/// The visual lines of `paragraph`, with a fallback line for an empty paragraph
+/// that still has a measured height.
+fn lines_with_fallback(
+    paragraph: &freya::engine::prelude::SkParagraph,
+    paragraph_area: Area,
+    scale: f32,
+) -> Vec<LineBox> {
+    let lines = line_boxes(paragraph);
+    if !lines.is_empty() {
+        return lines;
+    }
+
+    let height = paragraph_area.size.height * scale;
+    if height <= 0. {
+        return Vec::new();
+    }
+
+    vec![LineBox { left: 0., width: 0., top: 0., height }]
+}
+
+/// `line` converted from paragraph coordinates into window coordinates.
+fn window_line_area(
+    line: &LineBox,
+    inner: &ParagraphHolderInner,
+    paragraph_area: Area,
+    scale: f32,
+) -> Area {
+    let x = paragraph_area.origin.x + (inner.padding.left() + line.left) / scale;
+    let y = paragraph_area.origin.y + (inner.padding.top() + line.top) / scale;
+    let width = (line.width / scale).max(0.);
+    let height = (line.height / scale).max(0.);
+    Area::new((x, y).into(), (width, height).into())
 }
 
 /// The point on the closest line to `(x, y)`, in paragraph coordinates.
+#[cfg(test)]
 fn nearest_line_point(lines: &[LineBox], x: f32, y: f32) -> Option<(f32, f32)> {
-    let line = lines
-        .iter()
-        .min_by(|left, right| vertical_distance(left, y).total_cmp(&vertical_distance(right, y)))?;
+    let line = nearest_line(lines, y)?;
     Some((clamp_x(x, line), line.top + line.height / 2.))
+}
+
+/// The line closest to `y`, in paragraph coordinates.
+fn nearest_line(lines: &[LineBox], y: f32) -> Option<&LineBox> {
+    lines
+        .iter()
+        .min_by(|left, right| vertical_distance(left, y).total_cmp(&vertical_distance(right, y)))
 }
 
 /// The vertical gap from `y` to `line`, or zero when `y` is on the line.

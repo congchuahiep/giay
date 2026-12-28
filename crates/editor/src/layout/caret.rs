@@ -13,19 +13,25 @@ use crate::model::{
     word_start_before,
 };
 
-/// Looks up the measured paragraph and the width of another block.
+/// Looks up the measured paragraph and its window area for another block.
 ///
 /// The view owns the layouts, because it is the only layer that measures them;
-/// this is the shape it hands to caret movement instead of the registry itself.
-pub(crate) type Neighbour<'a> = dyn Fn(BlockId) -> Option<(ParagraphHolder, f32)> + 'a;
+/// this is the shape it hands to caret movement instead of the registry
+/// itself. The area is `None` when the block has no mounted paragraph, such as
+/// a void block whose plugin does not render its text element.
+pub(crate) type Neighbour<'a> = dyn Fn(BlockId) -> Option<(ParagraphHolder, Option<Area>)> + 'a;
 
-/// The column the caret should keep while it moves vertically.
+/// The horizontal window position the caret should keep while it moves vertically.
 ///
 /// It lives across consecutive vertical steps and is cleared by any other way of
 /// moving the caret. Without it the column would be recomputed from the caret
 /// after every step, and the half character between a caret and a glyph centre
 /// would add up until the caret walks sideways, which is what browsers and code
 /// editors call the goal column.
+///
+/// The value is an x coordinate in the window, not a paragraph-local coordinate.
+/// Blocks can have different text origins, for example an Image Caption aligned
+/// left, center, or right, but the caret should still keep the same screen column.
 #[derive(Clone, Default)]
 pub(crate) struct GoalColumn(Rc<Cell<Option<f32>>>);
 
@@ -175,24 +181,22 @@ fn selection_right_target(
     }
 }
 
-/// Where the caret lands on a visual line, and the column to remember for the
-/// next vertical step.
+/// Where the caret lands on a visual line, and the window column to remember
+/// for the next vertical step.
 ///
-/// The column is stored as `x - paragraph width`, so it identifies a screen
-/// column even after the block's text origin moves. A list item is laid out with
-/// less width because its marker takes space, so the difference between two
-/// blocks' widths is exactly the difference between their text origins; nothing
-/// here needs to know how wide a marker is.
+/// The caret keeps the column it had when the first vertical step started, not
+/// the column of the character it landed on: those differ by up to a glyph, and
+/// recomputing from the landed caret makes the caret walk sideways on every
+/// round trip.
 ///
-/// The caret keeps the column it had when the first vertical step started, not the
-/// column of the character it landed on: those differ by up to a glyph, and
-/// recomputing from the landed caret makes the caret walk sideways on every round
-/// trip.
+/// The column is converted through the measured origin of each paragraph, so a
+/// block whose text starts at a different x position, such as an aligned Image
+/// Caption or a list item with a marker, keeps the same window column.
 pub(crate) fn vertical_target(
     editor: &Editor,
     key: &NamedKey,
     block: BlockId,
-    width: f32,
+    paragraph_area: Option<Area>,
     holder: &ParagraphHolder,
     lookup: &Neighbour<'_>,
     goal: Option<f32>,
@@ -205,10 +209,15 @@ pub(crate) fn vertical_target(
 
     let caret = editor.caret();
     let text = editor.block_text(block)?;
-
-    if width <= 0.0 {
+    let Some(paragraph_area) = paragraph_area else {
+        return fallback(editor, block, up, Some(lookup));
+    };
+    if paragraph_area.size.width <= 0.0 {
         return fallback(editor, block, up, Some(lookup));
     }
+    let Some((origin, scale)) = text_origin(holder, paragraph_area) else {
+        return fallback(editor, block, up, Some(lookup));
+    };
     let Some(paragraph) = paragraph_of(holder) else {
         return fallback(editor, block, up, Some(lookup));
     };
@@ -219,7 +228,7 @@ pub(crate) fn vertical_target(
     };
     // The caret stands at the left edge of the glyph it is drawn on, so that is
     // the column to keep, not the middle of the glyph.
-    let column = goal.unwrap_or(caret_rect.left - width);
+    let column = goal.unwrap_or(origin + caret_rect.left / scale);
     let row = (caret_rect.top + caret_rect.bottom) / 2.0;
 
     let lines = line_boxes(&paragraph);
@@ -227,12 +236,20 @@ pub(crate) fn vertical_target(
 
     let Some(line_index) = step_line(current, lines.len(), up) else {
         let neighbour = visible_neighbour(editor, block, up, Some(lookup))?;
-        let Some((neighbour_holder, neighbour_width)) = lookup(neighbour) else {
+        let Some((neighbour_holder, neighbour_area)) = lookup(neighbour) else {
             return fallback(editor, block, up, Some(lookup));
         };
-        if neighbour_width <= 0.0 {
+        let Some(neighbour_area) = neighbour_area else {
+            return fallback(editor, block, up, Some(lookup));
+        };
+        if neighbour_area.size.width <= 0.0 {
             return fallback(editor, block, up, Some(lookup));
         }
+        let Some((neighbour_origin, neighbour_scale)) =
+            text_origin(&neighbour_holder, neighbour_area)
+        else {
+            return fallback(editor, block, up, Some(lookup));
+        };
         let Some(neighbour_paragraph) = paragraph_of(&neighbour_holder) else {
             return fallback(editor, block, up, Some(lookup));
         };
@@ -251,14 +268,14 @@ pub(crate) fn vertical_target(
             &neighbour_paragraph,
             &neighbour_text,
             line,
-            local_column(column, neighbour_width),
+            local_column(column, neighbour_origin, neighbour_scale),
         );
 
         return Some((Point { block_id: neighbour, index }, Some(column)));
     };
 
     let line = lines.get(line_index)?;
-    let index = index_at(&paragraph, &text, line, local_column(column, width));
+    let index = index_at(&paragraph, &text, line, local_column(column, origin, scale));
 
     Some((Point { block_id: block, index }, Some(column)))
 }
@@ -277,9 +294,21 @@ fn next_start(editor: &Editor, block: BlockId, lookup: Option<&Neighbour<'_>>) -
     Some(Point { block_id: block, index: GraphemeOffset::ZERO })
 }
 
-/// The x inside a paragraph, from a column stored as `x - width`.
-fn local_column(column: f32, width: f32) -> f32 {
-    column + width
+/// The window x of the paragraph's text origin and its scale factor.
+fn text_origin(holder: &ParagraphHolder, area: Area) -> Option<(f32, f32)> {
+    let holder = holder.0.borrow();
+    let inner = holder.as_ref()?;
+    let scale = inner.scale_factor as f32;
+    if scale <= 0. {
+        return None;
+    }
+
+    Some((area.origin.x + inner.padding.left() / scale, scale))
+}
+
+/// The x inside a paragraph, from a window column.
+fn local_column(column: f32, origin: f32, scale: f32) -> f32 {
+    (column - origin) * scale
 }
 
 /// The offset `column` points at on `line`, as a grapheme offset.
@@ -332,14 +361,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_column_is_converted_through_the_measured_width() {
-        // A caret at x = 100 in a paragraph laid out 500 wide is stored as -400.
-        // A list item laid out 472 wide, because its marker takes 28, puts the
-        // same column back at 72, which is the same place on screen.
-        let column = 100.0 - 500.0;
-
-        assert_eq!(local_column(column, 500.0), 100.0);
-        assert_eq!(local_column(column, 472.0), 72.0);
+    fn the_column_is_converted_through_the_measured_origin() {
+        // A caret at window x = 100 in a paragraph starting at x = 0 is at
+        // local x = 100. A list item whose text starts at x = 28 puts the same
+        // window column at local x = 72.
+        assert_eq!(local_column(100.0, 0.0, 1.0), 100.0);
+        assert_eq!(local_column(100.0, 28.0, 1.0), 72.0);
+        assert_eq!(local_column(100.0, 200.0, 1.5), -150.0);
     }
 
     #[test]

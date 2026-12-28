@@ -103,7 +103,7 @@ sequenceDiagram
     participant Layout as layout
 
     User->>View: presses the mouse inside a block
-    View->>Layout: layout::hit_test(holder, x, y)
+    View->>Layout: layout::caret_offset_in_paragraph(holder, x, y)
     Layout->>Skia: cursor_index_at_point(x, y)
     Skia-->>Layout: a UTF-16 offset
     Layout->>Text: utf16_to_grapheme

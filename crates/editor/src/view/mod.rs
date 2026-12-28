@@ -3,6 +3,7 @@
 
 mod block;
 mod editor;
+mod hit;
 mod overlays;
 mod selection;
 mod span;

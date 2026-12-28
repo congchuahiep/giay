@@ -221,4 +221,69 @@ mod tests {
         });
         assert!(bordered.is_none(), "quote still draws a border");
     }
+
+    #[test]
+    fn clicking_quote_indent_places_the_caret_in_the_nearest_child() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let registry = Registry::new(vec![Box::new(Quote)]);
+        let mut editor = Editor::new(
+            Document::from_blocks([
+                BlockData::from_text(KIND, "quoted"),
+                BlockData::from_text(TEXT, "child"),
+            ]),
+            registry.schema(TEXT),
+        );
+        let child = editor.document().blocks()[1].id();
+        editor.place_caret(Point { block_id: child, index: GraphemeOffset::ZERO }, false);
+        {
+            let mut tx = editor.transaction();
+            tx.indent_at_selection();
+        }
+        let child_id = editor.document().blocks()[0].children()[0].id();
+
+        let state_slot = Rc::new(RefCell::new(None::<State<Editor>>));
+        let state_handle = state_slot.clone();
+        let (mut runner, _) = TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                rect().expanded().child(EditorView::new(editor, registry))
+            },
+            (400., 300.).into(),
+            move |runner| {
+                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(move || {
+                    let state = State::create(editor.clone());
+                    *state_handle.borrow_mut() = Some(state);
+                    state
+                });
+            },
+            1.,
+        );
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let child = runner
+            .find(|node, element| {
+                Paragraph::try_downcast(element)
+                    .filter(|paragraph| {
+                        paragraph.spans.iter().map(|span| span.text.as_ref()).collect::<String>()
+                            == "child"
+                    })
+                    .map(|_| node.layout().area)
+            })
+            .expect("quote child paragraph");
+        let state = (*state_slot.borrow()).expect("editor state");
+
+        runner.click_cursor((
+            (child.origin.x - 8.) as f64,
+            (child.origin.y + child.size.height / 2.) as f64,
+        ));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().caret(), Point { block_id: child_id, index: GraphemeOffset::ZERO });
+    }
 }

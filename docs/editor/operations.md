@@ -98,7 +98,7 @@ pub(crate) fn handle_key(
     editor: &mut Editor,
     key: &Key,
     modifiers: Modifiers,
-    layout: Option<CaretLayout<'_>>,
+    layout: Option<CaretInputContext<'_>>,
     clipboard: &dyn ClipboardHost,
 ) -> bool {
     match key {
@@ -122,7 +122,7 @@ pub(crate) fn handle_key(
 
 `ClipboardHost` is the port that lets `input` call copy, cut and paste
 without knowing the real clipboard: `view` implements it with Freya's
-`Clipboard` and the `Registry`, tests use an empty host. `CaretLayout` is the
+`Clipboard` and the `Registry`, tests use an empty host. `CaretInputContext` is the
 matching port for measured paragraph layout, so `input` can route vertical
 movement through `layout` without importing Freya paragraph types. That way
 `view` no longer matches on keys, and routing lives in one place.
@@ -130,10 +130,10 @@ movement through `layout` without importing Freya paragraph types. That way
 `input` does not call `.document()`: it uses read functions and session-state mutators of `Editor` (`block_text`, `block_len`, `next_block`, `previous_block`, `place_caret`), and opens a `Transaction` only for document commands. The checker blocks `.document()` in this layer.
 
 `ArrowUp` and `ArrowDown` are two arms of the same match, not a separate
-path: they pass `CaretLayout` to `layout::caret::vertical_target`, every other
+path: they pass `CaretInputContext` to `layout::caret::vertical_target`, every other
 key ignores it.
 
-`CaretLayout` is `Some` when the key comes from a block whose layout is measured; in tests or before layout finishes it is `None`, and the two vertical keys do nothing.
+`CaretInputContext` is `Some` when the key comes from a block whose layout is measured; in tests or before layout finishes it is `None`, and the two vertical keys do nothing.
 
 The caret column is remembered between consecutive `Up`/`Down` presses (goal column), and is cleared only when the caret changes column some other way. The column is measured from the left edge of the editor and stored as `x − width`, so the difference in measured width between two blocks is the indent difference.
 

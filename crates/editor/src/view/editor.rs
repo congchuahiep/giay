@@ -13,7 +13,7 @@ use crate::layout::GoalColumn;
 use crate::model::{Block, BlockId};
 use crate::plugin::{CaretSelection, Registry};
 
-use super::block::{BlockLayout, BlockView, fill_blank_bottom};
+use super::block::{BlockView, fill_blank_bottom};
 use super::overlays::PluginOverlays;
 
 /// Minimum height of the transparent blank footer below the block list.
@@ -77,7 +77,7 @@ impl Component for EditorView {
                 .collect::<Vec<_>>()
         };
 
-        let environment = BlockEnvironment {
+        let environment = EditorEnvironment {
             caret_reveal: caret_reveal.clone(),
             geometry: geometry.clone(),
             goal_column: goal.clone(),
@@ -171,7 +171,7 @@ impl Component for EditorView {
 
 /// The handles shared by every block in one editor view.
 #[derive(Clone, PartialEq)]
-pub(super) struct BlockEnvironment {
+pub(super) struct EditorEnvironment {
     pub(super) caret_reveal: CaretReveal,
     pub(super) geometry: CaretSelection,
     pub(super) goal_column: GoalColumn,
@@ -180,39 +180,56 @@ pub(super) struct BlockEnvironment {
     pub(super) scroll: Scroll,
 }
 
-/// Every block's layout and measured outer area, keyed by block.
+/// One block's measured pieces, kept with its id in [`BlockLayouts`].
+#[derive(Clone, Default)]
+struct BlockMeasurement {
+    /// The paragraph this block left in its holder after layout.
+    holder: ParagraphHolder,
+    /// The outer area of the block's hit shell in the window.
+    block_area: Option<Area>,
+    /// The area of the block's paragraph element in the window.
+    paragraph_area: Option<Area>,
+}
+
+/// Every block's measured pieces, keyed by block.
 #[derive(Clone, Default)]
 pub(super) struct BlockLayouts {
-    layouts: Rc<RefCell<HashMap<BlockId, BlockLayout>>>,
-    areas: Rc<RefCell<HashMap<BlockId, Area>>>,
+    blocks: Rc<RefCell<HashMap<BlockId, BlockMeasurement>>>,
 }
 
 impl BlockLayouts {
     pub(super) fn area(&self, id: BlockId) -> Option<Area> {
-        self.areas.borrow().get(&id).copied()
+        self.blocks.borrow().get(&id).and_then(|measurement| measurement.block_area)
     }
 
-    pub(super) fn get(&self, id: BlockId) -> Option<BlockLayout> {
-        self.layouts.borrow().get(&id).cloned()
+    pub(super) fn holder(&self, id: BlockId) -> Option<ParagraphHolder> {
+        self.blocks.borrow().get(&id).map(|measurement| measurement.holder.clone())
+    }
+
+    pub(super) fn paragraph(&self, id: BlockId) -> Option<Area> {
+        self.blocks.borrow().get(&id).and_then(|measurement| measurement.paragraph_area)
     }
 
     pub(super) fn remove(&self, id: BlockId) {
-        self.layouts.borrow_mut().remove(&id);
-        self.areas.borrow_mut().remove(&id);
-    }
-
-    pub(super) fn set(&self, id: BlockId, layout: BlockLayout) {
-        self.layouts.borrow_mut().insert(id, layout);
+        self.blocks.borrow_mut().remove(&id);
     }
 
     pub(super) fn set_area(&self, id: BlockId, area: Area) {
-        self.areas.borrow_mut().insert(id, area);
+        self.blocks.borrow_mut().entry(id).or_default().block_area = Some(area);
+    }
+
+    pub(super) fn set_holder(&self, id: BlockId, holder: ParagraphHolder) {
+        self.blocks.borrow_mut().entry(id).or_default().holder = holder;
+    }
+
+    pub(super) fn set_paragraph(&self, id: BlockId, area: Area) {
+        self.blocks.borrow_mut().entry(id).or_default().paragraph_area = Some(area);
     }
 }
 
 impl PartialEq for BlockLayouts {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.layouts, &other.layouts) && Rc::ptr_eq(&self.areas, &other.areas)
+        Rc::ptr_eq(&self.blocks, &other.blocks)
     }
 }
 
@@ -271,6 +288,7 @@ mod tests {
     const TEXT: BlockType = BlockType::new("test_text");
     const VOID: BlockType = BlockType::new("test_void");
     const CONTAINER: BlockType = BlockType::new("test_container");
+    const STACK_CONTAINER: BlockType = BlockType::new("test_stack_container");
     const SINGLE_CONTAINER: BlockType = BlockType::new("test_single_container");
     const SINGLE_CHILD: BlockType = BlockType::new("test_single_child");
 
@@ -334,6 +352,36 @@ mod tests {
                 .vertical()
                 .padding(Gaps::new(0., 0., 12., 0.))
                 .child(text.height(Size::px(0.)))
+                .children(children)
+                .into_element()
+        }
+
+        fn rule(&self) -> BlockRule {
+            BlockRule { children: ChildrenRule::Any, ..BlockRule::default() }
+        }
+    }
+
+    struct StackContainer;
+
+    impl Plugin for StackContainer {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
+            Some(self)
+        }
+    }
+
+    impl BlockPlugin for StackContainer {
+        fn kind(&self) -> BlockType {
+            STACK_CONTAINER
+        }
+
+        fn render(&self, parts: BlockParts<'_>) -> Element {
+            let BlockParts { text, children, .. } = parts;
+            rect()
+                .width(Size::fill())
+                .vertical()
+                .padding(Gaps::new(0., 0., 0., 20.))
+                .spacing(8.)
+                .child(text)
                 .children(children)
                 .into_element()
         }
@@ -713,6 +761,7 @@ mod tests {
             Box::new(TextBlock),
             Box::new(TallVoid),
             Box::new(Container),
+            Box::new(StackContainer),
             Box::new(SingleContainer),
             Box::new(SingleChild),
         ])
@@ -989,6 +1038,156 @@ mod tests {
         let scrolled = paragraph_area(&runner, "short 0").expect("first paragraph");
         let max_offset = 8. * 32. + 320. - 300.;
         assert!((scrolled.origin.y - (first.origin.y - max_offset)).abs() < 2.);
+    }
+
+    #[test]
+    fn clicking_container_padding_uses_the_nearest_descendant_line() {
+        let mut container = BlockData::from_text(STACK_CONTAINER, "outer");
+        container.children.push(BlockData::from_text(TEXT, "child"));
+        let (mut runner, state) =
+            launch_with_state(vec![container], default_registry(), (320., 300.));
+        let outer_id = state.read().document().blocks()[0].id();
+        let child_id = state.read().document().blocks()[0].children()[0].id();
+        let outer = paragraph_area(&runner, "outer").expect("outer paragraph");
+        let child = paragraph_area(&runner, "child").expect("child paragraph");
+
+        runner.click_cursor((
+            (child.origin.x - 10.) as f64,
+            (child.origin.y + child.size.height / 2.) as f64,
+        ));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().caret(), Point { block_id: child_id, index: GraphemeOffset::ZERO });
+
+        runner.click_cursor((
+            (outer.origin.x - 10.) as f64,
+            (outer.origin.y + outer.size.height / 2.) as f64,
+        ));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().caret(), Point { block_id: outer_id, index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn clicking_the_gap_inside_a_container_picks_the_closer_line() {
+        let mut container = BlockData::from_text(STACK_CONTAINER, "outer");
+        container.children.push(BlockData::from_text(TEXT, "child"));
+        let (mut runner, state) =
+            launch_with_state(vec![container], default_registry(), (320., 300.));
+        let outer_id = state.read().document().blocks()[0].id();
+        let child_id = state.read().document().blocks()[0].children()[0].id();
+        let outer = paragraph_area(&runner, "outer").expect("outer paragraph");
+        let child = paragraph_area(&runner, "child").expect("child paragraph");
+        let x = (child.origin.x - 10.) as f64;
+        let outer_bottom = outer.origin.y + outer.size.height;
+        let child_top = child.origin.y;
+        assert!(child_top > outer_bottom);
+
+        runner.click_cursor((x, (outer_bottom + 1.) as f64));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().caret(), Point { block_id: outer_id, index: GraphemeOffset::ZERO });
+
+        runner.click_cursor((x, (child_top - 1.) as f64));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().caret(), Point { block_id: child_id, index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn clicking_nested_container_padding_uses_its_own_descendant() {
+        let mut inner = BlockData::from_text(STACK_CONTAINER, "inner");
+        inner.children.push(BlockData::from_text(TEXT, "deep"));
+        let mut outer = BlockData::from_text(STACK_CONTAINER, "outer");
+        outer.children.push(inner);
+        let (mut runner, state) = launch_with_state(vec![outer], default_registry(), (360., 300.));
+        let inner = {
+            let state = state.read();
+            let block = &state.document().blocks()[0];
+            block.children()[0].id()
+        };
+        let deep_id = {
+            let state = state.read();
+            let block = &state.document().blocks()[0];
+            block.children()[0].children()[0].id()
+        };
+        let inner_paragraph = paragraph_area(&runner, "inner").expect("inner paragraph");
+        let deep = paragraph_area(&runner, "deep").expect("deep paragraph");
+
+        runner.click_cursor((
+            (deep.origin.x - 35.) as f64,
+            (deep.origin.y + deep.size.height / 2.) as f64,
+        ));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().caret().block_id, deep_id);
+
+        runner.click_cursor((
+            (deep.origin.x - 10.) as f64,
+            (inner_paragraph.origin.y + inner_paragraph.size.height / 2.) as f64,
+        ));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().caret().block_id, inner);
+    }
+
+    #[test]
+    fn clicking_container_padding_can_reach_an_empty_descendant() {
+        let mut container = BlockData::from_text(STACK_CONTAINER, "outer");
+        container.children.push(BlockData::from_text(TEXT, ""));
+        let (mut runner, state) =
+            launch_with_state(vec![container], default_registry(), (320., 300.));
+        let child_id = {
+            let state = state.read();
+            let block = &state.document().blocks()[0];
+            block.children()[0].id()
+        };
+        let empty = paragraph_area(&runner, "").expect("empty paragraph");
+
+        runner.click_cursor((
+            (empty.origin.x - 10.) as f64,
+            (empty.origin.y + empty.size.height / 2.) as f64,
+        ));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().caret(), Point { block_id: child_id, index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn clicking_container_padding_after_scrolling_uses_the_moved_child() {
+        let mut blocks: Vec<_> =
+            (0..10).map(|index| BlockData::from_text(TEXT, &format!("short {index}"))).collect();
+        let mut container = BlockData::from_text(STACK_CONTAINER, "outer");
+        container.children.push(BlockData::from_text(TEXT, "child"));
+        blocks.push(container);
+        let (mut runner, state) = launch_with_state(blocks, default_registry(), (360., 300.));
+        runner.scroll((180., 150.), (0., -200.));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        let child_id = {
+            let state = state.read();
+            let block = &state.document().blocks()[10];
+            block.children()[0].id()
+        };
+        let child = paragraph_area(&runner, "child").expect("child paragraph");
+        assert!(child.origin.y > 4., "scrolled child is at {}", child.origin.y);
+
+        runner.click_cursor((
+            (child.origin.x - 10.) as f64,
+            (child.origin.y + child.size.height / 2.) as f64,
+        ));
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+        assert_eq!(state.read().caret(), Point { block_id: child_id, index: GraphemeOffset::ZERO });
     }
 
     #[test]

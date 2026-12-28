@@ -69,8 +69,10 @@ The view wraps every block in one shared 4px hit shell. The plugin element fills
 the body inside that padding and receives `content_size`, the measured body size
 inside the shell. A plugin body may place its own content and its child
 `BlockView`s in any layout, so containers such as Quote and Callout own the
-composition. The hit shell handles pointer events in padding and gaps and maps
-them to the nearest caret in the block. A nested block pulls its shell out by
+composition. The hit shell handles pointer events in padding and gaps by
+choosing the nearest caret across the block and all of its descendants; a tie
+keeps the earlier block in document order. A container's blank bottom below its
+last child still inserts a new paragraph. A nested block pulls its shell out by
 one horizontal shell padding on each side, so its body lines up with the
 container's own content instead of sitting one shell padding further in.
 

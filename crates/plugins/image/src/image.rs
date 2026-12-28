@@ -1232,6 +1232,51 @@ mod tests {
     }
 
     #[test]
+    fn vertical_movement_through_an_aligned_caption_keeps_the_window_column() {
+        for align in ["left", "center", "right"] {
+            let attrs = BlockAttrs::default()
+                .with_flag(CAPTION_VISIBLE, true)
+                .with_text(WIDTH, "200")
+                .with_text(ALIGN, align);
+            let mut editor = Editor::new(
+                Document::from_blocks([
+                    BlockData::from_text(TEXT, "before"),
+                    BlockData::new(KIND, Vec::new()).with_attrs(attrs),
+                    BlockData::from_text(TEXT, &"x".repeat(45)),
+                ]),
+                registry().schema(TEXT),
+            );
+            let image = editor.document().blocks()[1].id();
+            let caption = editor.document().block(image).unwrap().children()[0].id();
+            editor.place_caret(point(caption, 0), false);
+            editor.transaction().insert_text_at_selection("caption text");
+            let after = editor.document().blocks()[2].id();
+            let (mut runner, state) = launch(editor);
+
+            let caption_area = paragraph_area(&runner, "caption text").expect("caption paragraph");
+            let after_area = paragraph_area(&runner, &"x".repeat(45)).expect("after paragraph");
+            assert!(after_area.size.height < 40., "after paragraph wrapped");
+            let x = caption_area.origin.x + 30.;
+            runner.click_cursor((x as f64, center(after_area).1));
+            sync(&mut runner);
+            assert_eq!(state.peek().caret().block_id, after);
+            assert!(state.peek().caret().index > at(0), "{align}: click missed the line");
+
+            runner.press_key(Key::Named(NamedKey::ArrowUp));
+            sync(&mut runner);
+            let caret = state.peek().caret();
+            assert_eq!(caret.block_id, caption, "{align}: did not land on the caption");
+            assert!(caret.index > at(0), "{align}: caption caret landed at the start");
+
+            runner.press_key(Key::Named(NamedKey::ArrowDown));
+            sync(&mut runner);
+            let back = state.peek().caret();
+            assert_eq!(back.block_id, after, "{align}: did not return to the paragraph");
+            assert!(back.index > at(0), "{align}: return caret landed at the start");
+        }
+    }
+
+    #[test]
     fn arrow_keys_skip_a_hidden_caption() {
         let (mut editor, image, caption) = image_editor(None, Some("cap"));
         hide_caption(&mut editor, image);

@@ -13,9 +13,9 @@ pub(crate) trait KeyPlugin {
 }
 
 /// Where the caret is, as far as the layout dependent keys need to know.
-pub(crate) struct CaretLayout<'a> {
+pub(crate) struct CaretInputContext<'a> {
     pub block: BlockId,
-    pub width: f32,
+    pub paragraph_area: Option<Area>,
     pub holder: &'a ParagraphHolder,
     pub neighbour: &'a Neighbour<'a>,
     pub goal: &'a GoalColumn,

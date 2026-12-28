@@ -431,6 +431,28 @@ mod tests {
     }
 
     #[test]
+    fn clicking_callout_padding_places_the_caret_in_the_nearest_child() {
+        let mut editor = editor(&[
+            (KIND, BlockAttrs::default(), "note"),
+            (TEXT, BlockAttrs::default(), "child"),
+        ]);
+        let child = editor.document().blocks()[1].id();
+        editor.place_caret(Point { block_id: child, index: GraphemeOffset::ZERO }, false);
+        {
+            let mut tx = editor.transaction();
+            tx.indent_at_selection();
+        }
+        let child_id = editor.document().blocks()[0].children()[0].id();
+        let (mut runner, state) = launch(editor);
+        sync(&mut runner);
+
+        let child = paragraph_area(&runner, "child").expect("callout child");
+        runner.click_cursor((8., (child.origin.y + child.size.height / 2.) as f64));
+        sync(&mut runner);
+        assert_eq!(state.read().caret(), Point { block_id: child_id, index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
     fn a_callout_keeps_its_icon_color_and_child_through_copy_and_paste() {
         let mut source =
             editor(&[(KIND, attrs("⚠️", "red"), "note"), (TEXT, BlockAttrs::default(), "child")]);

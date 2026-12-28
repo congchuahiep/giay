@@ -2,7 +2,7 @@
 
 use freya::prelude::*;
 
-use super::context::{CaretLayout, ClipboardHost};
+use super::context::{CaretInputContext, ClipboardHost};
 use crate::editing::Editor;
 use crate::layout::{horizontal_target, vertical_target};
 use crate::model::Mark;
@@ -16,7 +16,7 @@ pub(crate) fn handle_key(
     editor: &mut Editor,
     key: &Key,
     modifiers: Modifiers,
-    layout: Option<CaretLayout<'_>>,
+    layout: Option<CaretInputContext<'_>>,
     clipboard: &dyn ClipboardHost,
 ) -> bool {
     let plugin = layout.as_ref().and_then(|layout| layout.plugin);
@@ -74,7 +74,7 @@ pub(crate) fn handle_key(
                 editor,
                 key,
                 layout.block,
-                layout.width,
+                layout.paragraph_area,
                 layout.holder,
                 layout.neighbour,
                 layout.goal.get(),
@@ -175,9 +175,9 @@ mod tests {
             editor,
             &key,
             Modifiers::empty(),
-            Some(CaretLayout {
+            Some(CaretInputContext {
                 block,
-                width: 0.0,
+                paragraph_area: None,
                 holder: &holder,
                 neighbour: &neighbour,
                 goal: &goal,
