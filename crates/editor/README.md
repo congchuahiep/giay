@@ -59,10 +59,13 @@ takes no inline atoms.
 The plugin contract lives in `plugin`: `BlockPlugin` draws the element a block
 is, around the text element the editor builds with the caret, the selection and
 the input handlers already on it; `AtomPlugin` draws one inline atom. Both give
-the kind's schema rule and the keys they claim before the default key table.
-Each plugin implements it in its own crate under `crates/plugins`, and `Registry`
-maps a `BlockType` or an `AtomType` to its plugin; a kind no plugin claims is
-drawn as plain text. The default kind is the caller's choice, because
+the kind's schema rule and the keys they claim before the default key table. A
+plugin may also implement `Plugin::on_text`, which sees a typed character after
+insertion and edits the caret block through a transaction; `Registry` tries
+plugins in registration order and skips verbatim and void blocks. Each plugin
+implements it in its own crate under `crates/plugins`, and `Registry` maps a
+`BlockType` or an `AtomType` to its plugin; a kind no plugin claims is drawn as
+plain text. The default kind is the caller's choice, because
 `Registry::schema` and `Document::new` both take it.
 
 The view wraps every block in one shared 4px hit shell. The plugin element fills

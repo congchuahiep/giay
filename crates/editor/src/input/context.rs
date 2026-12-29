@@ -12,6 +12,12 @@ pub(crate) trait KeyPlugin {
     fn on_key(&self, editor: &mut Editor, key: &Key, modifiers: Modifiers) -> bool;
 }
 
+/// What a plugin does with typed text after the character was inserted.
+pub(crate) trait TextPlugin {
+    /// Whether the plugin handled `text` typed into the caret block.
+    fn on_text(&self, editor: &mut Editor, text: &str) -> bool;
+}
+
 /// Where the caret is, as far as the layout dependent keys need to know.
 pub(crate) struct CaretInputContext<'a> {
     pub block: BlockId,
@@ -20,6 +26,7 @@ pub(crate) struct CaretInputContext<'a> {
     pub neighbour: &'a Neighbour<'a>,
     pub goal: &'a GoalColumn,
     pub plugin: Option<&'a dyn KeyPlugin>,
+    pub text_plugin: Option<&'a dyn TextPlugin>,
 }
 
 /// The clipboard a key handler writes to and reads from.

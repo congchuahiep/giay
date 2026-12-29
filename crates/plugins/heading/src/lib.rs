@@ -1,7 +1,8 @@
 //! The heading block kind.
 
 use editor::{
-    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockType, HtmlElement, Plugin,
+    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockType, Editor, GraphemeOffset,
+    HtmlElement, Inline, Plugin, Point,
 };
 use freya::prelude::*;
 
@@ -12,11 +13,65 @@ pub const KIND: BlockType = BlockType::new("heading");
 pub const LEVEL: &str = "level";
 
 /// A heading: text at the size its level picks, in bold.
-pub struct Heading;
+pub struct Heading {
+    convertible_kinds: Vec<BlockType>,
+}
+
+impl Heading {
+    /// A heading plugin whose text rule converts no block kinds.
+    pub fn new() -> Self {
+        Self { convertible_kinds: Vec::new() }
+    }
+
+    /// The same plugin, allowing its text rule to turn blocks of `kinds` into
+    /// headings.
+    pub fn with_kinds_convertible_to_heading(
+        mut self,
+        kinds: impl IntoIterator<Item = BlockType>,
+    ) -> Self {
+        self.convertible_kinds = kinds.into_iter().collect();
+        self
+    }
+}
 
 impl Plugin for Heading {
     fn block_at(&self) -> Option<&dyn BlockPlugin> {
         Some(self)
+    }
+
+    fn on_text(&self, editor: &mut Editor, typed: &str) -> bool {
+        if typed != " " {
+            return false;
+        }
+        let Some(kind) = editor.block_kind_at_caret() else {
+            return false;
+        };
+        if !self.convertible_kinds.contains(&kind) {
+            return false;
+        }
+
+        let caret = editor.caret();
+        if !(2..=7).contains(&caret.index.get()) {
+            return false;
+        }
+        let Some(block) = editor.block_at_caret() else {
+            return false;
+        };
+        let Some(hashes) = marker_hashes(block) else {
+            return false;
+        };
+        if caret.index != GraphemeOffset::new(hashes + 1) {
+            return false;
+        }
+
+        let block = caret.block_id;
+        {
+            let mut tx = editor.transaction();
+            tx.set_block_kind(block, KIND, BlockAttrs::from_number(LEVEL, hashes as i64));
+            tx.remove_range(block, GraphemeOffset::ZERO..GraphemeOffset::new(hashes + 1));
+        }
+        editor.place_caret(Point { block_id: block, index: GraphemeOffset::ZERO }, false);
+        true
     }
 }
 
@@ -51,6 +106,28 @@ impl BlockPlugin for Heading {
     }
 }
 
+/// The number of leading `#` characters when the block starts with 1 to 6 of
+/// them followed by a space.
+fn marker_hashes(block: &Block) -> Option<usize> {
+    let mut hashes = 0;
+    for inline in block.inlines() {
+        let Inline::Text(inline) = inline else {
+            return None;
+        };
+        for character in inline.text.chars() {
+            if character == '#' && hashes < 6 {
+                hashes += 1;
+                continue;
+            }
+            if character == ' ' && hashes > 0 {
+                return Some(hashes);
+            }
+            return None;
+        }
+    }
+    None
+}
+
 fn margin(level: i64) -> Gaps {
     match level {
         1 => Gaps::new(24., 0., 4., 0.),
@@ -73,6 +150,25 @@ fn font_size(level: i64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use editor::{BlockData, BlockId, Document, GraphemeOffset, Point, Schema};
+
+    const PARAGRAPH: BlockType = BlockType::new("paragraph");
+    const LIST: BlockType = BlockType::new("list");
+
+    fn rule(kinds: impl IntoIterator<Item = BlockType>) -> Heading {
+        Heading::new().with_kinds_convertible_to_heading(kinds)
+    }
+
+    fn block_editor(kind: BlockType, text: &str) -> (Editor, BlockId) {
+        let mut editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(kind, text)]),
+            Schema::new(PARAGRAPH),
+        );
+        let block = editor.document().blocks()[0].id();
+        let end = editor.block_len(block).unwrap();
+        editor.place_caret(Point { block_id: block, index: end }, false);
+        (editor, block)
+    }
 
     #[test]
     fn the_level_picks_the_font_size() {
@@ -80,5 +176,72 @@ mod tests {
         assert_eq!(font_size(2), 28.0);
         assert_eq!(font_size(3), 20.0);
         assert_eq!(font_size(9), 16.0);
+    }
+
+    #[test]
+    fn hash_markers_convert_allowed_blocks_into_headings() {
+        let heading = rule([PARAGRAPH]);
+        let (mut editor, block) = block_editor(PARAGRAPH, "# ");
+
+        assert!(heading.on_text(&mut editor, " "));
+
+        let block = editor.document().block(block).unwrap();
+        assert_eq!(block.kind(), KIND);
+        assert_eq!(block.attrs().number(LEVEL), Some(1));
+        assert_eq!(block.text_plain(), "");
+        assert_eq!(editor.caret(), Point { block_id: block.id(), index: GraphemeOffset::ZERO });
+
+        let heading = rule([LIST]);
+        let (mut editor, block) = block_editor(LIST, "### ");
+
+        assert!(heading.on_text(&mut editor, " "));
+
+        let block = editor.document().block(block).unwrap();
+        assert_eq!(block.kind(), KIND);
+        assert_eq!(block.attrs().number(LEVEL), Some(3));
+        assert_eq!(block.text_plain(), "");
+    }
+
+    #[test]
+    fn the_rule_keeps_text_after_the_marker_and_moves_the_caret_to_it() {
+        let heading = rule([PARAGRAPH]);
+        let (mut editor, block) = block_editor(PARAGRAPH, "# body");
+        editor.place_caret(Point { block_id: block, index: GraphemeOffset::new(2) }, false);
+
+        assert!(heading.on_text(&mut editor, " "));
+
+        let block = editor.document().block(block).unwrap();
+        assert_eq!(block.kind(), KIND);
+        assert_eq!(block.text_plain(), "body");
+        assert_eq!(editor.caret(), Point { block_id: block.id(), index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn the_rule_only_fires_when_the_marker_ends_at_the_caret() {
+        let heading = rule([PARAGRAPH]);
+        let (mut editor, _) = block_editor(PARAGRAPH, "# body");
+
+        assert!(!heading.on_text(&mut editor, " "));
+        assert_eq!(editor.document().blocks()[0].kind(), PARAGRAPH);
+    }
+
+    #[test]
+    fn disallowed_kinds_and_invalid_markers_leave_the_block_unchanged() {
+        let heading = rule([PARAGRAPH]);
+        let (mut editor, _) = block_editor(BlockType::new("other"), "# ");
+        assert!(!heading.on_text(&mut editor, " "));
+        assert_eq!(editor.document().blocks()[0].kind(), BlockType::new("other"));
+
+        for text in ["####### ", " # ", "#x"] {
+            let (mut editor, _) = block_editor(PARAGRAPH, text);
+            assert!(!heading.on_text(&mut editor, " "), "text {text:?}");
+            assert_eq!(editor.document().blocks()[0].kind(), PARAGRAPH);
+        }
+
+        let (mut editor, _) = block_editor(PARAGRAPH, "# ");
+        assert!(!heading.on_text(&mut editor, "x"));
+
+        let (mut editor, _) = block_editor(PARAGRAPH, "# ");
+        assert!(!Heading::new().on_text(&mut editor, " "));
     }
 }

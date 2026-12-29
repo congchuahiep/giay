@@ -397,6 +397,7 @@ impl Component for BlockView {
                             neighbour: &neighbour,
                             goal: &goal,
                             plugin: Some(&plugins),
+                            text_plugin: Some(&plugins),
                         }),
                         &clipboard,
                     )

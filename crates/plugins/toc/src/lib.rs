@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn a_nested_heading_is_listed_in_document_order() {
         let mut schema = Schema::new(TEXT);
-        schema.insert(HEADING, Heading.rule());
+        schema.insert(HEADING, Heading::new().rule());
         schema.insert(
             CONTAINER,
             BlockRule { children: editor::ChildrenRule::Any, ..BlockRule::default() },
@@ -443,7 +443,8 @@ mod tests {
 
     #[test]
     fn the_toc_renders_headings_and_updates_when_the_document_changes() {
-        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Heading), Box::new(Toc)]);
+        let registry =
+            Registry::new(vec![Box::new(TextBlock), Box::new(Heading::new()), Box::new(Toc)]);
         let editor = Editor::new(
             Document::from_blocks([BlockData::new(KIND, Vec::new()), heading(2, "Title")]),
             registry.schema(TEXT),
@@ -481,7 +482,8 @@ mod tests {
 
     #[test]
     fn arrow_keys_still_move_the_caret_through_a_toc_block() {
-        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Heading), Box::new(Toc)]);
+        let registry =
+            Registry::new(vec![Box::new(TextBlock), Box::new(Heading::new()), Box::new(Toc)]);
         let editor = Editor::new(
             Document::from_blocks([
                 BlockData::from_text(TEXT, "before"),
@@ -547,7 +549,8 @@ mod tests {
 
     #[test]
     fn clicking_a_toc_entry_scrolls_to_the_heading_and_places_the_caret() {
-        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Heading), Box::new(Toc)]);
+        let registry =
+            Registry::new(vec![Box::new(TextBlock), Box::new(Heading::new()), Box::new(Toc)]);
         let mut blocks = vec![BlockData::new(KIND, Vec::new())];
         for index in 0..20 {
             blocks.push(BlockData::from_text(TEXT, &format!("line {index}")));

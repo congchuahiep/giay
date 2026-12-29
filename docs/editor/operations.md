@@ -144,7 +144,7 @@ One arm calls exactly one command. If an arm is longer than one line, the logic 
 A key goes through two plugin levels before the default table: every plugin sees the key first, then the plugin of the caret block:
 
 ```rust
-// plugin/mod.rs
+// plugin/registry.rs
 impl KeyPlugin for Registry {
     fn on_key(&self, editor: &mut Editor, key: &Key, modifiers: Modifiers) -> bool {
         if self.0.iter().any(|plugin| Plugin::on_key(plugin.as_ref(), editor, key, modifiers)) {
@@ -164,6 +164,10 @@ impl KeyPlugin for Registry {
 - **The trait lives in `input`**: `input` must be able to call it, and `input` may not import upper layers; `Registry` implements `KeyPlugin`.
 - **No layout, no plugin**: with `layout = None` the default table runs as before.
 
+### Text rules
+
+After a typed `Key::Character` is inserted, `input::handle_key` asks the `TextPlugin` port. `Registry` implements the port: it skips the caret block when it is `is_verbatim` or `is_void`, then calls `Plugin::on_text(editor, text)` for the plugins in registration order and stops at the first one that returns `true`. A text rule edits through the normal editing commands, such as `Transaction::set_block_kind`, `Transaction::remove_range` and `Editor::place_caret`, so the plugin reads as the concrete change it makes. Rules such as turning `# ` into a heading live in a plugin, not in `input`; the app configures which block kinds a rule accepts.
+
 ## Choosing a layer when adding behaviour
 
 | Want to add | Put it in |
@@ -174,6 +178,7 @@ impl KeyPlugin for Registry {
 | Copy, cut, paste | the codec in `plugin/clipboard.rs`; `view` reads and writes the clipboard |
 | A new key for existing behaviour | one more arm in `handle_key` |
 | A key specific to one block kind (Tab in a table, Enter in a code block) | that kind's `BlockPlugin::on_key`, in its crate under `crates/plugins` |
+| A rule that turns text just typed into another block (Markdown input rule) | a `Plugin::on_text` implementation in the plugin crate; the app configures the allowed block kinds |
 | A new block kind (quote, code, table) | a crate under `crates/plugins`: a new `BlockType` plus its attrs keys, `BlockPlugin` (`render`, `rule`, `on_key`, `html`, `from_html`), `Plugin::block`, then register it in the app's `Registry` |
 | A new inline atom kind (mention, equation) | a crate under `crates/plugins`: a new `AtomType`, `AtomPlugin` (`render`), `Plugin::atom`, then register it in the app's `Registry` |
 | Behaviour and UI next to a plugin (menu on `@`, slash menu) | `Plugin::on_key` for the key, `Plugin::overlay` for the popup; the overlay receives `&CaretSelection` for the caret rect and the plugin draws and positions its own element |

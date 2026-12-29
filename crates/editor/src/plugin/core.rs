@@ -76,6 +76,12 @@ pub trait Plugin {
         false
     }
 
+    /// Whether the plugin handled `text` typed after insertion into the caret
+    /// block; `false` lets the next plugin see it.
+    fn on_text(&self, _editor: &mut Editor, _text: &str) -> bool {
+        false
+    }
+
     /// The element the plugin draws over the block list, if it has one to draw.
     ///
     /// `geometry` holds the measured caret rect of the block that holds the caret.

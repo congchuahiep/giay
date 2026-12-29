@@ -5,8 +5,8 @@
 | `model/`   | no layer (the bottom)                        | what text is, the block kinds and their attributes, and data invariants | no caret, no Freya                                    |
 | `editing/` | `model`                                      | user intent: selection, preedit, schema of the block kinds, transaction and dirty normalization | must not import `layout`, `input`, `plugin` or `view` |
 | `layout/`  | `editing`, `model`, Freya paragraph types    | measured paragraph geometry: line boxes, caret targets, hit testing   | must not import `input`, `plugin` or `view`           |
-| `input/`   | `layout`, `editing`, `model`                 | turns input into commands: the key table and pointer routing          | must not import `plugin` or `view`                    |
-| `plugin/`  | `input`, `editing`, `model`                  | the plugin contract: block and atom elements, schema rules, keys, overlays | must not import `view`                              |
+| `input/`   | `layout`, `editing`, `model`                 | turns input into commands: the key table, typed-character rule dispatch and pointer routing | must not import `plugin` or `view`                    |
+| `plugin/`  | `input`, `editing`, `model`                  | the plugin contract: block and atom elements, schema rules, keys, text rules, overlays | must not import `view`                                |
 | `view/`    | `plugin`, `layout`, `input`, `editing`, `model` | builds Freya elements and draws, keeps the ledger of measured paragraphs | does not edit the document, does not change units outside drawing |
 
 Six rules, checked by `bun run check` (`scripts/check-source.ts`) rather than promised:

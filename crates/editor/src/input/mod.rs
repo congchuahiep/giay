@@ -3,5 +3,5 @@
 mod context;
 mod keyboard;
 
-pub(crate) use context::{CaretInputContext, ClipboardHost, KeyPlugin};
+pub(crate) use context::{CaretInputContext, ClipboardHost, KeyPlugin, TextPlugin};
 pub(crate) use keyboard::handle_key;

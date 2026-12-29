@@ -110,7 +110,12 @@ impl Component for App {
 fn registry() -> Registry {
     Registry::new(vec![
         Box::new(Paragraph),
-        Box::new(Heading),
+        Box::new(Heading::new().with_kinds_convertible_to_heading([
+            block_paragraph::KIND,
+            block_list::BULLET,
+            block_list::NUMBERED,
+            block_list::TASK,
+        ])),
         Box::new(Quote),
         Box::new(Toc),
         Box::new(Callout::new()),

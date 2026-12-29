@@ -20,6 +20,7 @@ pub(crate) fn handle_key(
     clipboard: &dyn ClipboardHost,
 ) -> bool {
     let plugin = layout.as_ref().and_then(|layout| layout.plugin);
+    let text_plugin = layout.as_ref().and_then(|layout| layout.text_plugin);
     if plugin.is_some_and(|plugin| plugin.on_key(editor, key, modifiers)) {
         return true;
     }
@@ -111,8 +112,13 @@ pub(crate) fn handle_key(
         },
 
         Key::Character(character) => {
-            let mut tx = editor.transaction();
-            tx.insert_text_at_selection(character);
+            {
+                let mut tx = editor.transaction();
+                tx.insert_text_at_selection(character);
+            }
+            if let Some(plugin) = text_plugin {
+                plugin.on_text(editor, character);
+            }
         }
 
         _ => return false,
@@ -128,8 +134,10 @@ mod tests {
     use crate::input::{ClipboardHost, KeyPlugin};
     use crate::layout::GoalColumn;
     use crate::model::{
-        Block, BlockData, BlockId, BlockRule, BlockType, Document, GraphemeOffset, Schema,
+        Block, BlockAttrs, BlockData, BlockId, BlockRule, BlockType, Document, GraphemeOffset,
+        Schema,
     };
+    use crate::plugin::{Plugin, Registry};
 
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
@@ -182,6 +190,7 @@ mod tests {
                 neighbour: &neighbour,
                 goal: &goal,
                 plugin: Some(plugin),
+                text_plugin: None,
             }),
             &NoClipboard,
         )
@@ -356,6 +365,173 @@ mod tests {
             editor.selection_range_in(first),
             Some(GraphemeOffset::new(2)..GraphemeOffset::new(3))
         );
+    }
+
+    const HEADING: BlockType = BlockType::new("heading");
+    const LEVEL: &str = "level";
+
+    /// A plugin that turns a leading `# ` into a heading when space is typed.
+    struct HashHeading;
+
+    impl Plugin for HashHeading {
+        fn on_text(&self, editor: &mut Editor, typed: &str) -> bool {
+            if typed != " " {
+                return false;
+            }
+            let block = editor.caret().block_id;
+            let Some(text) = editor.block_text(block) else {
+                return false;
+            };
+            if !text.starts_with("# ") {
+                return false;
+            }
+
+            {
+                let mut tx = editor.transaction();
+                tx.set_block_kind(block, HEADING, BlockAttrs::from_number(LEVEL, 1));
+                tx.remove_range(block, GraphemeOffset::ZERO..GraphemeOffset::new(2));
+            }
+            editor.place_caret(Point { block_id: block, index: GraphemeOffset::ZERO }, false);
+            true
+        }
+    }
+
+    /// A plugin whose text rule always tries to change the block.
+    struct ForcingRule;
+
+    impl Plugin for ForcingRule {
+        fn on_text(&self, editor: &mut Editor, _typed: &str) -> bool {
+            let block = editor.caret().block_id;
+            {
+                let mut tx = editor.transaction();
+                tx.set_block_kind(block, HEADING, BlockAttrs::from_number(LEVEL, 1));
+            }
+            true
+        }
+    }
+
+    /// A plugin that does not define a text rule.
+    struct Plain;
+
+    impl Plugin for Plain {}
+
+    fn press_with_registry(
+        editor: &mut Editor,
+        block: BlockId,
+        registry: &Registry,
+        key: Key,
+    ) -> bool {
+        let holder = ParagraphHolder::default();
+        let goal = GoalColumn::default();
+        let neighbour = |_: BlockId| None;
+
+        handle_key(
+            editor,
+            &key,
+            Modifiers::empty(),
+            Some(CaretInputContext {
+                block,
+                paragraph_area: None,
+                holder: &holder,
+                neighbour: &neighbour,
+                goal: &goal,
+                plugin: Some(registry),
+                text_plugin: Some(registry),
+            }),
+            &NoClipboard,
+        )
+    }
+
+    #[test]
+    fn a_text_rule_turns_a_typed_marker_into_a_heading() {
+        let registry = Registry::new(vec![Box::new(HashHeading)]);
+        let mut editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, "")]),
+            registry.schema(TEXT),
+        );
+        let id = ids(&editor)[0];
+
+        press_with_registry(&mut editor, id, &registry, Key::Character("#".into()));
+        assert_eq!(editor.document().block(id).unwrap().kind(), TEXT);
+        assert_eq!(editor.document().block(id).unwrap().text_plain(), "#");
+
+        press_with_registry(&mut editor, id, &registry, Key::Character(" ".into()));
+        let block = editor.document().block(id).unwrap();
+        assert_eq!(block.kind(), HEADING);
+        assert_eq!(block.attrs().number(LEVEL), Some(1));
+        assert_eq!(block.text_plain(), "");
+        assert_eq!(editor.caret(), Point { block_id: id, index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn a_text_rule_keeps_the_text_after_the_marker_and_moves_the_caret_to_it() {
+        let registry = Registry::new(vec![Box::new(HashHeading)]);
+        let mut editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, "body")]),
+            registry.schema(TEXT),
+        );
+        let id = ids(&editor)[0];
+        editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
+
+        press_with_registry(&mut editor, id, &registry, Key::Character("#".into()));
+        press_with_registry(&mut editor, id, &registry, Key::Character(" ".into()));
+
+        let block = editor.document().block(id).unwrap();
+        assert_eq!(block.kind(), HEADING);
+        assert_eq!(block.text_plain(), "body");
+        assert_eq!(editor.caret(), Point { block_id: id, index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn a_text_rule_does_not_run_in_a_verbatim_block() {
+        let registry = Registry::new(vec![Box::new(ForcingRule)]);
+        let mut schema = Schema::new(TEXT);
+        schema.insert(TEXT, BlockRule { is_verbatim: true, ..BlockRule::default() });
+        let mut editor =
+            Editor::new(Document::from_blocks([BlockData::from_text(TEXT, "")]), schema);
+        let id = ids(&editor)[0];
+
+        press_with_registry(&mut editor, id, &registry, Key::Character("#".into()));
+        press_with_registry(&mut editor, id, &registry, Key::Character(" ".into()));
+
+        let block = editor.document().block(id).unwrap();
+        assert_eq!(block.kind(), TEXT);
+        assert_eq!(block.text_plain(), "# ");
+        assert_eq!(editor.caret(), Point { block_id: id, index: GraphemeOffset::new(2) });
+    }
+
+    #[test]
+    fn a_text_rule_does_not_run_in_a_void_block() {
+        let registry = Registry::new(vec![Box::new(ForcingRule)]);
+        let mut schema = Schema::new(TEXT);
+        schema.insert(TEXT, BlockRule { is_void: true, ..BlockRule::default() });
+        let mut editor =
+            Editor::new(Document::from_blocks([BlockData::new(TEXT, Vec::new())]), schema);
+        let id = ids(&editor)[0];
+
+        press_with_registry(&mut editor, id, &registry, Key::Character("#".into()));
+
+        let block = editor.document().block(id).unwrap();
+        assert_eq!(block.kind(), TEXT);
+        assert!(block.is_empty());
+        assert_eq!(editor.caret(), Point { block_id: id, index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn a_plugin_without_a_text_rule_leaves_typed_text_alone() {
+        let registry = Registry::new(vec![Box::new(Plain)]);
+        let mut editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(TEXT, "")]),
+            registry.schema(TEXT),
+        );
+        let id = ids(&editor)[0];
+
+        press_with_registry(&mut editor, id, &registry, Key::Character("x".into()));
+
+        let block = editor.document().block(id).unwrap();
+        assert_eq!(block.kind(), TEXT);
+        assert_eq!(block.text_plain(), "x");
+        assert_eq!(editor.caret(), Point { block_id: id, index: GraphemeOffset::new(1) });
     }
 
     #[test]

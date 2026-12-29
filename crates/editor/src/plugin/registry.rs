@@ -5,7 +5,7 @@ use std::rc::Rc;
 use freya::prelude::*;
 
 use crate::editing::Editor;
-use crate::input::KeyPlugin;
+use crate::input::{KeyPlugin, TextPlugin};
 use crate::model::{AtomType, Block, BlockType, InlineAtom, Schema};
 
 use super::caret_selection::CaretSelection;
@@ -102,6 +102,16 @@ impl KeyPlugin for Registry {
             Some(plugin) => BlockPlugin::on_key(plugin, editor, key, modifiers),
             None => false,
         }
+    }
+}
+
+impl TextPlugin for Registry {
+    fn on_text(&self, editor: &mut Editor, text: &str) -> bool {
+        if editor.is_verbatim_at_caret() || editor.is_void_at_caret() {
+            return false;
+        }
+
+        self.0.iter().any(|plugin| Plugin::on_text(plugin.as_ref(), editor, text))
     }
 }
 
