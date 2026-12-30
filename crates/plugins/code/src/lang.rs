@@ -8,7 +8,7 @@ use tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator};
 use crate::theme::{self, CodeColor};
 
 /// The languages the picker offers, in order.
-pub(super) const NAMES: &[&str] = &["rust", "typescript"];
+pub(super) const NAMES: &[&str] = &[crate::DEFAULT_LANGUAGE, "rust", "typescript"];
 
 /// A grammar and the highlight query that goes with it.
 pub(super) struct Syntax {
@@ -56,7 +56,11 @@ thread_local! {
 
 /// The name `language` is highlighted under, when a grammar covers it.
 fn canonical(language: &str) -> Option<&'static str> {
-    NAMES.iter().copied().find(|name| *name == language)
+    match language {
+        "rust" => Some("rust"),
+        "typescript" => Some("typescript"),
+        _ => None,
+    }
 }
 
 /// The syntax the `name` language is highlighted with.
@@ -199,6 +203,7 @@ mod tests {
     fn only_the_languages_with_a_grammar_are_canonical() {
         assert_eq!(canonical("rust"), Some("rust"));
         assert_eq!(canonical("typescript"), Some("typescript"));
+        assert_eq!(canonical("plaintext"), None);
         assert_eq!(canonical("python"), None);
     }
 }

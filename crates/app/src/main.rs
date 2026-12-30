@@ -3,7 +3,7 @@ use block_code::Code;
 use block_divider::Divider;
 use block_heading::Heading;
 use block_image::{Image, ImageCaption};
-use block_list::{Bullet, Numbered, Task};
+use block_list::{Bullet, ListMarkers, Numbered, Task};
 use block_paragraph::Paragraph;
 use block_quote::Quote;
 use block_toc::Toc;
@@ -124,14 +124,15 @@ fn registry() -> Registry {
             block_list::NUMBERED,
             block_list::TASK,
         ])),
-        Box::new(Quote),
+        Box::new(ListMarkers::new().with_kinds_convertible_to_list([block_paragraph::KIND])),
+        Box::new(Quote::new().with_kinds_convertible_to_quote([block_paragraph::KIND])),
         Box::new(Toc),
         Box::new(Callout::new()),
         Box::new(Bullet),
         Box::new(Numbered),
         Box::new(Task),
-        Box::new(Code),
-        Box::new(Divider),
+        Box::new(Code::new().with_kinds_convertible_to_code([block_paragraph::KIND])),
+        Box::new(Divider::new().with_kinds_convertible_to_divider([block_paragraph::KIND])),
         Box::new(Image::new()),
         Box::new(ImageCaption),
         Box::new(Mention::new(people())),

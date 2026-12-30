@@ -28,6 +28,18 @@ pub struct Slot {
     pub top: f32,
 }
 
+/// How a panel lines up horizontally with its trigger.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PopupAlign {
+    /// The panel's left edge lines up with the trigger's left edge.
+    #[default]
+    Start,
+    /// The panel is centered under the trigger.
+    Center,
+    /// The panel's right edge lines up with the trigger's right edge.
+    End,
+}
+
 /// A floating panel opened against a trigger.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Popup {
@@ -41,11 +53,18 @@ pub struct Popup {
     lock_scroll: bool,
     focus: bool,
     return_focus: Option<AccessibilityId>,
+    align: PopupAlign,
     gap: f32,
     edge: f32,
 }
 
 impl Popup {
+    /// Returns a copy whose panel lines up horizontally with `align`.
+    pub fn with_align(mut self, align: PopupAlign) -> Self {
+        self.align = align;
+        self
+    }
+
     /// Returns a copy anchored to `area` instead of a trigger element.
     ///
     /// The anchor is in window coordinates. An explicit anchor takes
@@ -229,7 +248,7 @@ impl Popup {
     pub fn position(&self, bounds: Area) -> Option<Slot> {
         let trigger = self.anchor.or_else(|| *self.trigger.read())?;
         let panel = (*self.panel.read())?;
-        Some(place(trigger, panel.size, bounds, self.gap, self.edge))
+        Some(place(trigger, panel.size, bounds, self.gap, self.edge, self.align))
     }
 
     /// Records the panel area reported by its layout.
@@ -310,15 +329,23 @@ pub fn use_popup() -> Popup {
         lock_scroll: false,
         focus: false,
         return_focus: None,
+        align: PopupAlign::Start,
         gap: DEFAULT_GAP,
         edge: DEFAULT_EDGE,
     }
 }
 
 /// The slot for `panel` against `anchor`, flipped above the anchor when the
-/// below side has no room, and clamped inside `bounds` with `gap` from the
-/// anchor and `edge` from the bounds.
-fn place(anchor: Area, panel: Size2D, bounds: Area, gap: f32, edge: f32) -> Slot {
+/// below side has no room, aligned horizontally with `align`, and clamped
+/// inside `bounds` with `gap` from the anchor and `edge` from the bounds.
+fn place(
+    anchor: Area,
+    panel: Size2D,
+    bounds: Area,
+    gap: f32,
+    edge: f32,
+    align: PopupAlign,
+) -> Slot {
     let top_edge = bounds.origin.y + edge;
     let bottom_edge = bounds.origin.y + bounds.size.height - edge;
     let below = anchor.origin.y + anchor.size.height + gap;
@@ -335,9 +362,14 @@ fn place(anchor: Area, panel: Size2D, bounds: Area, gap: f32, edge: f32) -> Slot
     } else {
         above
     };
+    let left = match align {
+        PopupAlign::Start => anchor.origin.x,
+        PopupAlign::Center => anchor.origin.x + (anchor.size.width - panel.width) / 2.,
+        PopupAlign::End => anchor.origin.x + anchor.size.width - panel.width,
+    };
 
     Slot {
-        left: keep_inside(anchor.origin.x, bounds.origin.x, bounds.size.width, panel.width, edge),
+        left: keep_inside(left, bounds.origin.x, bounds.size.width, panel.width, edge),
         top: keep_inside(top, bounds.origin.y, bounds.size.height, panel.height, edge),
     }
 }
@@ -415,6 +447,7 @@ mod tests {
             viewport(),
             DEFAULT_GAP,
             DEFAULT_EDGE,
+            PopupAlign::Start,
         );
 
         assert_eq!(slot, Slot { left: 100., top: 146. });
@@ -428,6 +461,7 @@ mod tests {
             viewport(),
             DEFAULT_GAP,
             DEFAULT_EDGE,
+            PopupAlign::Start,
         );
 
         assert_eq!(slot.top, 314.);
@@ -441,6 +475,7 @@ mod tests {
             viewport(),
             DEFAULT_GAP,
             DEFAULT_EDGE,
+            PopupAlign::Start,
         );
 
         assert_eq!(slot.left, 532.);
@@ -454,6 +489,7 @@ mod tests {
             viewport(),
             DEFAULT_GAP,
             DEFAULT_EDGE,
+            PopupAlign::Start,
         );
 
         assert_eq!(slot.top, DEFAULT_EDGE);
@@ -467,6 +503,7 @@ mod tests {
             editor(),
             DEFAULT_GAP,
             DEFAULT_EDGE,
+            PopupAlign::Start,
         );
         assert_eq!(slot.top, 226.);
 
@@ -476,19 +513,66 @@ mod tests {
             editor(),
             DEFAULT_GAP,
             DEFAULT_EDGE,
+            PopupAlign::Start,
         );
         assert_eq!(slot.left, 308.);
     }
 
     #[test]
     fn uses_custom_gap_and_edge() {
-        let slot =
-            place(area(100., 100., 260., 40.), Size2D::new(260., 180.), viewport(), 12., 20.);
+        let slot = place(
+            area(100., 100., 260., 40.),
+            Size2D::new(260., 180.),
+            viewport(),
+            12.,
+            20.,
+            PopupAlign::Start,
+        );
         assert_eq!(slot.top, 152.);
 
-        let slot =
-            place(area(700., 100., 260., 40.), Size2D::new(260., 180.), viewport(), 12., 20.);
+        let slot = place(
+            area(700., 100., 260., 40.),
+            Size2D::new(260., 180.),
+            viewport(),
+            12.,
+            20.,
+            PopupAlign::Start,
+        );
         assert_eq!(slot.left, 520.);
+    }
+
+    #[test]
+    fn aligns_the_panel_to_the_trigger_center_and_end() {
+        let anchor = area(100., 100., 80., 40.);
+        let panel = Size2D::new(120., 100.);
+
+        let start = place(anchor, panel, viewport(), DEFAULT_GAP, DEFAULT_EDGE, PopupAlign::Start);
+        let center =
+            place(anchor, panel, viewport(), DEFAULT_GAP, DEFAULT_EDGE, PopupAlign::Center);
+        let end = place(anchor, panel, viewport(), DEFAULT_GAP, DEFAULT_EDGE, PopupAlign::End);
+
+        assert_eq!(start.left, 100.);
+        assert_eq!(center.left, 80.);
+        assert_eq!(end.left, 60.);
+    }
+
+    #[test]
+    fn aligned_panels_are_clamped_inside_the_bounds() {
+        let panel = Size2D::new(120., 100.);
+        let left_anchor = area(10., 100., 80., 40.);
+        let right_anchor = area(760., 100., 30., 40.);
+
+        for align in [PopupAlign::Center, PopupAlign::End] {
+            let slot = place(left_anchor, panel, viewport(), DEFAULT_GAP, DEFAULT_EDGE, align);
+            assert_eq!(slot.left, DEFAULT_EDGE);
+        }
+
+        let center =
+            place(right_anchor, panel, viewport(), DEFAULT_GAP, DEFAULT_EDGE, PopupAlign::Center);
+        let end =
+            place(right_anchor, panel, viewport(), DEFAULT_GAP, DEFAULT_EDGE, PopupAlign::End);
+        assert_eq!(center.left, 672.);
+        assert_eq!(end.left, 670.);
     }
 
     fn label_exists(runner: &TestingRunner, text: &str) -> bool {

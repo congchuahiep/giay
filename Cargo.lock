@@ -644,9 +644,12 @@ version = "0.1.0"
 dependencies = [
  "editor",
  "freya",
+ "freya-testing",
+ "keymap",
  "tree-sitter",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+ "ui_behaviours",
 ]
 
 [[package]]

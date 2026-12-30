@@ -3,10 +3,12 @@
 mod bullet;
 mod html;
 mod layout;
+mod markers;
 mod numbered;
 mod task;
 
 pub use bullet::{BULLET, Bullet};
+pub use markers::ListMarkers;
 pub use numbered::{NUMBERED, Numbered};
 pub use task::{CHECKED, TASK, Task};
 

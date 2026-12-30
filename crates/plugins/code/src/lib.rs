@@ -1,14 +1,19 @@
 //! The code block kind: monospace text in a framed surface, with syntax colors
 //! and a language picker, where Enter and Tab write inside the block.
 
+pub mod hotkeys;
 mod lang;
 mod theme;
+mod view;
 
 pub use theme::CodeColor;
 
+use view::CodeView;
+
 use editor::{
-    Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor, GraphemeOffset,
-    HtmlElement, Key, Modifiers, NamedKey, Plugin, Point, len_graphemes, slice_graphemes,
+    Block, BlockAttrs, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor,
+    GraphemeOffset, HtmlElement, Key, Modifiers, NamedKey, Plugin, Point, len_graphemes,
+    slice_graphemes,
 };
 use freya::prelude::*;
 
@@ -17,6 +22,9 @@ pub const KIND: BlockType = BlockType::new("code");
 
 /// The attribute a code block stores its language in.
 pub const LANGUAGE: &str = "language";
+
+/// The language a code block starts with.
+pub const DEFAULT_LANGUAGE: &str = "plaintext";
 
 /// The spaces Tab writes, and the most Shift+Tab removes from a line.
 const INDENT: &str = "    ";
@@ -31,7 +39,25 @@ const FONT_FAMILY: &str = if cfg!(target_os = "windows") {
 };
 
 /// A code block: monospace text, where Enter writes a newline in the block.
-pub struct Code;
+pub struct Code {
+    convertible_kinds: Vec<BlockType>,
+}
+
+impl Code {
+    /// A code plugin whose text rule converts no block kinds.
+    pub fn new() -> Self {
+        Self { convertible_kinds: Vec::new() }
+    }
+
+    /// The same plugin, allowing blocks of `kinds` to turn into code blocks.
+    pub fn with_kinds_convertible_to_code(
+        mut self,
+        kinds: impl IntoIterator<Item = BlockType>,
+    ) -> Self {
+        self.convertible_kinds = kinds.into_iter().collect();
+        self
+    }
+}
 
 /// Removes up to one indent from the caret line or every selected line.
 fn dedent(editor: &mut Editor) -> bool {
@@ -131,6 +157,37 @@ impl Plugin for Code {
     fn block_at(&self) -> Option<&dyn BlockPlugin> {
         Some(self)
     }
+
+    fn on_text(&self, editor: &mut Editor, typed: &str) -> bool {
+        if typed != "`" {
+            return false;
+        }
+        let Some(kind) = editor.block_kind_at_caret() else {
+            return false;
+        };
+        if !self.convertible_kinds.contains(&kind) {
+            return false;
+        }
+        let caret = editor.caret();
+        if caret.index != GraphemeOffset::new(3) {
+            return false;
+        }
+        let Some(block) = editor.block_at_caret() else {
+            return false;
+        };
+        if !block.text().starts_with("```") {
+            return false;
+        }
+
+        let block_id = caret.block_id;
+        {
+            let mut tx = editor.transaction();
+            tx.set_block_kind(block_id, KIND, BlockAttrs::from_text(LANGUAGE, DEFAULT_LANGUAGE));
+            tx.remove_range(block_id, GraphemeOffset::ZERO..GraphemeOffset::new(3));
+        }
+        editor.place_caret(Point { block_id, index: GraphemeOffset::ZERO }, false);
+        true
+    }
 }
 
 impl BlockPlugin for Code {
@@ -152,11 +209,11 @@ impl BlockPlugin for Code {
         };
 
         match key {
-            NamedKey::Enter if modifiers.contains(Modifiers::SHIFT) => {
+            NamedKey::Enter if modifiers == Modifiers::SHIFT => {
                 let mut tx = editor.transaction();
                 tx.insert_newline_at_selection();
             }
-            NamedKey::Enter => {
+            NamedKey::Enter if modifiers.is_empty() => {
                 let mut tx = editor.transaction();
                 tx.insert_text_at_selection("\n");
             }
@@ -180,48 +237,16 @@ impl BlockPlugin for Code {
     }
 
     fn render(&self, parts: BlockParts<'_>) -> Element {
-        let surface: Color = theme::color(parts.theme, CodeColor::Background)
-            .unwrap_or_else(|| parts.theme.color(ColorRole::SurfacePrimary));
-        let id = parts.block.id();
-        let active = parts.block.attrs().text(LANGUAGE).unwrap_or("");
-        let state = parts.state;
+        let language = parts.block.attrs().text(LANGUAGE).unwrap_or(DEFAULT_LANGUAGE).to_string();
+        let text = Element::from(parts.text.font_size(15.).font_family(FONT_FAMILY));
 
-        let picker = Select::new()
-            .cursor(CursorIcon::Pointer)
-            .selected_item(active.to_string())
-            .children(lang::NAMES.iter().copied().map(|name| {
-                let mut state = state;
-                let next = parts.block.attrs().clone().with_text(LANGUAGE, name);
-
-                MenuItem::new()
-                    .selected(name == active)
-                    .on_press(move |_: Event<PressEventData>| {
-                        let mut state = state.write();
-                        {
-                            let mut tx = state.transaction();
-                            tx.set_block_attrs(id, next.clone());
-                        }
-                        state.refocus_at_selection();
-                    })
-                    .child(name)
-            }));
-
-        Element::from(
-            rect()
-                .width(Size::fill())
-                .padding(Gaps::new(32., 20., 32., 20.))
-                .background(surface)
-                .corner_radius(8.)
-                .spacing(8.)
-                .border(Border::new().fill(parts.theme.color(ColorRole::Border)).width(1.))
-                .child(
-                    rect()
-                        .position(Position::new_absolute().top(-28.).right(-16.))
-                        .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
-                        .child(picker),
-                )
-                .child(parts.text.font_size(15.).font_family(FONT_FAMILY)),
-        )
+        Element::from(CodeView::new(
+            parts.block.id(),
+            parts.state,
+            language,
+            text,
+            parts.is_caret_focused,
+        ))
     }
 
     fn rule(&self) -> BlockRule {
@@ -229,7 +254,7 @@ impl BlockPlugin for Code {
     }
 
     fn spans(&self, block: &Block, theme: &Theme) -> Option<Vec<Span<'static>>> {
-        let language = block.attrs().text(LANGUAGE)?;
+        let language = block.attrs().text(LANGUAGE).unwrap_or(DEFAULT_LANGUAGE);
 
         lang::spans(language, &block.text_plain(), theme)
     }
@@ -238,7 +263,8 @@ impl BlockPlugin for Code {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor::{Document, Editor, Schema};
+    use editor::{BlockData, BlockId, Document, Editor, EditorView, Registry, Schema};
+    use freya_testing::prelude::{KeyboardEventName, PlatformEvent, TestingRunner};
 
     fn editor() -> Editor {
         Editor::new(Document::new(KIND), Schema::new(BlockType::new("text")))
@@ -253,7 +279,7 @@ mod tests {
         let mut editor = editor();
 
         let handled = BlockPlugin::on_key(
-            &Code,
+            &Code::new(),
             &mut editor,
             &Key::Named(NamedKey::Enter),
             Modifiers::empty(),
@@ -268,8 +294,12 @@ mod tests {
     fn tab_writes_one_indent() {
         let mut editor = editor();
 
-        let handled =
-            BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Tab), Modifiers::empty());
+        let handled = BlockPlugin::on_key(
+            &Code::new(),
+            &mut editor,
+            &Key::Named(NamedKey::Tab),
+            Modifiers::empty(),
+        );
 
         assert!(handled);
         assert_eq!(text(&editor), INDENT);
@@ -283,8 +313,12 @@ mod tests {
             tx.insert_text_at_selection("    let x = 1;");
         }
 
-        let handled =
-            BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Tab), Modifiers::SHIFT);
+        let handled = BlockPlugin::on_key(
+            &Code::new(),
+            &mut editor,
+            &Key::Named(NamedKey::Tab),
+            Modifiers::SHIFT,
+        );
 
         assert!(handled);
         assert_eq!(text(&editor), "let x = 1;");
@@ -302,8 +336,12 @@ mod tests {
         editor.place_caret(Point { block_id: block, index: GraphemeOffset::ZERO }, false);
         editor.place_caret(Point { block_id: block, index: GraphemeOffset::new(21) }, true);
 
-        let handled =
-            BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Tab), Modifiers::SHIFT);
+        let handled = BlockPlugin::on_key(
+            &Code::new(),
+            &mut editor,
+            &Key::Named(NamedKey::Tab),
+            Modifiers::SHIFT,
+        );
 
         assert!(handled);
         assert_eq!(text(&editor), "one\n  two\nthree");
@@ -317,8 +355,12 @@ mod tests {
             tx.insert_text_at_selection("let x = 1;");
         }
 
-        let handled =
-            BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Tab), Modifiers::SHIFT);
+        let handled = BlockPlugin::on_key(
+            &Code::new(),
+            &mut editor,
+            &Key::Named(NamedKey::Tab),
+            Modifiers::SHIFT,
+        );
 
         assert!(!handled);
         assert_eq!(text(&editor), "let x = 1;");
@@ -332,13 +374,174 @@ mod tests {
             tx.insert_text_at_selection("hi");
         }
 
-        let handled =
-            BlockPlugin::on_key(&Code, &mut editor, &Key::Named(NamedKey::Enter), Modifiers::SHIFT);
+        let handled = BlockPlugin::on_key(
+            &Code::new(),
+            &mut editor,
+            &Key::Named(NamedKey::Enter),
+            Modifiers::SHIFT,
+        );
 
         assert!(handled);
         let blocks = editor.document().blocks();
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].kind(), KIND);
         assert_eq!(blocks[1].kind(), BlockType::new("text"));
+    }
+
+    const PARAGRAPH: BlockType = BlockType::new("paragraph");
+
+    fn rule(kinds: impl IntoIterator<Item = BlockType>) -> Code {
+        Code::new().with_kinds_convertible_to_code(kinds)
+    }
+
+    fn block_editor(kind: BlockType, text: &str) -> (Editor, BlockId) {
+        let mut editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(kind, text)]),
+            Schema::new(PARAGRAPH),
+        );
+        let block = editor.document().blocks()[0].id();
+        let end = editor.block_len(block).unwrap();
+        editor.place_caret(Point { block_id: block, index: end }, false);
+        (editor, block)
+    }
+
+    #[test]
+    fn a_fence_turns_an_allowed_block_into_a_code_block() {
+        let rule = rule([PARAGRAPH]);
+        let (mut editor, block) = block_editor(PARAGRAPH, "```");
+
+        assert!(rule.on_text(&mut editor, "`"));
+
+        let block_data = editor.document().block(block).unwrap();
+        assert_eq!(block_data.kind(), KIND);
+        assert_eq!(block_data.attrs().text(LANGUAGE), Some("plaintext"));
+        assert_eq!(block_data.text_plain(), "");
+        assert_eq!(editor.caret(), Point { block_id: block, index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn the_fence_keeps_text_after_it_and_moves_the_caret_to_it() {
+        let rule = rule([PARAGRAPH]);
+        let (mut editor, block) = block_editor(PARAGRAPH, "```body");
+        editor.place_caret(Point { block_id: block, index: GraphemeOffset::new(3) }, false);
+
+        assert!(rule.on_text(&mut editor, "`"));
+
+        let block_data = editor.document().block(block).unwrap();
+        assert_eq!(block_data.kind(), KIND);
+        assert_eq!(block_data.text_plain(), "body");
+        assert_eq!(editor.caret(), Point { block_id: block, index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn invalid_fences_and_disallowed_kinds_leave_the_block_unchanged() {
+        let rule = rule([PARAGRAPH]);
+        for text in ["``", "abc", " ```` "] {
+            let (mut editor, block) = block_editor(PARAGRAPH, text);
+            assert!(!rule.on_text(&mut editor, "`"), "text {text:?}");
+            assert_eq!(editor.document().block(block).unwrap().kind(), PARAGRAPH);
+        }
+
+        let (mut editor, block) = block_editor(PARAGRAPH, "```");
+        assert!(!rule.on_text(&mut editor, "x"));
+        assert_eq!(editor.document().block(block).unwrap().kind(), PARAGRAPH);
+
+        let (mut editor, block) = block_editor(BlockType::new("other"), "```");
+        assert!(!rule.on_text(&mut editor, "`"));
+        assert_eq!(editor.document().block(block).unwrap().kind(), BlockType::new("other"));
+
+        let (mut editor, _) = block_editor(PARAGRAPH, "```body");
+        assert!(!rule.on_text(&mut editor, "`"));
+
+        let (mut editor, block) = block_editor(PARAGRAPH, "```");
+        assert!(!Code::new().on_text(&mut editor, "`"));
+        assert_eq!(editor.document().block(block).unwrap().kind(), PARAGRAPH);
+    }
+
+    #[test]
+    fn ctrl_enter_is_left_for_the_language_picker_hotkey() {
+        let mut editor = editor();
+
+        let handled = BlockPlugin::on_key(
+            &Code::new(),
+            &mut editor,
+            &Key::Named(NamedKey::Enter),
+            Modifiers::CONTROL,
+        );
+
+        assert!(!handled);
+        assert_eq!(text(&editor), "");
+    }
+
+    fn label_area(runner: &TestingRunner, text: &str) -> Option<Area> {
+        runner.find(|node, element| {
+            Label::try_downcast(element)
+                .filter(|label| label.text == text)
+                .map(|_| node.layout().area)
+        })
+    }
+
+    fn sync(runner: &mut TestingRunner) {
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+    }
+
+    fn launch(editor: Editor) -> (TestingRunner, State<Editor>) {
+        let registry = Registry::new(vec![Box::new(Code::new())]);
+        TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                rect().expanded().child(EditorView::new(editor, registry))
+            },
+            (500., 400.).into(),
+            move |runner| {
+                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(editor.clone()))
+            },
+            1.,
+        )
+    }
+
+    #[test]
+    fn control_enter_opens_the_language_picker_and_enter_chooses() {
+        let mut editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(KIND, "fn main() {}")]),
+            Schema::new(PARAGRAPH),
+        );
+        let block = editor.document().blocks()[0].id();
+        let end = editor.block_len(block).unwrap();
+        editor.place_caret(Point { block_id: block, index: end }, false);
+        editor.refocus_at_selection();
+        let (mut runner, state) = launch(editor);
+        sync(&mut runner);
+        assert!(label_area(&runner, "plaintext").is_some());
+        assert!(label_area(&runner, "typescript").is_none());
+
+        runner.send_event(PlatformEvent::Keyboard {
+            name: KeyboardEventName::KeyDown,
+            key: Key::Named(NamedKey::Enter),
+            code: freya::prelude::Code::Unidentified,
+            modifiers: Modifiers::CONTROL,
+        });
+        sync(&mut runner);
+        assert!(label_area(&runner, "typescript").is_some());
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        sync(&mut runner);
+        runner.press_key(Key::Named(NamedKey::Enter));
+        sync(&mut runner);
+
+        assert_eq!(
+            state.read().document().block(block).unwrap().attrs().text(LANGUAGE),
+            Some("rust")
+        );
+        assert!(label_area(&runner, "typescript").is_none());
+        assert!(label_area(&runner, "rust").is_some());
+
+        runner.press_key(Key::Character("x".into()));
+        sync(&mut runner);
+        assert_eq!(state.read().document().block(block).unwrap().text_plain(), "fn main() {}x");
     }
 }

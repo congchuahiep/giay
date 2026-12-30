@@ -7,6 +7,11 @@ publish = false
 [dependencies]
 editor = { path = "../../editor" }
 freya.workspace = true
+keymap = { path = "../../keymap" }
 tree-sitter = "0.26"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
+ui_behaviours = { path = "../../ui_behaviours" }
+
+[dev-dependencies]
+freya-testing.workspace = true
