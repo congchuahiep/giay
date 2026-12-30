@@ -288,7 +288,7 @@ impl Component for UserPicker {
                     return;
                 }
 
-                if listbox.on_key(&event.key, &event.modifiers) {
+                if listbox.handle_key(&event.key, &event.modifiers) {
                     event.prevent_default();
                     event.stop_propagation();
                     return;

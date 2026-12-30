@@ -21,6 +21,24 @@ pub struct Gridbox {
 }
 
 impl Gridbox {
+    /// Attaches an arrow-key listener that moves the highlight and consumes
+    /// handled keys. Existing key-down handlers run before this one.
+    pub fn attach<T>(&self, element: T) -> T
+    where
+        T: EventHandlersExt,
+    {
+        let gridbox = *self;
+        element.on_key_down(
+            EventHandler::new(move |event: Event<KeyboardEventData>| {
+                if gridbox.handle_key(&event.key, &event.modifiers) {
+                    event.stop_propagation();
+                    event.prevent_default();
+                }
+            })
+            .stacked(),
+        )
+    }
+
     /// Moves the highlight to `index`, or to the first cell when there is none.
     pub fn focus(&self, index: Option<usize>) {
         let mut highlighted = self.highlighted;
@@ -28,20 +46,12 @@ impl Gridbox {
         highlighted.set_if_modified(index);
     }
 
-    /// The highlighted cell index, or `None` when the grid is empty.
+    /// Handles the arrow keys directly from `key` and `modifiers` and reports
+    /// whether the key was handled. Left and right wrap across the grid; up
+    /// and down stay in the same column when that column has no cell in the
+    /// next row.
     #[must_use]
-    pub fn highlighted(&self) -> Option<usize> {
-        if self.len == 0 {
-            return None;
-        }
-        Some((*self.highlighted.read()).min(self.len - 1))
-    }
-
-    /// Moves the highlight on the arrow keys and reports whether the key was
-    /// handled. Left and right wrap across the grid; up and down stay in the
-    /// same column when that column has no cell in the next row.
-    #[must_use]
-    pub fn on_key(&self, key: &Key, modifiers: &Modifiers) -> bool {
+    pub fn handle_key(&self, key: &Key, modifiers: &Modifiers) -> bool {
         if self.len == 0 || self.columns == 0 || !modifiers.is_empty() {
             return false;
         }
@@ -63,6 +73,15 @@ impl Gridbox {
         let mut highlighted = self.highlighted;
         highlighted.set_if_modified(next);
         true
+    }
+
+    /// The highlighted cell index, or `None` when the grid is empty.
+    #[must_use]
+    pub fn highlighted(&self) -> Option<usize> {
+        if self.len == 0 {
+            return None;
+        }
+        Some((*self.highlighted.read()).min(self.len - 1))
     }
 }
 

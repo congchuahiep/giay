@@ -217,6 +217,7 @@ dependencies = [
  "editor",
  "editor_devtool",
  "freya",
+ "keymap",
  "mention",
  "theme",
  "toolbar",
@@ -633,6 +634,7 @@ dependencies = [
  "editor",
  "freya",
  "freya-testing",
+ "keymap",
  "ui_behaviours",
 ]
 
@@ -671,6 +673,7 @@ dependencies = [
  "editor",
  "freya",
  "freya-testing",
+ "keymap",
  "ui_behaviours",
 ]
 
@@ -1293,6 +1296,7 @@ version = "0.1.0"
 dependencies = [
  "freya",
  "freya-testing",
+ "keymap",
  "serde_json",
  "ui_behaviours",
  "unicode-segmentation",
@@ -1307,6 +1311,7 @@ dependencies = [
  "freya",
  "freya-testing",
  "freya-winit",
+ "keymap",
  "serde_json",
  "theme",
  "tree-sitter-json",
@@ -2555,6 +2560,14 @@ checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
 dependencies = [
  "bitflags 2.13.2",
  "serde",
+]
+
+[[package]]
+name = "keymap"
+version = "0.1.0"
+dependencies = [
+ "freya",
+ "freya-testing",
 ]
 
 [[package]]

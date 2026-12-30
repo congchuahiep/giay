@@ -1,8 +1,7 @@
 //! Display components for the image block.
 
 use editor::{
-    BlockAttrs, BlockId, Editor, GraphemeOffset, Key, NamedKey, Point, block_selection_fill,
-    focus_ring,
+    BlockId, Editor, GraphemeOffset, Key, NamedKey, Point, block_selection_fill, focus_ring,
 };
 use freya::components::{
     Asset, AssetAge, AssetCacher, AssetConfiguration, DecodeMode, DecodeSize, ImageSource, Url,
@@ -10,13 +9,18 @@ use freya::components::{
 };
 use freya::elements::image::{ImageHandle, SamplingMode};
 use freya::prelude::*;
-use ui_behaviours::{Popup, use_popup};
+use keymap::use_hotkey;
+use ui_behaviours::{Popup, use_listbox, use_popup};
 
 use crate::image::{
-    ALIGN, Dialogs, ImageAlignment, PLACEHOLDER_HEIGHT, PLACEHOLDER_WIDTH, ResizeDrag, ResizeEdge,
-    SRC, WIDTH, auto_width, caption_visible, clamp_width, resized_width, toggle_caption,
+    ALIGN, ImageAlignment, PLACEHOLDER_HEIGHT, PLACEHOLDER_WIDTH, ResizeDrag, ResizeEdge, SRC,
+    WIDTH, auto_width, caption_visible, clamp_width, resized_width, show_caption, toggle_caption,
     width_from_attrs, width_steps, width_text,
 };
+
+/// The alignment choices shown by the align popup, in menu order.
+const ALIGNMENTS: [ImageAlignment; 3] =
+    [ImageAlignment::Left, ImageAlignment::Center, ImageAlignment::Right];
 
 /// The width of the right-edge resize handle, in pixels.
 const RESIZE_HANDLE_WIDTH: f32 = 8.;
@@ -41,7 +45,6 @@ pub(crate) struct ImageBlockView {
     available_width: f32,
     is_block_selected: bool,
     is_caret_focused: bool,
-    dialogs: Dialogs,
     key: DiffKey,
 }
 
@@ -54,7 +57,6 @@ impl ImageBlockView {
         available_width: f32,
         is_block_selected: bool,
         is_caret_focused: bool,
-        dialogs: Dialogs,
     ) -> Self {
         Self {
             block_id,
@@ -64,7 +66,6 @@ impl ImageBlockView {
             available_width,
             is_block_selected,
             is_caret_focused,
-            dialogs,
             key: DiffKey::None,
         }
     }
@@ -81,16 +82,17 @@ impl Component for ImageBlockView {
         let hovering = use_state(|| false);
         let natural = use_state(|| None::<Size2D>);
         let resizing = use_state(|| None::<ResizeDrag>);
-        let popup = use_popup();
-        let align_popup = use_popup();
+        let url_popup = use_popup();
+        let align_popup = use_popup().with_focus();
         let root_size = *Platform::get().current_window().root_size.read();
-        let popup = popup
+        let url_popup = url_popup
             .with_anchor(Area::new(
                 (root_size.width / 2. - 180., root_size.height / 2. - 80.).into(),
                 Size2D::new(0., 0.),
             ))
             .with_backdrop(Color::from_argb(104, 0, 0, 0))
-            .with_lock_scroll(true);
+            .with_lock_scroll(true)
+            .with_focus();
         let (src, caption_visible, attrs) = {
             let state = self.editor.read();
             let block = state.document().block(self.block_id);
@@ -101,20 +103,23 @@ impl Component for ImageBlockView {
         };
         let explicit_width = width_from_attrs(&attrs);
         let align = ImageAlignment::from_attrs(&attrs);
-        let popup_open = popup.is_open();
-        let align_open = align_popup.is_open();
+        let url_popup_open = url_popup.is_open();
+        let align_popup_open = align_popup.is_open();
         let theme = use_theme();
-        let dialogs = self.dialogs.clone();
         let block_id = self.block_id;
-        use_drop({
-            let dialogs = dialogs.clone();
+        let is_image_caret = self.is_caret_focused;
+        let caption_editor = self.editor;
+        use_hotkey(
+            &crate::hotkeys::SHOW_CAPTION,
             move || {
-                dialogs.borrow_mut().remove(&block_id);
-            }
-        });
-        use_side_effect_with_deps(&popup, move |popup| {
-            dialogs.borrow_mut().insert(block_id, *popup);
-        });
+                let mut editor = caption_editor;
+                let mut state = editor.write();
+                show_caption(&mut state, block_id);
+            },
+            is_image_caret,
+        );
+        use_hotkey(&crate::hotkeys::OPEN_URL_DIALOG, move || url_popup.open(), is_image_caret);
+        use_hotkey(&crate::hotkeys::OPEN_ALIGN_MENU, move || align_popup.toggle(), is_image_caret);
 
         let on_pointer_enter = {
             let mut hovering = hovering;
@@ -147,7 +152,7 @@ impl Component for ImageBlockView {
         };
         let on_open_url = EventHandler::new(move |event: Event<PressEventData>| {
             event.stop_propagation();
-            popup.open();
+            url_popup.open();
         });
 
         let theme = theme.read();
@@ -184,7 +189,7 @@ impl Component for ImageBlockView {
         };
         let frame_size = Size2D::new(frame_width, frame_height);
         let can_resize = parsed.is_some() && natural_size.is_some();
-        let controls_visible = hovered || drag.is_some() || align_open;
+        let controls_visible = hovered || drag.is_some() || align_popup_open;
 
         let resize_down = move |edge: ResizeEdge| {
             let mut resizing = resizing;
@@ -283,7 +288,6 @@ impl Component for ImageBlockView {
                         editor: self.editor,
                         block_id: self.block_id,
                         popup: align_popup,
-                        attrs: attrs.clone(),
                         align,
                         bounds,
                     })
@@ -352,10 +356,10 @@ impl Component for ImageBlockView {
                     .main_align(align.main_align())
                     .child(figure),
             )
-            .maybe_child(popup_open.then(|| ImageUrlDialog {
+            .maybe_child(url_popup_open.then(|| ImageUrlDialog {
                 editor: self.editor,
                 block_id: self.block_id,
-                popup,
+                popup: url_popup,
                 src: src.clone(),
                 bounds,
             }));
@@ -391,7 +395,6 @@ struct ImageAlignmentMenu {
     editor: State<Editor>,
     block_id: BlockId,
     popup: Popup,
-    attrs: BlockAttrs,
     align: ImageAlignment,
     bounds: Area,
 }
@@ -406,8 +409,15 @@ impl Component for ImageAlignmentMenu {
         let popup = self.popup;
         let editor = self.editor;
         let block_id = self.block_id;
-        let attrs = self.attrs.clone();
         let align = self.align;
+        let listbox = use_listbox(ALIGNMENTS.len());
+        let popup_open = popup.is_open();
+        use_side_effect_with_deps(&popup_open, move |open| {
+            if *open {
+                let index = ALIGNMENTS.iter().position(|option| *option == align).unwrap_or(0);
+                listbox.focus(Some(index));
+            }
+        });
 
         let trigger = popup.trigger(
             rect()
@@ -416,66 +426,88 @@ impl Component for ImageAlignmentMenu {
                 .corner_radius(6.)
                 .background(surface)
                 .color(text_color)
+                .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
+                .on_pointer_down(|event: Event<PointerEventData>| event.stop_propagation())
                 .on_press(move |event: Event<PressEventData>| {
                     event.stop_propagation();
                     popup.toggle();
                 })
                 .child(label().font_size(12.).text("Align")),
         );
+        let on_confirm = move |event: Event<KeyboardEventData>| {
+            if event.key != Key::Named(NamedKey::Enter) || !event.modifiers.is_empty() {
+                return;
+            }
+            let Some(option) =
+                listbox.highlighted().and_then(|index| ALIGNMENTS.get(index).copied())
+            else {
+                return;
+            };
+            event.prevent_default();
+            apply_alignment(editor, block_id, option, popup);
+        };
+        let highlighted = listbox.highlighted();
         let panel = popup.panel(
-            rect()
-                .width(Size::px(120.))
-                .padding(6.)
-                .vertical()
-                .spacing(2.)
-                .background(surface)
-                .corner_radius(10.)
-                .border(Border::new().fill(border).width(1.))
-                .color(text_color)
-                .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
-                .on_press(|event: Event<PressEventData>| event.stop_propagation())
-                .on_global_key_down(move |event: Event<KeyboardEventData>| {
-                    if popup.is_open() && popup.on_key(&event.key) {
-                        event.stop_propagation();
-                        event.prevent_default();
-                    }
-                })
-                .children(
-                    [ImageAlignment::Left, ImageAlignment::Center, ImageAlignment::Right].map(
-                        |option| {
-                            let next_attrs = attrs.clone().with_text(ALIGN, option.as_str());
-                            let selected = option == align;
-                            rect()
-                                .width(Size::fill())
-                                .padding(Gaps::new(6., 10., 6., 10.))
-                                .corner_radius(6.)
-                                .cursor(CursorIcon::Pointer)
-                                .background(if selected {
-                                    theme.color(ColorRole::TextHighlight)
-                                } else {
-                                    Color::TRANSPARENT
-                                })
-                                .on_press(move |event: Event<PressEventData>| {
-                                    event.stop_propagation();
-                                    let mut editor = editor;
-                                    {
-                                        let mut state = editor.write();
-                                        if state.document().block(block_id).is_some() {
-                                            let mut tx = state.transaction();
-                                            tx.set_block_attrs(block_id, next_attrs.clone());
-                                        }
-                                    }
-                                    popup.close();
-                                })
-                                .child(label().font_size(13.).text(option.label()))
-                        },
-                    ),
-                ),
+            listbox.attach(
+                rect()
+                    .width(Size::px(120.))
+                    .padding(6.)
+                    .vertical()
+                    .spacing(2.)
+                    .background(surface)
+                    .corner_radius(10.)
+                    .border(Border::new().fill(border).width(1.))
+                    .color(text_color)
+                    .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
+                    .on_pointer_down(|event: Event<PointerEventData>| event.stop_propagation())
+                    .on_press(|event: Event<PressEventData>| event.stop_propagation())
+                    .on_key_down(on_confirm)
+                    .children(ALIGNMENTS.iter().enumerate().map(|(index, option)| {
+                        let option = *option;
+                        let selected = option == align;
+                        rect()
+                            .width(Size::fill())
+                            .padding(Gaps::new(6., 10., 6., 10.))
+                            .corner_radius(6.)
+                            .cursor(CursorIcon::Pointer)
+                            .background(if highlighted == Some(index) || selected {
+                                theme.color(ColorRole::TextHighlight)
+                            } else {
+                                Color::TRANSPARENT
+                            })
+                            .border(if selected {
+                                Border::new().fill(theme.color(ColorRole::Primary)).width(1.)
+                            } else {
+                                Border::new().width(0.)
+                            })
+                            .on_press(move |event: Event<PressEventData>| {
+                                event.stop_propagation();
+                                apply_alignment(editor, block_id, option, popup);
+                            })
+                            .child(label().font_size(13.).text(option.label()))
+                    })),
+            ),
             self.bounds,
         );
 
         rect().child(trigger).maybe_child(panel)
     }
+}
+
+/// Stores `option` as the alignment of `block_id` and closes `popup`.
+fn apply_alignment(editor: State<Editor>, block_id: BlockId, option: ImageAlignment, popup: Popup) {
+    let mut editor = editor;
+    let mut state = editor.write();
+    let attrs = state
+        .document()
+        .block(block_id)
+        .map(|block| block.attrs().clone().with_text(ALIGN, option.as_str()));
+    if let Some(attrs) = attrs {
+        let mut tx = state.transaction();
+        tx.set_block_attrs(block_id, attrs);
+    }
+    drop(state);
+    popup.close();
 }
 
 /// The modal dialog that changes an image URL.
@@ -529,17 +561,9 @@ impl Component for ImageUrlDialog {
             let error = error;
             EventHandler::new(move |event: Event<PressEventData>| {
                 event.stop_propagation();
-                close_dialog(editor, popup, error);
-            })
-        };
-        let on_escape = {
-            let error = error;
-            EventHandler::new(move |event: Event<KeyboardEventData>| {
-                if event.key == Key::Named(NamedKey::Escape) && popup.is_open() {
-                    event.stop_propagation();
-                    event.prevent_default();
-                    close_dialog(editor, popup, error);
-                }
+                let mut error = error;
+                error.set_if_modified(None);
+                popup.close();
             })
         };
 
@@ -555,8 +579,8 @@ impl Component for ImageUrlDialog {
                 .border(Border::new().fill(border).width(1.))
                 .color(text_color)
                 .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
+                .on_pointer_down(|event: Event<PointerEventData>| event.stop_propagation())
                 .on_press(|event: Event<PressEventData>| event.stop_propagation())
-                .on_global_key_down(on_escape)
                 .child(label().font_size(14.).text("Image URL"))
                 .child(
                     Input::new(draft)
@@ -602,15 +626,6 @@ impl Component for ImageUrlDialog {
     }
 }
 
-/// Closes the URL dialog and returns keyboard focus to the editor caret block.
-fn close_dialog(editor: State<Editor>, popup: Popup, mut error: State<Option<String>>) {
-    error.set_if_modified(None);
-    popup.close();
-    let mut editor = editor;
-    let mut state = editor.write();
-    state.refocus_at_selection();
-}
-
 /// Writes `value` to the image URL attrs when it parses as an absolute URL.
 fn commit_url(
     editor: State<Editor>,
@@ -639,11 +654,8 @@ fn commit_url(
     if let Some(attrs) = attrs {
         let mut editor = editor;
         let mut state = editor.write();
-        {
-            let mut tx = state.transaction();
-            tx.set_block_attrs(block_id, attrs);
-        }
-        state.refocus_at_selection();
+        let mut tx = state.transaction();
+        tx.set_block_attrs(block_id, attrs);
     }
     error.set_if_modified(None);
     popup.close();

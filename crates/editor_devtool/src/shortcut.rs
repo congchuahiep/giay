@@ -1,4 +1,4 @@
-//! A global shortcut that opens and closes the devtool window.
+//! The handle that opens and closes the devtool window.
 
 use editor::Editor;
 use freya::{
@@ -8,8 +8,9 @@ use freya::{
         window::WindowId,
     },
 };
+use keymap::use_hotkey;
 
-use crate::{DevtoolWindow, performance::PerformanceProbe};
+use crate::{DevtoolWindow, hotkeys, performance::PerformanceProbe};
 
 /// Where the devtool window is in its open and close lifecycle.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,48 +20,17 @@ enum DevtoolSlot {
     Open(WindowId),
 }
 
-/// A handle that toggles the devtool window from a global shortcut.
+/// A handle that opens or closes the devtool window.
 #[derive(Clone)]
 pub struct DevtoolWindowHandle {
     editor: State<Editor>,
     performance: PerformanceProbe,
     slot: State<DevtoolSlot>,
-    key: Key,
-    modifiers: Modifiers,
 }
 
 impl DevtoolWindowHandle {
-    /// Returns a copy toggled by `key` with the required modifiers unchanged.
-    pub fn with_toggle_key(mut self, key: impl Into<Key>) -> Self {
-        self.key = key.into();
-        self
-    }
-
-    /// Returns a copy that requires the event modifiers to equal `modifiers`.
-    pub fn with_toggle_modifiers(mut self, modifiers: Modifiers) -> Self {
-        self.modifiers = modifiers;
-        self
-    }
-}
-
-impl DevtoolWindowHandle {
-    /// Returns a global key handler that toggles the devtool window when the
-    /// shortcut matches.
-    pub fn on_global_key_down(&self) -> impl Fn(Event<KeyboardEventData>) + 'static {
-        let handle = self.clone();
-        move |event: Event<KeyboardEventData>| {
-            if !matches_shortcut(&event, &handle.key, handle.modifiers) {
-                return;
-            }
-            event.prevent_default();
-            event.stop_propagation();
-            handle.toggle();
-        }
-    }
-}
-
-impl DevtoolWindowHandle {
-    fn toggle(&self) {
+    /// Open the devtool window when it is closed, or close it when it is open.
+    pub fn toggle(&self) {
         let mut slot = self.slot;
         let current = *slot.peek();
         match current {
@@ -92,9 +62,6 @@ impl DevtoolWindowHandle {
 }
 
 /// Opens and closes the devtool window for the current editor window.
-///
-/// The default shortcut is `F12` with no modifiers. The returned handle
-/// exposes [`DevtoolWindowHandle::on_global_key_down`] for the window root.
 pub fn use_devtool_window(
     editor: State<Editor>,
     performance: PerformanceProbe,
@@ -103,17 +70,10 @@ pub fn use_devtool_window(
     let tracking = performance.clone();
     use_hook(move || tracking.track_current_window());
 
-    DevtoolWindowHandle {
-        editor,
-        performance,
-        slot,
-        key: Key::Named(NamedKey::F12),
-        modifiers: Modifiers::empty(),
-    }
-}
-
-fn matches_shortcut(event: &KeyboardEventData, key: &Key, modifiers: Modifiers) -> bool {
-    event.key == *key && event.modifiers == modifiers
+    let handle = DevtoolWindowHandle { editor, performance, slot };
+    let hotkey_handle = handle.clone();
+    use_hotkey(&hotkeys::TOGGLE, move || hotkey_handle.toggle(), true);
+    handle
 }
 
 fn devtool_window_config(
@@ -138,33 +98,4 @@ fn devtool_window_config(
             }
             CloseDecision::Close
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn event(key: Key, modifiers: Modifiers) -> KeyboardEventData {
-        KeyboardEventData::new(key, Code::Unidentified, modifiers)
-    }
-
-    #[test]
-    fn shortcut_matches_key_and_exact_modifiers() {
-        let f12 = Key::Named(NamedKey::F12);
-        assert!(matches_shortcut(
-            &event(f12.clone(), Modifiers::empty()),
-            &f12,
-            Modifiers::empty()
-        ));
-        assert!(!matches_shortcut(
-            &event(f12.clone(), Modifiers::CONTROL),
-            &f12,
-            Modifiers::empty()
-        ));
-
-        let chord = Modifiers::CONTROL | Modifiers::SHIFT;
-        let key = Key::Character("p".into());
-        assert!(matches_shortcut(&event(key.clone(), chord), &key, chord));
-        assert!(!matches_shortcut(&event(key.clone(), Modifiers::CONTROL), &key, chord));
-    }
 }

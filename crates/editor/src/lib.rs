@@ -6,6 +6,7 @@
 //! tested without a GUI.
 
 mod editing;
+pub mod hotkeys;
 mod input;
 mod layout;
 mod model;

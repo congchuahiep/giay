@@ -18,6 +18,24 @@ pub struct Listbox {
 }
 
 impl Listbox {
+    /// Attaches an arrow-key listener that moves the highlight and consumes
+    /// handled keys. Existing key-down handlers run before this one.
+    pub fn attach<T>(&self, element: T) -> T
+    where
+        T: EventHandlersExt,
+    {
+        let listbox = *self;
+        element.on_key_down(
+            EventHandler::new(move |event: Event<KeyboardEventData>| {
+                if listbox.handle_key(&event.key, &event.modifiers) {
+                    event.stop_propagation();
+                    event.prevent_default();
+                }
+            })
+            .stacked(),
+        )
+    }
+
     /// Moves the highlight to `index`, or to the first item when there is none.
     pub fn focus(&self, index: Option<usize>) {
         let mut highlighted = self.highlighted;
@@ -25,17 +43,9 @@ impl Listbox {
         highlighted.set_if_modified(index);
     }
 
-    /// The highlighted index, or `None` when the list is empty.
-    pub fn highlighted(&self) -> Option<usize> {
-        if self.len == 0 {
-            return None;
-        }
-        Some((*self.highlighted.read()).min(self.len - 1))
-    }
-
-    /// Moves the highlight on ArrowUp and ArrowDown, wrapping at both ends, and
-    /// reports whether the key was handled.
-    pub fn on_key(&self, key: &Key, modifiers: &Modifiers) -> bool {
+    /// Handles ArrowUp and ArrowDown directly from `key` and `modifiers`,
+    /// wrapping at both ends, and reports whether the key was handled.
+    pub fn handle_key(&self, key: &Key, modifiers: &Modifiers) -> bool {
         if self.len == 0 || !modifiers.is_empty() {
             return false;
         }
@@ -52,6 +62,14 @@ impl Listbox {
         let mut highlighted = self.highlighted;
         highlighted.set_if_modified(step(current, self.len, direction));
         true
+    }
+
+    /// The highlighted index, or `None` when the list is empty.
+    pub fn highlighted(&self) -> Option<usize> {
+        if self.len == 0 {
+            return None;
+        }
+        Some((*self.highlighted.read()).min(self.len - 1))
     }
 }
 

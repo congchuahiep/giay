@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc};
 use freya::clipboard::{Clipboard, DataFormat, DataValue, TransferData};
 use freya::elements::paragraph::Paragraph;
 use freya::prelude::*;
+use keymap::use_hotkey_area;
 use ui_behaviours::{Oversize, RevealAlign, RevealOptions, ScrollPadding, use_scroll_reveal_when};
 
 use super::editor::{EditorEnvironment, RevealOrigin};
@@ -74,6 +75,7 @@ impl Component for BlockView {
         let paragraph_area = use_hook(|| Rc::new(Cell::new(None::<Area>)));
         let paragraph_box = use_hook(|| Rc::new(Cell::new(None::<Area>)));
         let block_area = use_hook(|| Rc::new(Cell::new(None::<Area>)));
+        let area = use_hotkey_area();
 
         let (
             block,
@@ -494,6 +496,7 @@ impl Component for BlockView {
             .padding(Gaps::new_all(HIT_SHELL_PADDING))
             .cursor(CursorIcon::Text)
             .on_sized(EventHandler::new(on_block_sized).stacked())
+            .on_key_down(area.on_key_down())
             .on_mouse_down(on_block_mouse_down)
             .on_global_pointer_up(on_block_pointer_up)
             .child(element)

@@ -1,15 +1,10 @@
 //! An image block stored as a URL, with one caption child block.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
-
 use editor::{
     Block, BlockAttrs, BlockData, BlockId, BlockParts, BlockPlugin, BlockRule, BlockType,
-    ChildrenRule, Editor, GraphemeOffset, HtmlElement, Key, Modifiers, NamedKey, Plugin, Point,
+    ChildrenRule, Editor, GraphemeOffset, HtmlElement, Plugin, Point,
 };
 use freya::prelude::*;
-use ui_behaviours::Popup;
 
 use crate::image_caption::IMAGE_CAPTION;
 use crate::view::ImageBlockView;
@@ -58,9 +53,6 @@ pub(super) const PLACEHOLDER_WIDTH: f32 = 360.;
 
 /// The height of the placeholder before an image has a measured aspect ratio.
 pub(super) const PLACEHOLDER_HEIGHT: f32 = 160.;
-
-/// The URL dialogs mounted by the image blocks of one editor.
-pub(super) type Dialogs = Rc<RefCell<HashMap<BlockId, Popup>>>;
 
 /// Where an image figure sits horizontally in the content column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,14 +214,12 @@ pub(super) fn clamp_width(width: f32, available_width: f32) -> f32 {
 }
 
 /// An image stored as a URL, with one caption child block.
-pub struct Image {
-    dialogs: Dialogs,
-}
+pub struct Image;
 
 impl Image {
-    /// Creates the image plugin with a fresh map of URL dialog handles.
+    /// Creates the image plugin.
     pub fn new() -> Self {
-        Self { dialogs: Rc::new(RefCell::new(HashMap::new())) }
+        Self
     }
 }
 
@@ -295,28 +285,6 @@ impl BlockPlugin for Image {
         KIND
     }
 
-    fn on_key(&self, editor: &mut Editor, key: &Key, modifiers: Modifiers) -> bool {
-        let Key::Named(NamedKey::Enter) = key else {
-            return false;
-        };
-        let image = editor.caret().block_id;
-
-        if modifiers.contains(Modifiers::SHIFT) {
-            show_caption(editor, image);
-            return true;
-        }
-
-        if modifiers.contains(Modifiers::CONTROL) || modifiers.contains(Modifiers::META) {
-            let popup = self.dialogs.borrow().get(&image).copied();
-            if let Some(popup) = popup {
-                popup.open();
-                return true;
-            }
-        }
-
-        false
-    }
-
     fn render(&self, parts: BlockParts<'_>) -> Element {
         ImageBlockView::new(
             parts.block.id(),
@@ -326,7 +294,6 @@ impl BlockPlugin for Image {
             parts.content_size.width,
             parts.is_block_selected,
             parts.is_caret_focused,
-            self.dialogs.clone(),
         )
         .into_element()
     }
@@ -587,21 +554,38 @@ mod tests {
     fn shift_enter_shows_and_focuses_the_single_caption() {
         let (mut editor, image, caption) = image_editor(None, Some("hello"));
         hide_caption(&mut editor, image);
-        let image_block = Image::new();
-        editor.place_caret(point(image, 0), false);
+        let (mut runner, state) = launch(editor);
+        let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
+        runner.click_cursor(center(placeholder));
+        sync(&mut runner);
 
-        assert!(key(&mut editor, &image_block, Key::Named(NamedKey::Enter), Modifiers::SHIFT));
+        let press_shift_enter = |runner: &mut TestingRunner| {
+            runner.send_event(PlatformEvent::Keyboard {
+                name: KeyboardEventName::KeyDown,
+                key: Key::Named(NamedKey::Enter),
+                code: Code::Unidentified,
+                modifiers: Modifiers::SHIFT,
+            });
+            sync(runner);
+        };
 
-        let block = editor.document().block(image).unwrap();
-        assert_eq!(block.children().len(), 1);
-        assert_eq!(block.children()[0].id(), caption);
-        assert!(caption_visible(block));
-        assert_eq!(editor.caret(), point(caption, 5));
+        press_shift_enter(&mut runner);
 
-        editor.place_caret(point(image, 0), false);
-        assert!(key(&mut editor, &image_block, Key::Named(NamedKey::Enter), Modifiers::SHIFT));
-        assert_eq!(editor.document().block(image).unwrap().children().len(), 1);
-        assert_eq!(editor.caret(), point(caption, 5));
+        {
+            let peek = state.peek();
+            let block = peek.document().block(image).unwrap();
+            assert_eq!(block.children().len(), 1);
+            assert_eq!(block.children()[0].id(), caption);
+            assert!(caption_visible(block));
+            assert_eq!(peek.caret(), point(caption, 5));
+        }
+
+        let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
+        runner.click_cursor(center(placeholder));
+        sync(&mut runner);
+        press_shift_enter(&mut runner);
+        assert_eq!(state.peek().document().block(image).unwrap().children().len(), 1);
+        assert_eq!(state.peek().caret(), point(caption, 5));
     }
 
     #[test]
@@ -1409,6 +1393,34 @@ mod tests {
     }
 
     #[test]
+    fn alt_enter_on_a_focused_image_opens_the_alignment_popup() {
+        let (editor, image, _) = image_editor(None, None);
+        let (mut runner, state) = launch(editor);
+        let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
+        runner.click_cursor(center(placeholder));
+        sync(&mut runner);
+        assert_eq!(state.peek().caret().block_id, image);
+
+        runner.send_event(PlatformEvent::Keyboard {
+            name: KeyboardEventName::KeyDown,
+            key: Key::Named(NamedKey::Enter),
+            code: Code::Unidentified,
+            modifiers: Modifiers::ALT,
+        });
+        sync(&mut runner);
+        assert!(label_area(&runner, "Left").is_some());
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        sync(&mut runner);
+        runner.press_key(Key::Named(NamedKey::Enter));
+        sync(&mut runner);
+        assert_eq!(
+            state.peek().document().block(image).unwrap().attrs().text(ALIGN),
+            Some("right")
+        );
+    }
+
+    #[test]
     fn shift_enter_on_a_focused_image_shows_its_caption() {
         let (editor, image, _) = image_editor(None, None);
         let (mut runner, state) = launch(editor);
@@ -1438,8 +1450,11 @@ mod tests {
 
     #[test]
     fn escape_closes_the_url_dialog() {
-        let (editor, _, _) = image_editor(None, None);
-        let (mut runner, _) = launch(editor);
+        let (editor, image, _) = image_editor(None, None);
+        let (mut runner, state) = launch(editor);
+        let before = paragraph_area(&runner, "before").expect("before paragraph");
+        runner.click_cursor(center(before));
+        sync(&mut runner);
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
         runner.move_cursor(center(placeholder));
         sync(&mut runner);
@@ -1450,8 +1465,11 @@ mod tests {
 
         runner.press_key(Key::Named(NamedKey::Escape));
         sync(&mut runner);
-
         assert!(label_area(&runner, "Image URL").is_none());
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        sync(&mut runner);
+        assert_eq!(state.peek().caret().block_id, image);
     }
 
     #[test]
@@ -1514,6 +1532,69 @@ mod tests {
             label_area(&runner, "Image has no valid URL").expect("image placeholder").origin.x;
         let right_shift = right_origin - centered_origin;
         assert!((right_shift - 66.).abs() < 2., "right shift was {right_shift}");
+    }
+
+    #[test]
+    fn the_alignment_popup_moves_with_arrows_without_moving_the_editor_caret() {
+        let (editor, image, _) = image_editor(None, None);
+        let (mut runner, state) = launch(editor);
+        let before = paragraph_area(&runner, "before").expect("before paragraph");
+        runner.click_cursor(center(before));
+        sync(&mut runner);
+        let caret_before = state.peek().caret();
+        assert_ne!(caret_before.block_id, image);
+
+        let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
+        runner.move_cursor(center(placeholder));
+        sync(&mut runner);
+        let button = label_area(&runner, "Align").expect("align button");
+        runner.click_cursor(center(button));
+        sync(&mut runner);
+        assert!(label_area(&runner, "Left").is_some());
+        assert!(label_area(&runner, "Center").is_some());
+        assert!(label_area(&runner, "Right").is_some());
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        sync(&mut runner);
+        assert_eq!(state.peek().caret(), caret_before);
+        assert_eq!(state.peek().document().block(image).unwrap().attrs().text(ALIGN), None);
+
+        runner.press_key(Key::Named(NamedKey::Enter));
+        sync(&mut runner);
+        assert_eq!(
+            state.peek().document().block(image).unwrap().attrs().text(ALIGN),
+            Some("right")
+        );
+        assert!(label_area(&runner, "Right").is_none());
+        assert_eq!(state.peek().caret(), caret_before);
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        sync(&mut runner);
+        assert_eq!(state.peek().caret().block_id, image);
+    }
+
+    #[test]
+    fn escape_closes_the_alignment_popup_and_returns_focus_to_the_editor() {
+        let (editor, image, _) = image_editor(None, None);
+        let (mut runner, state) = launch(editor);
+        let before = paragraph_area(&runner, "before").expect("before paragraph");
+        runner.click_cursor(center(before));
+        sync(&mut runner);
+        let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
+        runner.move_cursor(center(placeholder));
+        sync(&mut runner);
+        let button = label_area(&runner, "Align").expect("align button");
+        runner.click_cursor(center(button));
+        sync(&mut runner);
+        assert!(label_area(&runner, "Left").is_some());
+
+        runner.press_key(Key::Named(NamedKey::Escape));
+        sync(&mut runner);
+        assert!(label_area(&runner, "Left").is_none());
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        sync(&mut runner);
+        assert_eq!(state.peek().caret().block_id, image);
     }
 
     #[test]

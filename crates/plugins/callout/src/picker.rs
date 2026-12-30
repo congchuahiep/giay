@@ -4,6 +4,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use editor::{BlockAttrs, BlockId, Editor, Key, Modifiers, NamedKey};
 use freya::prelude::*;
+use keymap::use_hotkey;
 use ui_behaviours::{Gridbox, Popup, use_gridbox, use_popup};
 
 use crate::{DEFAULT_ICON, ICON, ICONS, icon_of};
@@ -47,7 +48,7 @@ pub(super) fn icon_picker(block_id: BlockId, state: State<Editor>, pickers: Pick
     Element::from(IconPicker { block_id, state, pickers })
 }
 
-/// The key handler that opens the picker or moves and chooses inside it.
+/// The key handler that moves and chooses inside an open picker.
 pub(super) fn icon_picker_on_key(
     pickers: &Pickers,
     editor: &mut Editor,
@@ -59,28 +60,19 @@ pub(super) fn icon_picker_on_key(
     let Some(controls) = controls else {
         return false;
     };
-
-    if controls.popup.is_open() {
-        if controls.popup.on_key(key) {
-            return true;
-        }
-        if controls.gridbox.on_key(key, &modifiers) {
-            return true;
-        }
-        if *key == Key::Named(NamedKey::Enter) && modifiers.is_empty() {
-            return choose(editor, block_id, controls);
-        }
+    if !controls.popup.is_open() {
         return false;
     }
 
-    if !is_shortcut(key, modifiers) {
-        return false;
+    if controls.popup.on_key(key) {
+        return true;
     }
-    let active = editor.document().block(block_id).map_or(DEFAULT_ICON, icon_of);
-    let index = ICONS.iter().position(|icon| *icon == active);
-    controls.gridbox.focus(index);
-    controls.popup.open();
-    true
+    if controls.gridbox.handle_key(key, &modifiers) {
+        return true;
+    }
+    *key == Key::Named(NamedKey::Enter)
+        && modifiers.is_empty()
+        && choose(editor, block_id, controls)
 }
 
 /// The icon picker component for one callout block.
@@ -102,15 +94,27 @@ impl Component for IconPicker {
     fn render(&self) -> impl IntoElement {
         let theme = use_theme();
         let theme = theme.read();
-        let (active, attrs) = {
+        let (active, attrs, is_caret_block) = {
             let state = self.state.read();
             let block = state.document().block(self.block_id);
             let active = block.map_or(DEFAULT_ICON, icon_of);
             let attrs = block.map_or_else(BlockAttrs::default, |block| block.attrs().clone());
-            (active, attrs)
+            (active, attrs, state.caret().block_id == self.block_id)
         };
         let popup = use_popup();
         let gridbox = use_gridbox(ICONS.len(), COLUMNS);
+        let active_index = ICONS.iter().position(|icon| *icon == active).unwrap_or(0);
+        use_hotkey(
+            &crate::hotkeys::OPEN_ICON_PICKER,
+            move || {
+                let opening = !popup.is_open();
+                popup.toggle();
+                if opening {
+                    gridbox.focus(Some(active_index));
+                }
+            },
+            is_caret_block,
+        );
         let controls = Controls { gridbox, popup };
         let pickers = self.pickers.clone();
         let block_id = self.block_id;
@@ -122,7 +126,6 @@ impl Component for IconPicker {
             pickers.borrow_mut().remove(&block_id);
         });
 
-        let active_index = ICONS.iter().position(|icon| *icon == active).unwrap_or(0);
         let trigger = popup.trigger(
             rect()
                 .width(Size::px(ICON_BOX_SIZE))
@@ -223,12 +226,6 @@ impl Component for IconOption {
             .child(label().font_size(18.).text(self.icon.to_string()))
             .into_element()
     }
-}
-
-/// Whether `key` and `modifiers` are the shortcut that opens the picker.
-fn is_shortcut(key: &Key, modifiers: Modifiers) -> bool {
-    *key == Key::Named(NamedKey::Enter)
-        && (modifiers.contains(Modifiers::CONTROL) || modifiers.contains(Modifiers::META))
 }
 
 /// Applies the icon at the highlighted cell of `controls` to `block_id`.

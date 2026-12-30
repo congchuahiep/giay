@@ -6,11 +6,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use freya::prelude::*;
+use keymap::{HotkeyAction, use_hotkey, use_hotkey_area};
 use ui_behaviours::{Scroll, use_scroll};
 
 use crate::editing::{Editor, Point};
+use crate::hotkeys;
 use crate::layout::GoalColumn;
-use crate::model::{Block, BlockId};
+use crate::model::{Block, BlockId, Mark};
 use crate::plugin::{CaretSelection, Registry};
 
 use super::block::{BlockView, fill_blank_bottom};
@@ -66,6 +68,10 @@ impl Component for EditorView {
         let caret_reveal = use_hook(CaretReveal::default);
         let editor_height = use_state(|| 0_f32);
         let blocks_height = use_state(|| 0_f32);
+        let area = use_hotkey_area();
+        use_mark_hotkey(editor, &hotkeys::MARK_BOLD, Mark::Bold);
+        use_mark_hotkey(editor, &hotkeys::MARK_CODE, Mark::Code);
+        use_mark_hotkey(editor, &hotkeys::MARK_ITALIC, Mark::Italic);
 
         let blocks = {
             let state = editor.read();
@@ -160,6 +166,7 @@ impl Component for EditorView {
             .width(Size::fill())
             .height(Size::fill())
             .on_sized(EventHandler::new(on_editor_sized).stacked())
+            .on_key_down(area.on_key_down())
             .child(scroll.viewport(rect().width(Size::fill()).height(Size::fill()).child(content)))
             .child(PluginOverlays::new(editor, plugins, geometry))
     }
@@ -178,6 +185,20 @@ pub(super) struct EditorEnvironment {
     pub(super) layouts: BlockLayouts,
     pub(super) plugins: Registry,
     pub(super) scroll: Scroll,
+}
+
+/// Registers a hotkey that toggles `mark` over the editor selection.
+fn use_mark_hotkey(editor: State<Editor>, action: &'static HotkeyAction, mark: Mark) {
+    use_hotkey(
+        action,
+        move || {
+            let mut state = editor;
+            let mut guard = state.write();
+            let mut tx = guard.transaction();
+            tx.toggle_mark_at_selection(mark);
+        },
+        true,
+    );
 }
 
 /// One block's measured pieces, kept with its id in [`BlockLayouts`].
@@ -544,6 +565,32 @@ mod tests {
         }
 
         assert!(seen.get());
+    }
+
+    #[test]
+    fn editor_hotkeys_toggle_marks_for_the_focused_block() {
+        let registry = Registry::new(vec![Box::new(TextBlock)]);
+        let (mut runner, state) =
+            launch_with_state(vec![BlockData::from_text(TEXT, "text")], registry, (400., 300.));
+        let area = paragraph_area(&runner, "text").expect("paragraph");
+        click_area(&mut runner, area);
+        let mut editor = state;
+        editor.write().select_all();
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+
+        runner.send_event(PlatformEvent::Keyboard {
+            name: KeyboardEventName::KeyDown,
+            key: Key::Character("b".into()),
+            code: Code::Unidentified,
+            modifiers: Modifiers::CONTROL,
+        });
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+
+        assert!(state.peek().marks_at_selection().bold);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! The image block kind and its caption child block.
 
+pub mod hotkeys;
 mod image;
 mod image_caption;
 mod view;

@@ -13,6 +13,7 @@ use freya::{
     prelude::*,
     winit::platform::windows::{BackdropType, WindowExtWindows},
 };
+use keymap::{HotkeyConfig, use_hotkey_area};
 use mention::{Mention, Person};
 use theme::use_window_theme;
 use toolbar::Toolbar;
@@ -60,19 +61,26 @@ impl Component for App {
     fn render(&self) -> impl IntoElement {
         let theme = use_window_theme();
 
+        // The hotkey config is shared by every hotkey area in the window; the
+        // global area handles actions that no inner area consumed.
+        let _ = use_provide_context(HotkeyConfig::new);
+        let global_hotkeys = use_hotkey_area();
+
         // The editing state is built once, when the window mounts; the toolbar,
         // the block list and the devtool window share it.
         let editor = use_hook(|| State::create_global(self.editor.clone()));
-        let devtool = use_devtool_window(editor, self.performance.clone());
+        let _ = use_devtool_window(editor, self.performance.clone());
         let theme = theme.read();
         let text_color = theme.color(ColorRole::TextPrimary);
+
+        let on_global_key_down = global_hotkeys.on_global_key_down();
 
         rect()
             .expanded()
             .max_height(Size::Fill)
             .background(Color::TRANSPARENT)
             .color(text_color)
-            .on_global_key_down(devtool.on_global_key_down())
+            .on_global_key_down(on_global_key_down)
             .padding(5.)
             .child(
                 rect()

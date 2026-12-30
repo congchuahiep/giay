@@ -17,6 +17,7 @@ block-toc = { path = "../plugins/toc" }
 editor = { path = "../editor" }
 editor_devtool = { path = "../editor_devtool" }
 freya.workspace = true
+keymap = { path = "../keymap" }
 mention = { path = "../plugins/mention" }
 theme = { path = "../theme" }
 toolbar = { path = "../toolbar" }

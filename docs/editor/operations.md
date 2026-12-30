@@ -172,7 +172,7 @@ After a typed `Key::Character` is inserted, `input::handle_key` asks the `TextPl
 
 | Want to add | Put it in |
 | --- | --- |
-| A combination of existing commands (Enter, Backspace, Ctrl+B) | a new command on `Transaction` |
+| A combination of existing commands (Enter, Backspace, Ctrl+E) | a new command on `Transaction` |
 | A session-only command (move caret, select all, scroll, preedit) | a method on `Editor` |
 | A new inline edit (formatted paste, replace a range with an atom) | a free function in `editing/inline.rs`, then a command that takes a `BlockId` on `Transaction` |
 | Copy, cut, paste | the codec in `plugin/clipboard.rs`; `view` reads and writes the clipboard |

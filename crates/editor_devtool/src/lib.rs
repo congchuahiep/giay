@@ -2,6 +2,7 @@
 
 mod devtool;
 mod editor_tab;
+pub mod hotkeys;
 mod json_viewer;
 mod performance;
 mod performance_tab;

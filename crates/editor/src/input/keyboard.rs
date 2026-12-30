@@ -5,7 +5,6 @@ use freya::prelude::*;
 use super::context::{CaretInputContext, ClipboardHost};
 use crate::editing::Editor;
 use crate::layout::{horizontal_target, vertical_target};
-use crate::model::Mark;
 
 /// Run the command a key means, if the editor has one for it.
 ///
@@ -29,7 +28,7 @@ pub(crate) fn handle_key(
     let is_ctrl = modifiers.contains(Modifiers::CONTROL) || modifiers.contains(Modifiers::META);
 
     match key {
-        Key::Named(NamedKey::Enter) if !is_shift => {
+        Key::Named(NamedKey::Enter) if modifiers.is_empty() => {
             let mut tx = editor.transaction();
             tx.insert_newline_at_selection();
         }
@@ -90,19 +89,7 @@ pub(crate) fn handle_key(
 
         Key::Character(character) if is_ctrl => match character.to_ascii_lowercase().as_str() {
             "a" => editor.select_all(),
-            "b" => {
-                let mut tx = editor.transaction();
-                tx.toggle_mark_at_selection(Mark::Bold);
-            }
             "c" => clipboard.copy(editor),
-            "e" => {
-                let mut tx = editor.transaction();
-                tx.toggle_mark_at_selection(Mark::Code);
-            }
-            "i" => {
-                let mut tx = editor.transaction();
-                tx.toggle_mark_at_selection(Mark::Italic);
-            }
             "v" => clipboard.paste(),
             "x" => {
                 let mut tx = editor.transaction();

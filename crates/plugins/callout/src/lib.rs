@@ -1,5 +1,6 @@
 //! The callout block kind: an icon, a tinted surface, and the blocks inside it.
 
+pub mod hotkeys;
 mod picker;
 
 use editor::{

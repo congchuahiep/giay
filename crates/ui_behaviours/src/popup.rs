@@ -34,10 +34,13 @@ pub struct Popup {
     open: State<bool>,
     trigger: State<Option<Area>>,
     panel: State<Option<Area>>,
+    restore_target: State<Option<AccessibilityId>>,
     anchor: Option<Area>,
     dismiss_outside: bool,
     backdrop: Option<Color>,
     lock_scroll: bool,
+    focus: bool,
+    return_focus: Option<AccessibilityId>,
     gap: f32,
     edge: f32,
 }
@@ -73,6 +76,13 @@ impl Popup {
         self
     }
 
+    /// Returns a copy that moves keyboard focus into its panel while open and
+    /// returns focus to the node focused before opening when closed.
+    pub fn with_focus(mut self) -> Self {
+        self.focus = true;
+        self
+    }
+
     /// Returns a copy with the trigger-to-panel gap set to `gap` pixels.
     pub fn with_gap(mut self, gap: f32) -> Self {
         self.gap = gap;
@@ -84,13 +94,27 @@ impl Popup {
         self.lock_scroll = lock_scroll;
         self
     }
+
+    /// Returns a copy that returns keyboard focus to `target` when closed,
+    /// instead of the node focused before opening.
+    ///
+    /// `None` falls back to the node focused before opening. The target has no
+    /// effect unless the popup takes focus.
+    pub fn with_return_focus(mut self, target: impl Into<Option<AccessibilityId>>) -> Self {
+        self.return_focus = target.into();
+        self
+    }
 }
 
 impl Popup {
-    /// Closes the popup.
+    /// Closes the popup and returns keyboard focus when it took focus.
     pub fn close(&self) {
+        if !*self.open.peek() {
+            return;
+        }
         let mut open = self.open;
         open.set_if_modified(false);
+        self.restore_focus();
     }
 
     /// Whether the popup is open.
@@ -107,8 +131,12 @@ impl Popup {
         true
     }
 
-    /// Opens the popup.
+    /// Opens the popup and records the focus target for closing.
     pub fn open(&self) {
+        if *self.open.peek() {
+            return;
+        }
+        self.remember_focus();
         let mut open = self.open;
         open.set_if_modified(true);
     }
@@ -146,6 +174,20 @@ impl Popup {
                 })
                 .stacked(),
             );
+        let panel = if self.focus {
+            let popup = *self;
+            panel.a11y_focusable(true).a11y_auto_focus(true).on_key_down(
+                EventHandler::new(move |event: Event<KeyboardEventData>| {
+                    if popup.on_key(&event.key) {
+                        event.prevent_default();
+                    }
+                    event.stop_propagation();
+                })
+                .stacked(),
+            )
+        } else {
+            panel
+        };
         let panel = if self.lock_scroll || self.backdrop.is_some() {
             panel.on_wheel(
                 EventHandler::new(|event: Event<WheelEventData>| {
@@ -204,8 +246,11 @@ impl Popup {
 
     /// Opens a closed popup and closes an open one.
     pub fn toggle(&self) {
-        let mut open = self.open;
-        open.toggle();
+        if *self.open.peek() {
+            self.close();
+        } else {
+            self.open();
+        }
     }
 
     /// Makes `element` the popup trigger by recording its area whenever layout
@@ -229,18 +274,42 @@ impl Popup {
     }
 }
 
+impl Popup {
+    fn remember_focus(&self) {
+        if !self.focus {
+            return;
+        }
+        let current = *Platform::get().current_window().focused_accessibility_id.peek();
+        let target = self.return_focus.unwrap_or(current);
+        let mut restore_target = self.restore_target;
+        restore_target.set_if_modified(Some(target));
+    }
+
+    fn restore_focus(&self) {
+        let mut restore_target = self.restore_target;
+        let target = *restore_target.peek();
+        restore_target.set_if_modified(None);
+        if let Some(target) = target {
+            target.request_focus();
+        }
+    }
+}
+
 /// A popup that starts closed, with no measured trigger or panel, outside
-/// dismissal enabled, no backdrop or scroll lock, and a 6-pixel gap with an
-/// 8-pixel bounds edge inset.
+/// dismissal enabled, no backdrop, scroll lock or focus capture, and a
+/// 6-pixel gap with an 8-pixel bounds edge inset.
 pub fn use_popup() -> Popup {
     Popup {
         open: use_state(|| false),
         trigger: use_state(|| None),
         panel: use_state(|| None),
+        restore_target: use_state(|| None),
         anchor: None,
         dismiss_outside: true,
         backdrop: None,
         lock_scroll: false,
+        focus: false,
+        return_focus: None,
         gap: DEFAULT_GAP,
         edge: DEFAULT_EDGE,
     }
@@ -323,6 +392,8 @@ fn contains(area: Area, x: f32, y: f32) -> bool {
 mod tests {
     use super::*;
     use freya_testing::prelude::*;
+
+    use crate::{use_gridbox, use_listbox};
 
     fn area(left: f32, top: f32, width: f32, height: f32) -> Area {
         Area::new((left, top).into(), Size2D::new(width, height))
@@ -497,6 +568,210 @@ mod tests {
         runner.sync_and_update();
         assert!(!label_exists(&runner, "Panel"));
         assert_eq!(*clicks.peek(), 1);
+    }
+
+    fn settle(runner: &mut TestingRunner) {
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+    }
+
+    fn focused_listbox_app() -> impl IntoElement {
+        let popup = use_popup().with_focus();
+        let listbox = use_listbox(3);
+        let start_id = use_a11y();
+        let start_focus = use_focus(start_id);
+        let bounds = Popup::window_bounds(*Platform::get().current_window().root_size.read());
+        let highlighted = listbox.highlighted();
+
+        let trigger = popup.trigger(
+            rect()
+                .a11y_id(start_id)
+                .a11y_focusable(true)
+                .a11y_auto_focus(true)
+                .on_press(move |event: Event<PressEventData>| {
+                    event.stop_propagation();
+                    popup.toggle();
+                })
+                .child(label().text(if start_focus().is_focused() {
+                    "Start focused"
+                } else {
+                    "Start blurred"
+                })),
+        );
+        let items = (0..3).map(|index| {
+            label().text(if highlighted == Some(index) {
+                format!("Item {index} highlighted")
+            } else {
+                format!("Item {index}")
+            })
+        });
+        let panel = popup.panel(
+            listbox.attach(
+                rect().width(Size::px(120.)).height(Size::px(120.)).vertical().children(items),
+            ),
+            bounds,
+        );
+
+        rect().expanded().child(trigger).maybe_child(panel)
+    }
+
+    #[test]
+    fn a_focused_popup_navigates_a_listbox_and_returns_focus() {
+        let mut runner = launch_test(focused_listbox_app);
+        settle(&mut runner);
+        assert!(label_exists(&runner, "Start focused"));
+
+        click_label(&mut runner, "Start focused");
+        settle(&mut runner);
+        assert!(label_exists(&runner, "Item 0 highlighted"));
+        assert!(label_exists(&runner, "Start blurred"));
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        settle(&mut runner);
+        assert!(label_exists(&runner, "Item 1 highlighted"));
+
+        runner.press_key(Key::Named(NamedKey::Escape));
+        settle(&mut runner);
+        assert!(!label_exists(&runner, "Item 1 highlighted"));
+        assert!(label_exists(&runner, "Start focused"));
+    }
+
+    fn explicit_return_app() -> impl IntoElement {
+        let start_id = use_a11y();
+        let target_id = use_a11y();
+        let popup = use_popup().with_focus().with_return_focus(target_id);
+        let start_focus = use_focus(start_id);
+        let target_focus = use_focus(target_id);
+        let bounds = Popup::window_bounds(*Platform::get().current_window().root_size.read());
+
+        let trigger = popup.trigger(
+            rect()
+                .a11y_id(start_id)
+                .a11y_focusable(true)
+                .a11y_auto_focus(true)
+                .on_press(move |event: Event<PressEventData>| {
+                    event.stop_propagation();
+                    popup.open();
+                })
+                .child(label().text(if start_focus().is_focused() {
+                    "Start focused"
+                } else {
+                    "Start blurred"
+                })),
+        );
+        let target =
+            rect().a11y_id(target_id).a11y_focusable(true).child(label().text(
+                if target_focus().is_focused() { "Target focused" } else { "Target blurred" },
+            ));
+        let panel = popup.panel(rect().child(label().text("Panel")), bounds);
+
+        rect().expanded().child(trigger).child(target).maybe_child(panel)
+    }
+
+    #[test]
+    fn an_explicit_return_focus_target_wins_over_the_previous_node() {
+        let mut runner = launch_test(explicit_return_app);
+        settle(&mut runner);
+        click_label(&mut runner, "Start focused");
+        settle(&mut runner);
+        assert!(label_exists(&runner, "Panel"));
+        assert!(label_exists(&runner, "Start blurred"));
+
+        runner.press_key(Key::Named(NamedKey::Escape));
+        settle(&mut runner);
+        assert!(!label_exists(&runner, "Panel"));
+        assert!(label_exists(&runner, "Target focused"));
+        assert!(label_exists(&runner, "Start blurred"));
+    }
+
+    fn non_focusing_popup_app() -> impl IntoElement {
+        let popup = use_popup();
+        let start_id = use_a11y();
+        let start_focus = use_focus(start_id);
+        let bounds = Popup::window_bounds(*Platform::get().current_window().root_size.read());
+
+        let trigger = popup.trigger(
+            rect()
+                .a11y_id(start_id)
+                .a11y_focusable(true)
+                .a11y_auto_focus(true)
+                .on_press(move |event: Event<PressEventData>| {
+                    event.stop_propagation();
+                    popup.open();
+                })
+                .child(label().text(if start_focus().is_focused() {
+                    "Start focused"
+                } else {
+                    "Start blurred"
+                })),
+        );
+        let panel = popup.panel(rect().child(label().text("Panel")), bounds);
+
+        rect().expanded().child(trigger).maybe_child(panel)
+    }
+
+    #[test]
+    fn a_popup_without_focus_leaves_focus_in_place() {
+        let mut runner = launch_test(non_focusing_popup_app);
+        settle(&mut runner);
+        click_label(&mut runner, "Start focused");
+        settle(&mut runner);
+        assert!(label_exists(&runner, "Panel"));
+        assert!(label_exists(&runner, "Start focused"));
+    }
+
+    fn focused_gridbox_app() -> impl IntoElement {
+        let popup = use_popup().with_focus();
+        let gridbox = use_gridbox(4, 2);
+        let start_id = use_a11y();
+        let _start_focus = use_focus(start_id);
+        let bounds = Popup::window_bounds(*Platform::get().current_window().root_size.read());
+        let highlighted = gridbox.highlighted();
+
+        let trigger = popup.trigger(
+            rect()
+                .a11y_id(start_id)
+                .a11y_focusable(true)
+                .a11y_auto_focus(true)
+                .on_press(move |event: Event<PressEventData>| {
+                    event.stop_propagation();
+                    popup.open();
+                })
+                .child(label().text("Open")),
+        );
+        let cells = (0..4).map(|index| {
+            label().text(if highlighted == Some(index) {
+                format!("Cell {index} highlighted")
+            } else {
+                format!("Cell {index}")
+            })
+        });
+        let panel = popup.panel(
+            gridbox.attach(
+                rect().width(Size::px(120.)).height(Size::px(120.)).vertical().children(cells),
+            ),
+            bounds,
+        );
+
+        rect().expanded().child(trigger).maybe_child(panel)
+    }
+
+    #[test]
+    fn a_focused_popup_navigates_a_gridbox() {
+        let mut runner = launch_test(focused_gridbox_app);
+        settle(&mut runner);
+        click_label(&mut runner, "Open");
+        settle(&mut runner);
+        assert!(label_exists(&runner, "Cell 0 highlighted"));
+
+        runner.press_key(Key::Named(NamedKey::ArrowRight));
+        settle(&mut runner);
+        assert!(label_exists(&runner, "Cell 1 highlighted"));
+
+        runner.press_key(Key::Named(NamedKey::ArrowDown));
+        settle(&mut runner);
+        assert!(label_exists(&runner, "Cell 3 highlighted"));
     }
 
     #[test]

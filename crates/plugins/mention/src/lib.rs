@@ -81,7 +81,7 @@ impl Plugin for Mention {
             return true;
         }
 
-        if controls.listbox.on_key(key, &modifiers) {
+        if controls.listbox.handle_key(key, &modifiers) {
             return true;
         }
 

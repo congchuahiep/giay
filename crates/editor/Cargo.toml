@@ -8,6 +8,7 @@ publish = false
 # The engine feature re-exports Skia's paragraph type, which the view reads to
 # turn a visual line into a grapheme offset.
 freya = { workspace = true, features = ["engine"] }
+keymap = { path = "../keymap" }
 serde_json.workspace = true
 ui_behaviours = { path = "../ui_behaviours" }
 unicode-segmentation.workspace = true
