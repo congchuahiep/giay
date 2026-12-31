@@ -6,13 +6,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use freya::prelude::*;
-use keymap::{HotkeyAction, use_hotkey, use_hotkey_area};
+use keymap::use_hotkey_area;
 use ui_behaviours::{Scroll, use_scroll};
 
 use crate::editing::{Editor, Point};
-use crate::hotkeys;
 use crate::layout::GoalColumn;
-use crate::model::{Block, BlockId, Mark};
+use crate::model::{Block, BlockId};
 use crate::plugin::{CaretSelection, Registry};
 
 use super::block::{BlockView, fill_blank_bottom};
@@ -69,9 +68,7 @@ impl Component for EditorView {
         let editor_height = use_state(|| 0_f32);
         let blocks_height = use_state(|| 0_f32);
         let area = use_hotkey_area();
-        use_mark_hotkey(editor, &hotkeys::MARK_BOLD, Mark::Bold);
-        use_mark_hotkey(editor, &hotkeys::MARK_CODE, Mark::Code);
-        use_mark_hotkey(editor, &hotkeys::MARK_ITALIC, Mark::Italic);
+        plugins.use_hotkeys(editor);
 
         let blocks = {
             let state = editor.read();
@@ -187,20 +184,6 @@ pub(super) struct EditorEnvironment {
     pub(super) scroll: Scroll,
 }
 
-/// Registers a hotkey that toggles `mark` over the editor selection.
-fn use_mark_hotkey(editor: State<Editor>, action: &'static HotkeyAction, mark: Mark) {
-    use_hotkey(
-        action,
-        move || {
-            let mut state = editor;
-            let mut guard = state.write();
-            let mut tx = guard.transaction();
-            tx.toggle_mark_at_selection(mark);
-        },
-        true,
-    );
-}
-
 /// One block's measured pieces, kept with its id in [`BlockLayouts`].
 #[derive(Clone, Default)]
 struct BlockMeasurement {
@@ -300,11 +283,14 @@ mod tests {
 
     use super::*;
     use crate::editing::Editor;
-    use crate::model::{BlockData, BlockRule, BlockType, ChildrenRule, Document, GraphemeOffset};
+    use crate::model::{
+        BlockData, BlockRule, BlockType, ChildrenRule, Document, GraphemeOffset, MarkType,
+    };
     use crate::plugin::{BlockParts, BlockPlugin, Plugin, Registry};
     use freya::components::Theme;
     use freya::elements::paragraph::Paragraph;
     use freya_testing::prelude::*;
+    use keymap::{HotkeyAction, KeyChord, use_hotkey};
 
     const TEXT: BlockType = BlockType::new("test_text");
     const VOID: BlockType = BlockType::new("test_void");
@@ -312,12 +298,35 @@ mod tests {
     const STACK_CONTAINER: BlockType = BlockType::new("test_stack_container");
     const SINGLE_CONTAINER: BlockType = BlockType::new("test_single_container");
     const SINGLE_CHILD: BlockType = BlockType::new("test_single_child");
+    const BOLD: MarkType = MarkType::new("bold");
+    const TOGGLE_BOLD: HotkeyAction = HotkeyAction::new(
+        "test.mark_bold",
+        "Toggle bold",
+        &[KeyChord::character('b', Modifiers::CONTROL)],
+    );
 
     struct TextBlock;
 
     impl Plugin for TextBlock {
         fn block_at(&self) -> Option<&dyn BlockPlugin> {
             Some(self)
+        }
+    }
+
+    struct BoldHotkey;
+
+    impl Plugin for BoldHotkey {
+        fn use_hotkeys(&self, editor: State<Editor>) {
+            use_hotkey(
+                &TOGGLE_BOLD,
+                move || {
+                    let mut editor = editor;
+                    let mut state = editor.write();
+                    let mut tx = state.transaction();
+                    tx.toggle_mark_at_selection(BOLD);
+                },
+                true,
+            );
         }
     }
 
@@ -569,7 +578,7 @@ mod tests {
 
     #[test]
     fn editor_hotkeys_toggle_marks_for_the_focused_block() {
-        let registry = Registry::new(vec![Box::new(TextBlock)]);
+        let registry = Registry::new(vec![Box::new(TextBlock), Box::new(BoldHotkey)]);
         let (mut runner, state) =
             launch_with_state(vec![BlockData::from_text(TEXT, "text")], registry, (400., 300.));
         let area = paragraph_area(&runner, "text").expect("paragraph");
@@ -590,7 +599,7 @@ mod tests {
             runner.sync_and_update();
         }
 
-        assert!(state.peek().marks_at_selection().bold);
+        assert!(state.peek().marks_at_selection().has(BOLD));
     }
 
     #[test]

@@ -106,7 +106,7 @@ default paragraph, including from the side gutters.
 | `Ctrl` + `Left` / `Right` | moves to the start or the end of the previous or next word, across blocks |
 | `Shift` + arrows / `Home` / `End` | extends the selection, across blocks |
 | Mouse click and drag | places the caret, drags a selection across blocks |
-| `Ctrl+B` / `Ctrl+I` / `Ctrl+E` | toggle bold / italic / code over the selection through editor hotkey actions |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+E` / `Ctrl+Shift+S` | toggle bold / italic / code / strikethrough over the selection through keymap actions |
 | `Ctrl+A` | selects the whole document |
 | `@` in a block | opens the mention list; picking one replaces the query with an atom |
 

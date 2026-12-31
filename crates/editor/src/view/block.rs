@@ -473,6 +473,7 @@ impl Component for BlockView {
             block: &block,
             state: editor,
             theme: &theme,
+            plugins: &plugins,
             text,
             children,
             content_size,
@@ -562,7 +563,6 @@ fn fill(
     plugins: &Registry,
     preedit: Option<&(GraphemeOffset, String)>,
 ) -> Paragraph {
-    let code_color = theme.color(ColorRole::SurfacePrimary);
     let atom_background = theme.color(ColorRole::SurfaceSecondary);
     let atom_color = theme.color(ColorRole::TextPrimary);
     let mut taken = 0;
@@ -588,13 +588,14 @@ fn fill(
                             GraphemeOffset::new(offset.get() - taken),
                         );
                         paragraph = paragraph
-                            .span(run_span(before, inline.marks, code_color))
+                            .span(run_span(before, &inline.marks, theme, plugins))
                             .span(composing_span(composing))
-                            .span(run_span(after, inline.marks, code_color));
+                            .span(run_span(after, &inline.marks, theme, plugins));
                         pending = None;
                     }
                     _ => {
-                        paragraph = paragraph.span(run_span(&inline.text, inline.marks, code_color))
+                        paragraph =
+                            paragraph.span(run_span(&inline.text, &inline.marks, theme, plugins))
                     }
                 }
                 taken += len;

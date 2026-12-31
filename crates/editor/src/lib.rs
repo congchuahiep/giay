@@ -6,7 +6,6 @@
 //! tested without a GUI.
 
 mod editing;
-pub mod hotkeys;
 mod input;
 mod layout;
 mod model;
@@ -17,11 +16,11 @@ pub use editing::{Editor, Point, Transaction};
 pub use freya::prelude::{Key, Modifiers, NamedKey};
 pub use model::{
     AtomType, Block, BlockAttrs, BlockData, BlockId, BlockRule, BlockType, ChildrenRule, Document,
-    GraphemeOffset, Inline, InlineAtom, InlineText, Mark, Marks, Path, Schema, len_graphemes,
+    GraphemeOffset, Inline, InlineAtom, InlineText, MarkType, Marks, Path, Schema, len_graphemes,
     slice_graphemes,
 };
 pub use plugin::{
-    AtomPlugin, BODY_LINE_HEIGHT, BlockParts, BlockPlugin, CaretSelection, HtmlElement, Plugin,
-    Registry, document_json, document_json_pretty,
+    AtomPlugin, BODY_LINE_HEIGHT, BlockParts, BlockPlugin, CaretSelection, HtmlElement, MarkPlugin,
+    Plugin, Registry, document_json, document_json_pretty,
 };
 pub use view::{EditorView, PluginOverlays, block_selection_fill, focus_ring};

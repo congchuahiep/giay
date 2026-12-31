@@ -6,10 +6,10 @@ use freya::prelude::*;
 
 use crate::editing::Editor;
 use crate::input::{KeyPlugin, TextPlugin};
-use crate::model::{AtomType, Block, BlockType, InlineAtom, Schema};
+use crate::model::{AtomType, Block, BlockType, InlineAtom, MarkType, Marks, Schema};
 
 use super::caret_selection::CaretSelection;
-use super::core::{AtomPlugin, BlockPlugin, Plugin};
+use super::core::{AtomPlugin, BlockPlugin, MarkPlugin, Plugin};
 
 /// The plugins the editor knows, in registration order.
 #[derive(Clone)]
@@ -25,6 +25,49 @@ impl Registry {
     /// The element an atom is drawn as, or `None` when no plugin claims its kind.
     pub fn atom(&self, atom: &InlineAtom, theme: &Theme) -> Option<Element> {
         self.atom_plugin(atom.kind()).map(|plugin| plugin.render(atom, theme))
+    }
+
+    /// The mark kind whose HTML tags include `tag`.
+    pub fn mark_for_html_tag(&self, tag: &str) -> Option<MarkType> {
+        for plugin in self.0.iter() {
+            let Some(mark) = plugin.mark() else {
+                continue;
+            };
+            for kind in mark.kinds() {
+                if mark.html_tags(*kind).contains(&tag) {
+                    return Some(*kind);
+                }
+            }
+        }
+        None
+    }
+
+    /// The plugin that provides `kind`.
+    pub fn mark_plugin(&self, kind: MarkType) -> Option<&dyn MarkPlugin> {
+        for plugin in self.0.iter() {
+            let Some(mark) = plugin.mark() else {
+                continue;
+            };
+            if mark.kinds().contains(&kind) {
+                return Some(mark);
+            }
+        }
+        None
+    }
+
+    /// The mark kind named `name`.
+    pub fn mark_type(&self, name: &str) -> Option<MarkType> {
+        for plugin in self.0.iter() {
+            let Some(mark) = plugin.mark() else {
+                continue;
+            };
+            for kind in mark.kinds() {
+                if kind.name() == name {
+                    return Some(*kind);
+                }
+            }
+        }
+        None
     }
 
     /// The elements the plugins draw over the block list.
@@ -60,10 +103,39 @@ impl Registry {
         schema
     }
 
-    /// The spans the plugin of `block` draws it with, or `None` for the default
-    /// spans built from the runs.
+    /// The spans the plugin of `block` draws it with, or `None` for the
+    /// default spans built from the runs.
     pub fn spans(&self, block: &Block, theme: &Theme) -> Option<Vec<Span<'static>>> {
         self.block_plugin(block.kind())?.spans(block, theme)
+    }
+
+    /// Apply every mark present in `marks` to `span`.
+    pub fn style_span(
+        &self,
+        mut span: Span<'static>,
+        marks: &Marks,
+        theme: &Theme,
+    ) -> Span<'static> {
+        for plugin in self.0.iter() {
+            let Some(mark) = plugin.mark() else {
+                continue;
+            };
+            for kind in mark.kinds() {
+                if marks.has(*kind) {
+                    span = mark.style(*kind, span, theme);
+                }
+            }
+        }
+        span
+    }
+
+    /// Register every plugin's keymap actions in the nearest hotkey area.
+    ///
+    /// Call while a view renders inside a `keymap::HotkeyArea`.
+    pub fn use_hotkeys(&self, editor: State<Editor>) {
+        for plugin in self.0.iter() {
+            plugin.use_hotkeys(editor);
+        }
     }
 }
 
@@ -124,7 +196,7 @@ impl PartialEq for Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::BlockRule;
+    use crate::model::{BlockRule, MarkType, Marks};
 
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
@@ -197,6 +269,47 @@ mod tests {
 
         assert!(registry.atom_plugin(AtomType::new("mention")).is_some());
         assert!(registry.atom_plugin(AtomType::new("equation")).is_none());
+    }
+
+    const HIGHLIGHT: MarkType = MarkType::new("highlight");
+
+    struct DrawsHighlight;
+
+    impl Plugin for DrawsHighlight {
+        fn mark(&self) -> Option<&dyn MarkPlugin> {
+            Some(self)
+        }
+    }
+
+    impl MarkPlugin for DrawsHighlight {
+        fn kinds(&self) -> &'static [MarkType] {
+            &[HIGHLIGHT]
+        }
+
+        fn style(&self, _kind: MarkType, span: Span<'static>, _theme: &Theme) -> Span<'static> {
+            span
+        }
+
+        fn html_tags(&self, _kind: MarkType) -> &'static [&'static str] {
+            &["mark"]
+        }
+    }
+
+    #[test]
+    fn a_mark_lookup_follows_the_plugins_kinds_and_html_tags() {
+        let registry = Registry::new(vec![Box::new(Continues), Box::new(DrawsHighlight)]);
+
+        assert!(registry.mark_plugin(HIGHLIGHT).is_some());
+        assert_eq!(registry.mark_type("highlight"), Some(HIGHLIGHT));
+        assert_eq!(registry.mark_for_html_tag("mark"), Some(HIGHLIGHT));
+        assert_eq!(registry.mark_type("missing"), None);
+        let marks = Marks::default().with(HIGHLIGHT, true);
+        let span = registry.style_span(
+            Span::new("text".to_string()),
+            &marks,
+            &Theme::new("test", Default::default()),
+        );
+        assert_eq!(span.text.as_ref(), "text");
     }
 
     #[test]

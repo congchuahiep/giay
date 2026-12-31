@@ -218,6 +218,7 @@ dependencies = [
  "editor_devtool",
  "freya",
  "keymap",
+ "mark",
  "mention",
  "theme",
  "toolbar",
@@ -2714,6 +2715,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mark"
+version = "0.1.0"
+dependencies = [
+ "editor",
+ "freya",
+ "keymap",
+]
+
+[[package]]
 name = "maybe-rayon"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4869,6 +4879,7 @@ dependencies = [
  "block-toc",
  "editor",
  "freya",
+ "mark",
  "ui",
 ]
 

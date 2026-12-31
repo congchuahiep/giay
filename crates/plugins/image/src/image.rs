@@ -374,7 +374,8 @@ mod tests {
 
     use editor::{
         Block, BlockAttrs, BlockData, BlockId, BlockPlugin, BlockType, ChildrenRule, Document,
-        Editor, EditorView, GraphemeOffset, Key, Mark, Marks, Modifiers, NamedKey, Point, Registry,
+        Editor, EditorView, GraphemeOffset, Key, MarkPlugin, MarkType, Marks, Modifiers, NamedKey,
+        Plugin, Point, Registry,
     };
     use freya::components::Theme;
     use freya::elements::image::Image as FreyaImage;
@@ -386,6 +387,9 @@ mod tests {
 
     /// The kind the editor falls back to.
     const TEXT: BlockType = BlockType::new("text");
+
+    const BOLD: MarkType = MarkType::new("bold");
+    const ITALIC: MarkType = MarkType::new("italic");
 
     /// One red pixel as an encoded PNG.
     const PIXEL_PNG: &[u8] = &[
@@ -412,8 +416,30 @@ mod tests {
         0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
     ];
 
+    struct TestMarks;
+
+    impl Plugin for TestMarks {
+        fn mark(&self) -> Option<&dyn MarkPlugin> {
+            Some(self)
+        }
+    }
+
+    impl MarkPlugin for TestMarks {
+        fn kinds(&self) -> &'static [MarkType] {
+            &[BOLD]
+        }
+
+        fn style(&self, _kind: MarkType, span: Span<'static>, _theme: &Theme) -> Span<'static> {
+            span
+        }
+
+        fn html_tags(&self, kind: MarkType) -> &'static [&'static str] {
+            if kind == BOLD { &["strong", "b"] } else { &[] }
+        }
+    }
+
     fn registry() -> Registry {
-        Registry::new(vec![Box::new(Image::new()), Box::new(ImageCaption)])
+        Registry::new(vec![Box::new(Image::new()), Box::new(ImageCaption), Box::new(TestMarks)])
     }
 
     fn at(index: usize) -> GraphemeOffset {
@@ -607,7 +633,7 @@ mod tests {
     fn backspace_at_the_start_of_a_caption_promotes_it_and_removes_the_image() {
         let (mut editor, image, caption) =
             image_editor(Some("https://example.com/a.png"), Some("hello"));
-        editor.transaction().toggle_mark(caption, at(0)..at(2), Mark::Bold);
+        editor.transaction().toggle_mark(caption, at(0)..at(2), BOLD);
         editor.place_caret(point(caption, 0), false);
 
         assert!(key(
@@ -622,7 +648,7 @@ mod tests {
         let promoted = editor.document().block(caption).unwrap();
         assert_eq!(promoted.kind(), TEXT);
         assert_eq!(promoted.text_plain(), "hello");
-        assert_eq!(promoted.common_marks(at(0)..at(2)), Marks::default().with(Mark::Bold, true));
+        assert_eq!(promoted.common_marks(at(0)..at(2)), Marks::default().with(BOLD, true));
         assert_eq!(editor.caret(), point(caption, 0));
     }
 
@@ -665,7 +691,7 @@ mod tests {
     fn delete_at_the_end_of_a_caption_pulls_the_next_block_into_it() {
         let (mut editor, image, caption) = image_editor(None, Some("hi"));
         let after = editor.document().blocks()[2].id();
-        editor.transaction().toggle_mark(after, at(0)..at(5), Mark::Italic);
+        editor.transaction().toggle_mark(after, at(0)..at(5), ITALIC);
         editor.place_caret(point(caption, 2), false);
 
         assert!(!key(&mut editor, &ImageCaption, Key::Named(NamedKey::Delete), Modifiers::empty()));
@@ -674,14 +700,14 @@ mod tests {
         assert_eq!(editor.document().parent_of(caption), Some(image));
         let block = editor.document().block(caption).unwrap();
         assert_eq!(block.text_plain(), "hiafter");
-        assert_eq!(block.common_marks(at(2)..at(7)), Marks::default().with(Mark::Italic, true));
+        assert_eq!(block.common_marks(at(2)..at(7)), Marks::default().with(ITALIC, true));
         assert_eq!(editor.document().blocks().len(), 2);
     }
 
     #[test]
     fn enter_in_a_caption_creates_a_paragraph_after_the_image() {
         let (mut editor, image, caption) = image_editor(None, Some("hello"));
-        editor.transaction().toggle_mark(caption, at(0)..at(5), Mark::Bold);
+        editor.transaction().toggle_mark(caption, at(0)..at(5), BOLD);
         editor.place_caret(point(caption, 2), false);
 
         assert!(key(&mut editor, &ImageCaption, Key::Named(NamedKey::Enter), Modifiers::empty()));
@@ -692,7 +718,7 @@ mod tests {
         let created = top[2].id();
         assert_eq!(top[2].kind(), TEXT);
         assert_eq!(top[2].text_plain(), "llo");
-        assert_eq!(top[2].common_marks(at(0)..at(3)), Marks::default().with(Mark::Bold, true));
+        assert_eq!(top[2].common_marks(at(0)..at(3)), Marks::default().with(BOLD, true));
         assert_eq!(editor.caret(), point(created, 0));
     }
 
@@ -755,7 +781,7 @@ mod tests {
     fn the_caption_html_round_trips_with_its_marks() {
         let (mut editor, image, caption) =
             image_editor(Some("https://example.com/a.png"), Some("cap"));
-        editor.transaction().toggle_mark(caption, at(0)..at(3), Mark::Bold);
+        editor.transaction().toggle_mark(caption, at(0)..at(3), BOLD);
         editor.place_caret(point(image, 0), false);
         editor.place_caret(point(caption, 3), true);
 
@@ -783,7 +809,7 @@ mod tests {
         assert_eq!(pasted.children()[0].text_plain(), "cap");
         assert_eq!(
             pasted.children()[0].common_marks(at(0)..at(3)),
-            Marks::default().with(Mark::Bold, true)
+            Marks::default().with(BOLD, true)
         );
     }
 

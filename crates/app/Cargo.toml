@@ -18,6 +18,7 @@ editor = { path = "../editor" }
 editor_devtool = { path = "../editor_devtool" }
 freya.workspace = true
 keymap = { path = "../keymap" }
+mark = { path = "../plugins/mark" }
 mention = { path = "../plugins/mention" }
 theme = { path = "../theme" }
 toolbar = { path = "../toolbar" }

@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::editing::{Editor, Transaction};
 use crate::model::{
     AttrValue, Block, BlockAttrs, BlockData, BlockId, BlockType, Inline, InlineAtom, InlineText,
-    Mark, Marks, Schema,
+    MarkType, Marks, Schema,
 };
 
 use super::{HtmlElement, Registry};
@@ -84,7 +84,7 @@ impl Registry {
 
     /// The HTML of `block`, with the blocks inside it written inside its element.
     fn block_html(&self, block: &Block) -> String {
-        let mut inner = inlines_to_html(block.inlines());
+        let mut inner = inlines_to_html(block.inlines(), self);
         for child in block.children() {
             inner.push_str(&self.block_html(child));
         }
@@ -105,7 +105,7 @@ impl Registry {
             }
         }
 
-        let elements = parse_html(html);
+        let elements = parse_html(html, self);
         if elements.is_empty() {
             return None;
         }
@@ -200,12 +200,12 @@ fn block_of(kind: BlockType, text: &str) -> BlockData {
 }
 
 /// The HTML of one block's runs, with a tag per mark.
-fn inlines_to_html(inlines: &[Inline]) -> String {
+fn inlines_to_html(inlines: &[Inline], registry: &Registry) -> String {
     let mut html = String::new();
     for inline in inlines {
         match inline {
             Inline::Text(inline) => {
-                html.push_str(&wrap_marks(&escape_text(&inline.text), inline.marks));
+                html.push_str(&wrap_marks(&escape_text(&inline.text), &inline.marks, registry));
             }
             Inline::Atom(atom) => html.push_str(&escape_text(atom.text())),
         }
@@ -213,20 +213,17 @@ fn inlines_to_html(inlines: &[Inline]) -> String {
     html
 }
 
-/// `text` wrapped in one tag per mark.
-fn wrap_marks(text: &str, marks: Marks) -> String {
+/// `text` wrapped in one tag per mark the registry knows.
+fn wrap_marks(text: &str, marks: &Marks, registry: &Registry) -> String {
     let mut text = text.to_string();
-    if marks.code {
-        text = format!("<code>{text}</code>");
-    }
-    if marks.italic {
-        text = format!("<em>{text}</em>");
-    }
-    if marks.bold {
-        text = format!("<strong>{text}</strong>");
-    }
-    if marks.strikethrough {
-        text = format!("<s>{text}</s>");
+    for mark in marks.iter() {
+        let Some(plugin) = registry.mark_plugin(mark) else {
+            continue;
+        };
+        let Some(tag) = plugin.html_tags(mark).first().copied() else {
+            continue;
+        };
+        text = format!("<{tag}>{text}</{tag}>");
     }
     text
 }
@@ -344,7 +341,7 @@ fn inline_to_json(inline: &Inline) -> Value {
         Inline::Text(inline) => json!({
             "type": "text",
             "text": inline.text,
-            "marks": marks_to_json(inline.marks),
+            "marks": marks_to_json(&inline.marks),
         }),
         Inline::Atom(atom) => json!({
             "type": "atom",
@@ -360,7 +357,7 @@ fn inline_from_json(value: &Value, registry: &Registry) -> Option<Inline> {
     match value.get("type")?.as_str()? {
         "text" => {
             let text = value.get("text")?.as_str()?;
-            let marks = marks_from_json(value.get("marks")?)?;
+            let marks = marks_from_json(value.get("marks")?, registry)?;
 
             Some(Inline::Text(InlineText::new(text, marks)))
         }
@@ -376,34 +373,20 @@ fn inline_from_json(value: &Value, registry: &Registry) -> Option<Inline> {
 }
 
 /// The marks of one run as an array of `{ "type": name }` objects.
-fn marks_to_json(marks: Marks) -> Value {
-    let mut list = Vec::new();
-    for (mark, name) in [
-        (Mark::Bold, "bold"),
-        (Mark::Italic, "italic"),
-        (Mark::Code, "code"),
-        (Mark::Strikethrough, "strikethrough"),
-    ] {
-        if marks.has(mark) {
-            list.push(json!({ "type": name }));
-        }
-    }
-
-    Value::Array(list)
+fn marks_to_json(marks: &Marks) -> Value {
+    Value::Array(marks.iter().map(|mark| json!({ "type": mark.name() })).collect())
 }
 
 /// The marks of one run from an array of `{ "type": name }` objects.
-fn marks_from_json(value: &Value) -> Option<Marks> {
+///
+/// A mark kind with no registered plugin is ignored.
+fn marks_from_json(value: &Value, registry: &Registry) -> Option<Marks> {
     let mut marks = Marks::default();
     for entry in value.as_array()? {
-        let mark = match entry.get("type")?.as_str()? {
-            "bold" => Mark::Bold,
-            "italic" => Mark::Italic,
-            "code" => Mark::Code,
-            "strikethrough" => Mark::Strikethrough,
-            _ => return None,
-        };
-        marks = marks.with(mark, true);
+        let name = entry.get("type")?.as_str()?;
+        if let Some(mark) = registry.mark_type(name) {
+            marks = marks.with(mark, true);
+        }
     }
 
     Some(marks)
@@ -460,13 +443,14 @@ fn html_to_plain(html: &str) -> String {
 }
 
 /// The block-level elements `html` holds, in order.
-fn parse_html(html: &str) -> Vec<HtmlElement> {
+fn parse_html<'a>(html: &'a str, registry: &'a Registry) -> Vec<HtmlElement> {
     let mut parser = Parser {
         rest: html,
         roots: Vec::new(),
         open: Vec::new(),
         marks: Vec::new(),
         lists: Vec::new(),
+        registry,
     };
     parser.run();
     parser.finish();
@@ -478,8 +462,9 @@ struct Parser<'a> {
     rest: &'a str,
     roots: Vec<HtmlElement>,
     open: Vec<HtmlElement>,
-    marks: Vec<Mark>,
+    marks: Vec<MarkType>,
     lists: Vec<bool>,
+    registry: &'a Registry,
 }
 
 impl Parser<'_> {
@@ -500,11 +485,11 @@ impl Parser<'_> {
             "ul" | "ol" => {
                 self.lists.pop();
             }
-            "strong" | "b" => self.remove_mark(Mark::Bold),
-            "em" | "i" => self.remove_mark(Mark::Italic),
-            "code" => self.remove_mark(Mark::Code),
-            "s" | "del" => self.remove_mark(Mark::Strikethrough),
-            _ => {}
+            _ => {
+                if let Some(mark) = self.registry.mark_for_html_tag(name) {
+                    self.remove_mark(mark);
+                }
+            }
         }
     }
 
@@ -574,11 +559,11 @@ impl Parser<'_> {
                     current.inlines.push(Inline::Text(InlineText::new("\n", Marks::default())));
                 }
             }
-            "strong" | "b" => self.marks.push(Mark::Bold),
-            "em" | "i" => self.marks.push(Mark::Italic),
-            "code" => self.marks.push(Mark::Code),
-            "s" | "del" => self.marks.push(Mark::Strikethrough),
-            _ => {}
+            _ => {
+                if let Some(mark) = self.registry.mark_for_html_tag(name) {
+                    self.marks.push(mark);
+                }
+            }
         }
     }
 
@@ -640,7 +625,7 @@ impl Parser<'_> {
         current.inlines.push(Inline::Text(InlineText::new(text, marks)));
     }
 
-    fn remove_mark(&mut self, mark: Mark) {
+    fn remove_mark(&mut self, mark: MarkType) {
         if let Some(index) = self.marks.iter().rposition(|open| *open == mark) {
             self.marks.remove(index);
         }
@@ -737,13 +722,25 @@ mod tests {
     use super::*;
     use crate::editing::Point;
     use crate::model::{
-        AtomType, BlockId, BlockRule, ChildrenRule, Document, GraphemeOffset, InlineAtom,
+        AtomType, BlockId, BlockRule, ChildrenRule, Document, GraphemeOffset, InlineAtom, MarkType,
     };
-    use crate::plugin::{AtomPlugin, BlockPlugin, Plugin};
+    use crate::plugin::{AtomPlugin, BlockPlugin, MarkPlugin, Plugin};
     use freya::prelude::*;
 
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
+
+    /// A mark for the clipboard tests.
+    const BOLD: MarkType = MarkType::new("bold");
+
+    /// A mark for the clipboard tests.
+    const ITALIC: MarkType = MarkType::new("italic");
+
+    /// A mark for the clipboard tests.
+    const CODE: MarkType = MarkType::new("code");
+
+    /// A mark for the clipboard tests.
+    const STRIKETHROUGH: MarkType = MarkType::new("strikethrough");
 
     /// A kind that holds other blocks.
     const QUOTE: BlockType = BlockType::new("quote");
@@ -805,12 +802,49 @@ mod tests {
         }
     }
 
+    /// A plugin that declares the four test marks.
+    struct TestMarks;
+
+    impl Plugin for TestMarks {
+        fn mark(&self) -> Option<&dyn MarkPlugin> {
+            Some(self)
+        }
+    }
+
+    impl MarkPlugin for TestMarks {
+        fn kinds(&self) -> &'static [MarkType] {
+            &[BOLD, ITALIC, CODE, STRIKETHROUGH]
+        }
+
+        fn style(&self, _kind: MarkType, span: Span<'static>, _theme: &Theme) -> Span<'static> {
+            span
+        }
+
+        fn html_tags(&self, kind: MarkType) -> &'static [&'static str] {
+            if kind == BOLD {
+                &["strong", "b"]
+            } else if kind == ITALIC {
+                &["em", "i"]
+            } else if kind == CODE {
+                &["code"]
+            } else if kind == STRIKETHROUGH {
+                &["s", "del"]
+            } else {
+                &[]
+            }
+        }
+    }
+
     fn registry() -> Registry {
-        Registry::new(vec![Box::new(Text), Box::new(Quote)])
+        Registry::new(vec![Box::new(Text), Box::new(Quote), Box::new(TestMarks)])
     }
 
     fn atom_registry() -> Registry {
-        Registry::new(vec![Box::new(Text), Box::new(Quote), Box::new(Mention)])
+        Registry::new(vec![Box::new(Text), Box::new(Quote), Box::new(Mention), Box::new(TestMarks)])
+    }
+
+    fn parse(html: &str) -> Vec<HtmlElement> {
+        super::parse_html(html, &registry())
     }
 
     fn make_editor(blocks: &[(BlockType, BlockAttrs, &str)]) -> Editor {
@@ -830,11 +864,7 @@ mod tests {
     fn document_json_matches_the_clipboard_envelope() {
         let mut editor = make_editor(&[(TEXT, BlockAttrs::from_number("level", 2), "Body")]);
         let id = editor.document().blocks()[0].id();
-        editor.transaction().toggle_mark(
-            id,
-            GraphemeOffset::ZERO..GraphemeOffset::new(4),
-            Mark::Bold,
-        );
+        editor.transaction().toggle_mark(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), BOLD);
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
@@ -854,11 +884,7 @@ mod tests {
     fn document_json_pretty_matches_the_compact_envelope() {
         let mut editor = make_editor(&[(TEXT, BlockAttrs::from_number("level", 2), "Body")]);
         let id = editor.document().blocks()[0].id();
-        editor.transaction().toggle_mark(
-            id,
-            GraphemeOffset::ZERO..GraphemeOffset::new(4),
-            Mark::Bold,
-        );
+        editor.transaction().toggle_mark(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), BOLD);
 
         let pretty = document_json_pretty(&editor);
         let pretty_value: Value = serde_json::from_str(&pretty).unwrap();
@@ -953,11 +979,7 @@ mod tests {
     fn a_json_envelope_round_trips_attrs_and_marks() {
         let mut editor = make_editor(&[(TEXT, BlockAttrs::from_number("level", 2), "Body")]);
         let id = editor.document().blocks()[0].id();
-        editor.transaction().toggle_mark(
-            id,
-            GraphemeOffset::ZERO..GraphemeOffset::new(4),
-            Mark::Bold,
-        );
+        editor.transaction().toggle_mark(id, GraphemeOffset::ZERO..GraphemeOffset::new(4), BOLD);
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::ZERO }, false);
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
@@ -975,7 +997,7 @@ mod tests {
         assert!(
             pasted.document().blocks()[0]
                 .common_marks(GraphemeOffset::ZERO..GraphemeOffset::new(4))
-                .bold
+                .has(BOLD)
         );
     }
 
@@ -1005,7 +1027,7 @@ mod tests {
 
     #[test]
     fn a_divider_element_has_no_inlines() {
-        let elements = parse_html("<p>a</p><hr><p>b</p>");
+        let elements = parse("<p>a</p><hr><p>b</p>");
 
         assert_eq!(elements.len(), 3);
         assert_eq!(elements[1].tag, "hr");
@@ -1014,7 +1036,7 @@ mod tests {
 
     #[test]
     fn a_nav_with_data_plugin_toc_is_parsed_without_content() {
-        let elements = parse_html("<nav data-plugin-toc=\"\"></nav>");
+        let elements = parse("<nav data-plugin-toc=\"\"></nav>");
 
         assert_eq!(elements.len(), 1);
         assert_eq!(elements[0].tag, "nav");
@@ -1023,7 +1045,7 @@ mod tests {
 
     #[test]
     fn a_blockquote_element_carries_its_runs() {
-        let elements = parse_html("<blockquote>a &amp; b</blockquote><p>c</p>");
+        let elements = parse("<blockquote>a &amp; b</blockquote><p>c</p>");
 
         assert_eq!(elements.len(), 2);
         assert_eq!(elements[0].tag, "blockquote");
@@ -1037,7 +1059,7 @@ mod tests {
 
     #[test]
     fn a_heading_element_carries_its_level() {
-        let elements = parse_html("<h2>Title</h2><p>Body</p>");
+        let elements = parse("<h2>Title</h2><p>Body</p>");
 
         assert_eq!(elements.len(), 2);
         assert_eq!(elements[0].tag, "h2");
@@ -1046,7 +1068,7 @@ mod tests {
 
     #[test]
     fn a_list_item_reads_the_list_it_is_in() {
-        let elements = parse_html("<ol><li>one</li><li>two</li></ol>");
+        let elements = parse("<ol><li>one</li><li>two</li></ol>");
 
         assert_eq!(elements.len(), 2);
         assert_eq!(elements[0].attrs.get("ordered"), Some(&"true".to_string()));
@@ -1054,19 +1076,19 @@ mod tests {
 
     #[test]
     fn an_inline_tag_marks_the_runs_it_wraps() {
-        let elements = parse_html("<p>a<strong>b</strong>c</p>");
+        let elements = parse("<p>a<strong>b</strong>c</p>");
         let inlines = &elements[0].inlines;
 
         assert_eq!(inlines.len(), 3);
         let Inline::Text(first) = &inlines[0] else { panic!() };
         let Inline::Text(second) = &inlines[1] else { panic!() };
-        assert!(!first.marks.bold);
-        assert!(second.marks.bold);
+        assert!(!first.marks.has(BOLD));
+        assert!(second.marks.has(BOLD));
     }
 
     #[test]
     fn an_aside_element_carries_its_own_text_and_children() {
-        let elements = parse_html("<aside data-icon=\"x\">own<p>child</p></aside>");
+        let elements = parse("<aside data-icon=\"x\">own<p>child</p></aside>");
 
         assert_eq!(elements.len(), 1);
         assert_eq!(elements[0].tag, "aside");
@@ -1116,7 +1138,7 @@ mod tests {
 
     #[test]
     fn a_div_still_yields_sibling_blocks() {
-        let elements = parse_html("<div><p>a</p></div><p>b</p>");
+        let elements = parse("<div><p>a</p></div><p>b</p>");
 
         assert_eq!(elements.len(), 2);
         assert_eq!(elements[0].tag, "p");
@@ -1126,7 +1148,7 @@ mod tests {
 
     #[test]
     fn a_figure_reads_the_img_attrs_and_keeps_only_its_figcaption_child() {
-        let elements = parse_html(
+        let elements = parse(
             "<figure data-plugin-image=\"\"><img src=\"https://example.com/a.png\"><figcaption>cap</figcaption></figure>",
         );
 
@@ -1143,7 +1165,7 @@ mod tests {
 
     #[test]
     fn a_standalone_img_element_carries_its_src() {
-        let elements = parse_html("<p>a</p><img src=\"https://example.com/b.png\"><p>c</p>");
+        let elements = parse("<p>a</p><img src=\"https://example.com/b.png\"><p>c</p>");
 
         assert_eq!(elements.len(), 3);
         assert_eq!(elements[1].tag, "img");

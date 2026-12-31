@@ -276,7 +276,7 @@ impl Editor {
                 let range = self.local_range(id, start, end)?;
                 Some(block.common_marks(range))
             })
-            .reduce(Marks::intersect)
+            .reduce(|left, right| left.intersect(&right))
             .unwrap_or_default()
     }
 
@@ -444,11 +444,20 @@ mod tests {
     use super::*;
     use crate::model::{
         ATOM_PLACEHOLDER, AtomType, Block, BlockAttrs, BlockData, BlockRule, BlockType,
-        ChildrenRule, Document, Inline, InlineAtom, InlineText, Mark, Marks, Schema,
+        ChildrenRule, Document, Inline, InlineAtom, InlineText, MarkType, Marks, Schema,
     };
 
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
+
+    /// A mark the tests toggle.
+    const BOLD: MarkType = MarkType::new("bold");
+
+    /// A mark the tests toggle.
+    const CODE: MarkType = MarkType::new("code");
+
+    /// A mark the tests toggle.
+    const ITALIC: MarkType = MarkType::new("italic");
 
     /// A schema with no rules, so Enter always starts the default kind.
     fn schema() -> Schema {
@@ -496,7 +505,7 @@ mod tests {
     }
 
     fn bold() -> Marks {
-        Marks::default().with(Mark::Bold, true)
+        Marks::default().with(BOLD, true)
     }
 
     fn atom(text: &str) -> InlineAtom {
@@ -688,11 +697,7 @@ mod tests {
         let changed = editor.document_revision();
         assert_ne!(changed, initial);
 
-        editor.transaction().toggle_mark(
-            block,
-            GraphemeOffset::ZERO..GraphemeOffset::new(1),
-            Mark::Bold,
-        );
+        editor.transaction().toggle_mark(block, GraphemeOffset::ZERO..GraphemeOffset::new(1), BOLD);
         let changed_by_mark = editor.document_revision();
         assert_ne!(changed_by_mark, changed);
 
@@ -773,14 +778,14 @@ mod tests {
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(2) }, false);
         editor.place_caret(Point { block_id: id, index: GraphemeOffset::new(4) }, true);
 
-        editor.transaction().toggle_mark_at_selection(Mark::Bold);
+        editor.transaction().toggle_mark_at_selection(BOLD);
 
         let block = editor.document().block(id).unwrap();
         let texts: Vec<&str> = block.inlines().iter().map(Inline::text).collect();
         assert_eq!(texts, ["ab", "cd", "ef"]);
         assert_eq!(
             block.inlines()[1],
-            Inline::Text(InlineText::new("cd", Marks::default().with(Mark::Bold, true)))
+            Inline::Text(InlineText::new("cd", Marks::default().with(BOLD, true)))
         );
     }
 
@@ -846,7 +851,7 @@ mod tests {
     fn typing_inherits_the_marks_before_the_caret() {
         let mut editor = editor(&[(TEXT, "abc")]);
         let id = ids(&editor)[0];
-        editor.transaction().toggle_mark(id, at(0)..at(3), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(3), BOLD);
 
         editor.transaction().insert_text(id, at(2), "X");
 
@@ -858,7 +863,7 @@ mod tests {
     fn typing_right_after_a_bold_run_stays_bold() {
         let mut editor = editor(&[(TEXT, "bold plain")]);
         let id = ids(&editor)[0];
-        editor.transaction().toggle_mark(id, at(0)..at(4), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(4), BOLD);
 
         editor.transaction().insert_text(id, at(4), "!");
 
@@ -875,7 +880,7 @@ mod tests {
     fn deleting_across_a_run_boundary_keeps_the_remaining_marks() {
         let mut editor = editor(&[(TEXT, "boldplain")]);
         let id = ids(&editor)[0];
-        editor.transaction().toggle_mark(id, at(0)..at(4), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(4), BOLD);
 
         editor.transaction().remove_range(id, at(3)..at(4));
 
@@ -894,10 +899,10 @@ mod tests {
         let id = ids(&editor)[0];
         let original = editor.document().block(id).unwrap().clone();
 
-        editor.transaction().toggle_mark(id, at(6)..at(11), Mark::Italic);
+        editor.transaction().toggle_mark(id, at(6)..at(11), ITALIC);
         assert_ne!(editor.document().block(id).unwrap(), &original);
 
-        editor.transaction().toggle_mark(id, at(6)..at(11), Mark::Italic);
+        editor.transaction().toggle_mark(id, at(6)..at(11), ITALIC);
         assert_eq!(editor.document().block(id).unwrap(), &original);
     }
 
@@ -905,9 +910,9 @@ mod tests {
     fn toggling_over_a_partly_formatted_range_turns_the_mark_on_everywhere() {
         let mut editor = editor(&[(TEXT, "abcdef")]);
         let id = ids(&editor)[0];
-        editor.transaction().toggle_mark(id, at(0)..at(2), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(2), BOLD);
 
-        editor.transaction().toggle_mark(id, at(1)..at(4), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(1)..at(4), BOLD);
 
         assert_eq!(
             inlines_of(&editor, id),
@@ -922,7 +927,7 @@ mod tests {
     fn common_marks_only_reports_marks_shared_by_the_whole_range() {
         let mut editor = editor(&[(TEXT, "abcdef")]);
         let id = ids(&editor)[0];
-        editor.transaction().toggle_mark(id, at(0)..at(3), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(3), BOLD);
 
         let block = editor.document().block(id).unwrap();
         assert_eq!(block.common_marks(at(0)..at(3)), bold());
@@ -936,8 +941,8 @@ mod tests {
         let mut editor = editor(&[(TEXT, "abcdef")]);
         let id = ids(&editor)[0];
 
-        editor.transaction().toggle_mark(id, at(0)..at(3), Mark::Bold);
-        editor.transaction().toggle_mark(id, at(3)..at(6), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(3), BOLD);
+        editor.transaction().toggle_mark(id, at(3)..at(6), BOLD);
 
         assert_eq!(inlines_of(&editor, id), [Inline::Text(InlineText::new("abcdef", bold()))]);
     }
@@ -946,7 +951,7 @@ mod tests {
     fn replacing_the_whole_text_starts_unformatted() {
         let mut editor = editor(&[(TEXT, "hello")]);
         let id = ids(&editor)[0];
-        editor.transaction().toggle_mark(id, at(0)..at(5), Mark::Code);
+        editor.transaction().toggle_mark(id, at(0)..at(5), CODE);
 
         editor.transaction().remove_range(id, at(0)..at(5));
         editor.transaction().insert_text(id, at(0), "brand new");
@@ -975,7 +980,7 @@ mod tests {
     fn inserting_text_keeps_the_marks_around_it() {
         let mut editor = editor(&[(TEXT, "hello")]);
         let id = ids(&editor)[0];
-        editor.transaction().toggle_mark(id, at(0)..at(5), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(5), BOLD);
 
         editor.transaction().insert_text(id, at(2), "XY");
 
@@ -1011,7 +1016,7 @@ mod tests {
         let mut editor = editor(&[(TEXT, "e\u{0302}x")]);
         let id = ids(&editor)[0];
 
-        editor.transaction().toggle_mark(id, at(0)..at(1), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(1), BOLD);
 
         assert_eq!(
             inlines_of(&editor, id),
@@ -1061,7 +1066,7 @@ mod tests {
     fn text_typed_after_an_atom_carries_no_marks() {
         let mut editor = editor(&[(TEXT, "ab")]);
         let id = ids(&editor)[0];
-        editor.transaction().toggle_mark(id, at(0)..at(2), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(2), BOLD);
         editor.transaction().insert_atom(id, at(1), atom("@an"));
 
         editor.transaction().insert_text(id, at(2), "x");
@@ -1113,7 +1118,7 @@ mod tests {
         let id = ids(&editor)[0];
         editor.transaction().insert_atom(id, at(1), atom("@an"));
 
-        editor.transaction().toggle_mark(id, at(0)..at(3), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(3), BOLD);
 
         let inlines = inlines_of(&editor, id);
         assert!(matches!(inlines[1], Inline::Atom(_)));
@@ -1125,7 +1130,7 @@ mod tests {
     fn common_marks_ignores_atoms() {
         let mut editor = editor(&[(TEXT, "a")]);
         let id = ids(&editor)[0];
-        editor.transaction().toggle_mark(id, at(0)..at(1), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(1), BOLD);
         editor.transaction().insert_atom(id, at(1), atom("@an"));
         editor.transaction().insert_text(id, at(2), "b");
 
@@ -1139,7 +1144,7 @@ mod tests {
     fn splitting_keeps_the_marks_on_both_sides() {
         let mut editor = editor(&[(TEXT, "hello world")]);
         let id = ids(&editor)[0];
-        editor.transaction().toggle_mark(id, at(0)..at(5), Mark::Bold);
+        editor.transaction().toggle_mark(id, at(0)..at(5), BOLD);
 
         let created =
             editor.transaction().split_block(id, at(5), TEXT, BlockAttrs::default()).unwrap();

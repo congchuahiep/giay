@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::model::{GraphemeOffset, Inline, InlineText, Mark, split_at_grapheme};
+use crate::model::{GraphemeOffset, Inline, InlineText, MarkType, split_at_grapheme};
 
 /// Merge the inline list into its canonical shape: no empty text run, and no
 /// two text runs next to each other carrying the same marks.
@@ -78,13 +78,13 @@ pub(super) fn split_off(inlines: &mut Vec<Inline>, index: GraphemeOffset) -> Vec
             let offset = GraphemeOffset::new(target - taken);
             let (marks, head, tail) = match &inlines[position] {
                 Inline::Text(inline) => {
-                    let marks = inline.marks;
+                    let marks = inline.marks.clone();
                     let (head, tail) = split_at_grapheme(&inline.text, offset);
                     (marks, head.to_string(), (!tail.is_empty()).then(|| tail.to_string()))
                 }
                 Inline::Atom(_) => break,
             };
-            inlines[position] = Inline::Text(InlineText::new(head, marks));
+            inlines[position] = Inline::Text(InlineText::new(head, marks.clone()));
             let mut rest = inlines.split_off(position + 1);
             if let Some(tail) = tail {
                 rest.insert(0, Inline::Text(InlineText::new(tail, marks)));
@@ -104,7 +104,7 @@ pub(super) fn split_off(inlines: &mut Vec<Inline>, index: GraphemeOffset) -> Vec
 pub(super) fn toggle_mark_range(
     inlines: &mut Vec<Inline>,
     range: Range<GraphemeOffset>,
-    mark: Mark,
+    mark: MarkType,
 ) {
     if range.start >= range.end {
         return;
@@ -128,7 +128,7 @@ pub(super) fn toggle_mark_range(
         let enabled = !all;
         for inline in &mut middle {
             if let Inline::Text(inline) = inline {
-                inline.marks = inline.marks.with(mark, enabled);
+                inline.marks = inline.marks.clone().with(mark, enabled);
             }
         }
     }
@@ -143,49 +143,52 @@ mod tests {
     use super::*;
     use crate::model::{AtomType, BlockAttrs, InlineAtom, Marks};
 
-    fn text(content: &str, marks: Marks) -> Inline {
-        Inline::Text(InlineText::new(content, marks))
+    fn text(content: &str, marks: &Marks) -> Inline {
+        Inline::Text(InlineText::new(content, marks.clone()))
     }
 
     fn atom() -> Inline {
         Inline::Atom(InlineAtom::new(AtomType::new("mention"), BlockAttrs::default(), "@bob"))
     }
 
+    const BOLD: MarkType = MarkType::new("bold");
+
     #[test]
     fn merges_neighbouring_text_with_the_same_marks() {
-        let bold = Marks::default().with(Mark::Bold, true);
-        let mut inlines = vec![text("ab", bold), text("cd", bold)];
+        let bold = Marks::default().with(BOLD, true);
+        let mut inlines = vec![text("ab", &bold), text("cd", &bold)];
 
         normalize(&mut inlines);
 
-        assert_eq!(inlines, [text("abcd", bold)]);
+        assert_eq!(inlines, [text("abcd", &bold)]);
     }
 
     #[test]
     fn drops_empty_text() {
         let none = Marks::default();
-        let mut inlines = vec![text("a", none), text("", none), text("b", none)];
+        let mut inlines = vec![text("a", &none), text("", &none), text("b", &none)];
 
         normalize(&mut inlines);
 
-        assert_eq!(inlines, [text("ab", none)]);
+        assert_eq!(inlines, [text("ab", &none)]);
     }
 
     #[test]
     fn keeps_an_atom_between_the_runs_on_its_two_sides() {
-        let bold = Marks::default().with(Mark::Bold, true);
-        let mut inlines = vec![text("a", bold), atom(), text("b", bold)];
+        let bold = Marks::default().with(BOLD, true);
+        let mut inlines = vec![text("a", &bold), atom(), text("b", &bold)];
 
         normalize(&mut inlines);
 
-        assert_eq!(inlines, [text("a", bold), atom(), text("b", bold)]);
+        assert_eq!(inlines, [text("a", &bold), atom(), text("b", &bold)]);
     }
 
     #[test]
     fn normalizing_twice_changes_nothing() {
-        let bold = Marks::default().with(Mark::Bold, true);
+        let bold = Marks::default().with(BOLD, true);
         let none = Marks::default();
-        let mut inlines = vec![text("a", none), text("", none), text("b", none), text("c", bold)];
+        let mut inlines =
+            vec![text("a", &none), text("", &none), text("b", &none), text("c", &bold)];
 
         normalize(&mut inlines);
         let once = inlines.clone();

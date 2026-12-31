@@ -3,7 +3,7 @@
 use block_heading::{KIND as HEADING, LEVEL};
 use editor::{
     Block, BlockData, BlockId, BlockParts, BlockPlugin, BlockRule, BlockType, Document, Editor,
-    GraphemeOffset, HtmlElement, Inline, Marks, Plugin, Point, block_selection_fill, focus_ring,
+    GraphemeOffset, HtmlElement, Inline, Plugin, Point, Registry, block_selection_fill, focus_ring,
 };
 use freya::prelude::*;
 
@@ -47,6 +47,7 @@ impl BlockPlugin for Toc {
             state,
             text,
             theme,
+            plugins,
             content_size,
             is_block_selected,
             is_caret_focused,
@@ -58,7 +59,7 @@ impl BlockPlugin for Toc {
                 .width(Size::fill())
                 .vertical()
                 .child(text.height(Size::px(0.)).color(Color::TRANSPARENT))
-                .child(TocView::new(state))
+                .child(TocView::new(state, plugins.clone()))
                 .maybe_child(
                     is_block_selected.then(|| block_selection_fill(theme, content_size)).flatten(),
                 )
@@ -93,11 +94,12 @@ impl HeadingEntry {
 #[derive(PartialEq)]
 struct TocView {
     editor: State<Editor>,
+    plugins: Registry,
 }
 
 impl TocView {
-    fn new(editor: State<Editor>) -> Self {
-        Self { editor }
+    fn new(editor: State<Editor>, plugins: Registry) -> Self {
+        Self { editor, plugins }
     }
 }
 
@@ -110,7 +112,6 @@ impl Component for TocView {
             headings(state.document())
         };
         let text_color = theme.color(ColorRole::TextPrimary);
-        let code_color = theme.color(ColorRole::SurfacePrimary);
         let muted_color = theme.color(ColorRole::TextSecondary);
 
         rect()
@@ -144,7 +145,8 @@ impl Component for TocView {
                             .font_size(ENTRY_FONT_SIZE)
                             .color(text_color)
                             .spans_iter(
-                                entry_spans(&entry.inlines, text_color, code_color).into_iter(),
+                                entry_spans(&entry.inlines, text_color, &theme, &self.plugins)
+                                    .into_iter(),
                             ),
                     )
             }))
@@ -185,30 +187,26 @@ fn headings(document: &Document) -> Vec<HeadingEntry> {
 }
 
 /// The spans that draw one heading entry, keeping its inline marks.
-fn entry_spans(inlines: &[Inline], text_color: Color, code_color: Color) -> Vec<Span<'static>> {
+fn entry_spans(
+    inlines: &[Inline],
+    text_color: Color,
+    theme: &Theme,
+    plugins: &Registry,
+) -> Vec<Span<'static>> {
     inlines
         .iter()
         .map(|inline| match inline {
-            Inline::Text(text) => styled_span(&text.text, text.marks, text_color, code_color),
+            Inline::Text(text) => {
+                let span = Span::new(text.text.to_string())
+                    .text_decoration(TextDecoration::Underline)
+                    .color(text_color);
+                plugins.style_span(span, &text.marks, theme)
+            }
             Inline::Atom(atom) => {
                 Span::new(atom.text().to_string()).text_decoration(TextDecoration::Underline)
             }
         })
         .collect()
-}
-
-/// One run of text with its marks applied.
-fn styled_span(text: &str, marks: Marks, text_color: Color, code_color: Color) -> Span<'static> {
-    let mut span = Span::new(text.to_string())
-        .text_decoration(TextDecoration::Underline)
-        .color(if marks.code { code_color } else { text_color });
-    if marks.bold {
-        span = span.font_weight(FontWeight::BOLD);
-    }
-    if marks.italic {
-        span = span.font_slant(FontSlant::Italic);
-    }
-    span
 }
 
 #[cfg(test)]
@@ -218,7 +216,7 @@ mod tests {
 
     use super::*;
     use block_heading::Heading;
-    use editor::{BlockRule, EditorView, GraphemeOffset, Point, Registry, Schema};
+    use editor::{BlockRule, EditorView, GraphemeOffset, MarkType, Marks, Point, Registry, Schema};
     use freya::elements::paragraph::Paragraph;
     use freya_testing::prelude::*;
 
@@ -227,6 +225,9 @@ mod tests {
 
     /// A container kind for testing nested headings.
     const CONTAINER: BlockType = BlockType::new("container");
+
+    const BOLD: MarkType = MarkType::new("bold");
+    const STRIKETHROUGH: MarkType = MarkType::new("strikethrough");
 
     fn heading(level: i64, text: &str) -> BlockData {
         BlockData::from_text(HEADING, text)
@@ -250,10 +251,8 @@ mod tests {
     #[test]
     fn headings_keep_document_order_levels_and_marks() {
         let mut marked = heading(2, "First");
-        marked.inlines = vec![Inline::Text(editor::InlineText::new(
-            "First",
-            Marks::default().with(editor::Mark::Bold, true),
-        ))];
+        marked.inlines =
+            vec![Inline::Text(editor::InlineText::new("First", Marks::default().with(BOLD, true)))];
         let document = Document::from_blocks([
             BlockData::from_text(TEXT, "body"),
             marked,
@@ -269,7 +268,7 @@ mod tests {
         assert_eq!(entries[2].indent(), INDENT_STEP);
         assert_eq!(entries[0].inlines.len(), 1);
         let Inline::Text(first) = &entries[0].inlines[0] else { panic!() };
-        assert!(first.marks.bold);
+        assert!(first.marks.has(BOLD));
         assert_eq!(first.text, "First");
     }
 
@@ -357,13 +356,16 @@ mod tests {
 
     #[test]
     fn toc_entries_are_always_underlined() {
+        let theme = Theme::new("test", Default::default());
+        let registry = Registry::new(Vec::new());
         let spans = entry_spans(
             &[Inline::Text(editor::InlineText::new(
                 "Title",
-                Marks::default().with(editor::Mark::Strikethrough, true),
+                Marks::default().with(STRIKETHROUGH, true),
             ))],
             Color::WHITE,
-            Color::BLACK,
+            &theme,
+            &registry,
         );
 
         assert_eq!(spans.len(), 1);

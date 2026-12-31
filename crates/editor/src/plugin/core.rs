@@ -1,5 +1,5 @@
-//! The core plugin contract: what a plugin is, and what a block or an atom adds
-//! to it.
+//! The core plugin contract: what a plugin is, and what a block, atom or mark
+//! adds to it.
 
 use std::collections::BTreeMap;
 
@@ -7,9 +7,12 @@ use freya::elements::paragraph::Paragraph;
 use freya::prelude::*;
 
 use crate::editing::Editor;
-use crate::model::{AtomType, Block, BlockData, BlockRule, BlockType, Inline, InlineAtom};
+use crate::model::{
+    AtomType, Block, BlockData, BlockRule, BlockType, Inline, InlineAtom, MarkType,
+};
 
 use super::caret_selection::CaretSelection;
+use super::registry::Registry;
 
 /// The line-height multiplier of body text shared by paragraph, list, quote and
 /// callout blocks.
@@ -25,6 +28,8 @@ pub struct BlockParts<'a> {
     pub state: State<Editor>,
     /// The theme the block is drawn with.
     pub theme: &'a Theme,
+    /// The registry the block's plugin belongs to.
+    pub plugins: &'a Registry,
     /// The paragraph, with the caret, the selection and the input handlers already set.
     pub text: Paragraph,
     /// The elements the block's children are drawn as, in order.
@@ -57,8 +62,9 @@ pub struct HtmlElement {
 
 /// What a plugin adds to the editor.
 ///
-/// A plugin may draw a block kind, an inline atom kind, or both, and it may claim
-/// keys and draw UI of its own.
+/// A plugin may draw a block kind, an inline atom kind, a mark kind, or any
+/// combination of them, and it may claim keys, keymap actions and draw UI of its
+/// own.
 pub trait Plugin {
     /// The atom plugin this plugin provides, if it provides one.
     fn atom(&self) -> Option<&dyn AtomPlugin> {
@@ -67,6 +73,11 @@ pub trait Plugin {
 
     /// The block plugin this plugin provides, if it provides one.
     fn block_at(&self) -> Option<&dyn BlockPlugin> {
+        None
+    }
+
+    /// The mark plugin this plugin provides, if it provides one.
+    fn mark(&self) -> Option<&dyn MarkPlugin> {
         None
     }
 
@@ -93,6 +104,13 @@ pub trait Plugin {
     ) -> Option<Element> {
         None
     }
+
+    /// Register this plugin's keymap actions in the nearest hotkey area.
+    ///
+    /// Called while `EditorView` renders, so implementations may call
+    /// `keymap::use_hotkey`. Hook calls must stay unconditional and in the same
+    /// order on every render.
+    fn use_hotkeys(&self, _editor: State<Editor>) {}
 }
 
 /// What a block kind adds to the default text block.
@@ -132,6 +150,22 @@ pub trait BlockPlugin: Plugin {
     /// selection land on the wrong characters.
     fn spans(&self, _block: &Block, _theme: &Theme) -> Option<Vec<Span<'static>>> {
         None
+    }
+}
+
+/// What an inline mark kind adds to the editor.
+pub trait MarkPlugin: Plugin {
+    /// The mark kinds this plugin provides.
+    fn kinds(&self) -> &'static [MarkType];
+
+    /// Apply `kind`'s style to a text run.
+    fn style(&self, kind: MarkType, span: Span<'static>, theme: &Theme) -> Span<'static>;
+
+    /// HTML tags for `kind`.
+    ///
+    /// The first tag is written on export; every tag is recognized on paste.
+    fn html_tags(&self, _kind: MarkType) -> &'static [&'static str] {
+        &[]
     }
 }
 

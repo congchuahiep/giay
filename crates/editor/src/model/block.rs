@@ -213,8 +213,8 @@ impl Block {
                     let end = grapheme_to_char(&inline.text, GraphemeOffset::new(to - taken));
                     for _ in start..end.max(start) {
                         result = Some(match result {
-                            Some(marks) => marks.intersect(inline.marks),
-                            None => inline.marks,
+                            Some(marks) => marks.intersect(&inline.marks),
+                            None => inline.marks.clone(),
                         });
                     }
                 }
@@ -287,7 +287,7 @@ impl Block {
             let len = inline.len();
             if index.get() <= taken + len {
                 marks = match inline {
-                    Inline::Text(inline) => inline.marks,
+                    Inline::Text(inline) => inline.marks.clone(),
                     Inline::Atom(_) => Marks::default(),
                 };
             }

@@ -4,8 +4,9 @@ use block_callout::KIND as CALLOUT;
 use block_heading::LEVEL as HEADING_LEVEL;
 use block_list::{BULLET as LIST_BULLET, NUMBERED as LIST_NUMBERED, TASK as LIST_TASK};
 use block_toc::KIND as TOC;
-use editor::{BlockAttrs, Editor, Mark};
+use editor::{BlockAttrs, Editor, MarkType};
 use freya::prelude::*;
+use mark::{BOLD, CODE, ITALIC, STRIKETHROUGH};
 use ui::{Button, PressScaleExt};
 
 /// The formatting toolbar above the block list.
@@ -84,10 +85,10 @@ impl Component for Toolbar {
             .child(
                 Button::new()
                     .rounded_lg()
-                    .on_press(toggles(editor, Mark::Bold))
+                    .on_press(toggles(editor, BOLD))
                     .child(
                         label()
-                            .font_weight(if marks.bold {
+                            .font_weight(if marks.has(BOLD) {
                                 FontWeight::BOLD
                             } else {
                                 FontWeight::NORMAL
@@ -99,10 +100,10 @@ impl Component for Toolbar {
             .child(
                 Button::new()
                     .rounded_lg()
-                    .on_press(toggles(editor, Mark::Italic))
+                    .on_press(toggles(editor, ITALIC))
                     .child(
                         label()
-                            .font_slant(if marks.italic {
+                            .font_slant(if marks.has(ITALIC) {
                                 FontSlant::Italic
                             } else {
                                 FontSlant::Upright
@@ -114,10 +115,10 @@ impl Component for Toolbar {
             .child(
                 Button::new()
                     .rounded_lg()
-                    .on_press(toggles(editor, Mark::Code))
+                    .on_press(toggles(editor, CODE))
                     .child(
                         label()
-                            .color(if marks.code { muted_color } else { text_color })
+                            .color(if marks.has(CODE) { muted_color } else { text_color })
                             .text("</>"),
                     )
                     .press_scale(),
@@ -125,10 +126,10 @@ impl Component for Toolbar {
             .child(
                 Button::new()
                     .rounded_lg()
-                    .on_press(toggles(editor, Mark::Strikethrough))
+                    .on_press(toggles(editor, STRIKETHROUGH))
                     .child(
                         label()
-                            .text_decoration(if marks.strikethrough {
+                            .text_decoration(if marks.has(STRIKETHROUGH) {
                                 TextDecoration::LineThrough
                             } else {
                                 TextDecoration::None
@@ -145,7 +146,7 @@ impl Component for Toolbar {
 }
 
 /// The press handler that toggles `mark` over the selection.
-fn toggles(editor: State<Editor>, mark: Mark) -> impl Fn(Event<PressEventData>) {
+fn toggles(editor: State<Editor>, mark: MarkType) -> impl Fn(Event<PressEventData>) {
     move |_: Event<PressEventData>| {
         let mut editor = editor;
         let mut state = editor.write();

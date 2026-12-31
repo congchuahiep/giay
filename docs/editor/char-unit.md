@@ -69,7 +69,7 @@ pub(super) fn split_off(inlines: &mut Vec<Inline>, index: GraphemeOffset) -> Vec
 pub(super) fn toggle_mark_range(
     inlines: &mut Vec<Inline>,
     range: Range<GraphemeOffset>,
-    mark: Mark,
+    mark: MarkType,
 ) {
     let mut tail = split_off(inlines, range.end);
     let mut middle = split_off(inlines, range.start);

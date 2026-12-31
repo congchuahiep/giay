@@ -14,4 +14,5 @@ block-quote = { path = "../plugins/quote" }
 block-toc = { path = "../plugins/toc" }
 editor = { path = "../editor" }
 freya.workspace = true
+mark = { path = "../plugins/mark" }
 ui = { path = "../ui" }

@@ -14,6 +14,7 @@ use freya::{
     winit::platform::windows::{BackdropType, WindowExtWindows},
 };
 use keymap::{HotkeyConfig, use_hotkey_area};
+use mark::{Markdown, TextMarks};
 use mention::{Mention, Person};
 use theme::use_window_theme;
 use toolbar::Toolbar;
@@ -136,6 +137,8 @@ fn registry() -> Registry {
         Box::new(Image::new()),
         Box::new(ImageCaption),
         Box::new(Mention::new(people())),
+        Box::new(TextMarks),
+        Box::new(Markdown),
     ])
 }
 

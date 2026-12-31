@@ -43,14 +43,14 @@ A command is a user intent, named after what the user wants rather than how it i
 pub fn insert_text_at_selection(&mut self, text: &str);
 pub fn insert_newline_at_selection(&mut self);
 pub fn delete_backward_at_selection(&mut self);
-pub fn toggle_mark_at_selection(&mut self, mark: Mark);
+pub fn toggle_mark_at_selection(&mut self, mark: MarkType);
 pub fn set_block_kind_at_selection(&mut self, kind: BlockType, attrs: BlockAttrs);
 
 // No suffix: the target comes from the parameters, the same convention as the model layer
 pub fn insert_text(&mut self, block: BlockId, index: GraphemeOffset, text: &str);
 pub fn remove_range(&mut self, block: BlockId, range: Range<GraphemeOffset>);
 pub fn split_block(&mut self, block: BlockId, at: GraphemeOffset, kind: BlockType, attrs: BlockAttrs);
-pub fn toggle_mark(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: Mark);
+pub fn toggle_mark(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: MarkType);
 
 // editing/editor.rs - session-state mutators, no transaction needed
 pub fn place_caret(&mut self, point: Point, extend: bool);
@@ -181,6 +181,8 @@ After a typed `Key::Character` is inserted, `input::handle_key` asks the `TextPl
 | A rule that turns text just typed into another block (Markdown input rule) | a `Plugin::on_text` implementation in the plugin crate; the app configures the allowed block kinds |
 | A new block kind (quote, code, table) | a crate under `crates/plugins`: a new `BlockType` plus its attrs keys, `BlockPlugin` (`render`, `rule`, `on_key`, `html`, `from_html`), `Plugin::block`, then register it in the app's `Registry` |
 | A new inline atom kind (mention, equation) | a crate under `crates/plugins`: a new `AtomType`, `AtomPlugin` (`render`), `Plugin::atom`, then register it in the app's `Registry` |
+| A new inline mark kind (bold, highlight) | a crate under `crates/plugins`: a new `MarkType`, `MarkPlugin` (`kinds`, `style`, `html_tags`), `Plugin::mark`, then register it in the app's `Registry` |
+| A plugin keymap action (toggle mark, open picker) | `Plugin::use_hotkeys`, called by `EditorView` during render, registers the plugin's actions with `keymap::use_hotkey` |
 | Behaviour and UI next to a plugin (menu on `@`, slash menu) | `Plugin::on_key` for the key, `Plugin::overlay` for the popup; the overlay receives `&CaretSelection` for the caret rect and the plugin draws and positions its own element |
 | A new toolbar button | `crates/toolbar` |
 
@@ -188,10 +190,10 @@ After a typed `Key::Character` is inserted, `input::handle_key` asks the `TextPl
 
 ```rust
 // The target is the current selection
-Transaction::toggle_mark_at_selection(Mark::Bold)
+Transaction::toggle_mark_at_selection(MarkType::new("bold"))
 
 // The target is an explicit parameter
-Transaction::toggle_mark(block, range, Mark::Bold)
+Transaction::toggle_mark(block, range, MarkType::new("bold"))
 ```
 
 The same "toggle a mark" meaning, differing in who decides the range: the selection or the caller. The `_at_selection` suffix is the only signal; no `_at_selection` method takes an extra `BlockId`, and no explicit method reads the selection by itself.

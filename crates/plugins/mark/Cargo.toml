@@ -1,0 +1,10 @@
+[package]
+name = "mark"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+editor = { path = "../../editor" }
+freya.workspace = true
+keymap = { path = "../../keymap" }

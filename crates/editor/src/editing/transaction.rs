@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::model::{
     Block, BlockAttrs, BlockData, BlockId, BlockType, ChildrenRule, GraphemeOffset, Inline,
-    InlineAtom, InlineText, Mark, Path, len_graphemes,
+    InlineAtom, InlineText, MarkType, Path, len_graphemes,
 };
 
 use super::inline;
@@ -627,14 +627,14 @@ impl Transaction<'_> {
     }
 
     /// Toggle a mark over a grapheme range in `block`.
-    pub fn toggle_mark(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: Mark) {
+    pub fn toggle_mark(&mut self, block: BlockId, range: Range<GraphemeOffset>, mark: MarkType) {
         if let Some(target) = self.block_mut(block) {
             inline::toggle_mark_range(&mut target.inlines, range, mark);
         }
     }
 
     /// Toggle a mark over the selection.
-    pub fn toggle_mark_at_selection(&mut self, mark: Mark) {
+    pub fn toggle_mark_at_selection(&mut self, mark: MarkType) {
         let (start, end) = self.get_selection_points();
         if start == end {
             return;
