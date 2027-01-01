@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use freya::elements::paragraph::Paragraph;
 use freya::prelude::*;
+use theme::Theme;
 
 use crate::editing::Editor;
 use crate::model::{

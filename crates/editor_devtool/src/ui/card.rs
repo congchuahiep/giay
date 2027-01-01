@@ -1,6 +1,7 @@
 //! A themed card container for devtool sections.
 
 use freya::{prelude::*, torin::prelude::Length};
+use theme::{ThemeColor, use_theme};
 
 /// A bordered panel with a title row, optional meta text, and body children.
 #[derive(PartialEq)]
@@ -58,10 +59,10 @@ impl Component for Card {
         let (surface, border, text, muted) = {
             let theme = theme.read();
             (
-                theme.color(ColorRole::SurfaceSecondary),
-                theme.color(ColorRole::Border),
-                theme.color(ColorRole::TextPrimary),
-                theme.color(ColorRole::TextSecondary),
+                theme.color(ThemeColor::BgSurface),
+                theme.color(ThemeColor::Border),
+                theme.color(ThemeColor::Text),
+                theme.color(ThemeColor::TextSecondary),
             )
         };
 
@@ -104,7 +105,8 @@ mod tests {
     use super::*;
 
     fn card_app() -> impl IntoElement {
-        use_init_theme(|| theme::theme_for(PreferredTheme::Light));
+        use theme::{Theme, ThemeMode, use_init_theme};
+        use_init_theme(|| Theme::new(ThemeMode::Light, &[]));
 
         rect().expanded().child(
             Card::new("Title")

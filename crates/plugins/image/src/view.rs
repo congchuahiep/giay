@@ -10,7 +10,8 @@ use freya::components::{
 use freya::elements::image::{ImageHandle, SamplingMode};
 use freya::prelude::*;
 use keymap::use_hotkey;
-use ui_behaviours::{Popup, use_listbox, use_popup};
+use theme::{ThemeColor, use_theme};
+use ui_behaviours::{AttachExt, Popup, use_hover, use_listbox, use_popup};
 
 use crate::image::{
     ALIGN, ImageAlignment, PLACEHOLDER_HEIGHT, PLACEHOLDER_WIDTH, ResizeDrag, ResizeEdge, SRC,
@@ -79,7 +80,7 @@ impl KeyExt for ImageBlockView {
 
 impl Component for ImageBlockView {
     fn render(&self) -> impl IntoElement {
-        let hovering = use_state(|| false);
+        let hover = use_hover();
         let natural = use_state(|| None::<Size2D>);
         let resizing = use_state(|| None::<ResizeDrag>);
         let url_popup = use_popup();
@@ -121,14 +122,6 @@ impl Component for ImageBlockView {
         use_hotkey(&crate::hotkeys::OPEN_URL_DIALOG, move || url_popup.open(), is_image_caret);
         use_hotkey(&crate::hotkeys::OPEN_ALIGN_MENU, move || align_popup.toggle(), is_image_caret);
 
-        let on_pointer_enter = {
-            let mut hovering = hovering;
-            move |_: Event<PointerEventData>| hovering.set_if_modified(true)
-        };
-        let on_pointer_leave = {
-            let mut hovering = hovering;
-            move |_: Event<PointerEventData>| hovering.set_if_modified(false)
-        };
         let on_image_down = {
             let editor = self.editor;
             let block_id = self.block_id;
@@ -156,12 +149,12 @@ impl Component for ImageBlockView {
         });
 
         let theme = theme.read();
-        let surface = theme.color(ColorRole::SurfaceSecondary);
-        let muted = theme.color(ColorRole::TextSecondary);
-        let error_color = theme.color(ColorRole::Error);
+        let surface = theme.color(ThemeColor::BgMuted);
+        let muted = theme.color(ThemeColor::TextSecondary);
+        let error_color = theme.color(ThemeColor::TextDanger);
         let bounds = Popup::window_bounds(root_size);
         let parsed = src.as_deref().and_then(|value| Url::parse(value).ok());
-        let hovered = hovering();
+        let hovered = hover.is_hovered();
         let natural_size = natural();
         let drag = resizing();
         let available_width =
@@ -270,10 +263,9 @@ impl Component for ImageBlockView {
             .width(Size::fill())
             .height(Size::px(frame_height))
             .cursor(CursorIcon::Pointer)
-            .on_pointer_enter(on_pointer_enter)
-            .on_pointer_leave(on_pointer_leave)
             .on_pointer_down(on_image_down)
             .child(surface_box)
+            .attach(hover)
             .maybe_child(controls_visible.then(|| {
                 rect()
                     .position(Position::new_absolute().top(0.).left(0.))
@@ -314,7 +306,7 @@ impl Component for ImageBlockView {
                 resize_handle(
                     ResizeEdge::Left,
                     frame_height,
-                    theme.color(ColorRole::Primary),
+                    theme.color(ThemeColor::Accent),
                     EventHandler::new(on_resize_left_down),
                 )
             }))
@@ -322,7 +314,7 @@ impl Component for ImageBlockView {
                 resize_handle(
                     ResizeEdge::Right,
                     frame_height,
-                    theme.color(ColorRole::Primary),
+                    theme.color(ThemeColor::Accent),
                     EventHandler::new(on_resize_right_down),
                 )
             }))
@@ -403,9 +395,10 @@ impl Component for ImageAlignmentMenu {
     fn render(&self) -> impl IntoElement {
         let theme = use_theme();
         let theme = theme.read();
-        let surface = theme.color(ColorRole::SurfaceSecondary);
-        let border = theme.color(ColorRole::Border);
-        let text_color = theme.color(ColorRole::TextPrimary);
+        let surface = theme.color(ThemeColor::BgHover);
+        let popup_surface = theme.color(ThemeColor::BgPopup);
+        let border = theme.color(ThemeColor::Border);
+        let text_color = theme.color(ThemeColor::Text);
         let popup = self.popup;
         let editor = self.editor;
         let block_id = self.block_id;
@@ -454,7 +447,7 @@ impl Component for ImageAlignmentMenu {
                     .padding(6.)
                     .vertical()
                     .spacing(2.)
-                    .background(surface)
+                    .background(popup_surface)
                     .corner_radius(10.)
                     .border(Border::new().fill(border).width(1.))
                     .color(text_color)
@@ -471,12 +464,12 @@ impl Component for ImageAlignmentMenu {
                             .corner_radius(6.)
                             .cursor(CursorIcon::Pointer)
                             .background(if highlighted == Some(index) || selected {
-                                theme.color(ColorRole::TextHighlight)
+                                theme.color(ThemeColor::BgSelected)
                             } else {
                                 Color::TRANSPARENT
                             })
                             .border(if selected {
-                                Border::new().fill(theme.color(ColorRole::Primary)).width(1.)
+                                Border::new().fill(theme.color(ThemeColor::Accent)).width(1.)
                             } else {
                                 Border::new().width(0.)
                             })
@@ -524,10 +517,10 @@ impl Component for ImageUrlDialog {
     fn render(&self) -> impl IntoElement {
         let theme = use_theme();
         let theme = theme.read();
-        let surface = theme.color(ColorRole::SurfaceSecondary);
-        let border = theme.color(ColorRole::Border);
-        let text_color = theme.color(ColorRole::TextPrimary);
-        let error_color = theme.color(ColorRole::Error);
+        let surface = theme.color(ThemeColor::BgPopup);
+        let border = theme.color(ThemeColor::Border);
+        let text_color = theme.color(ThemeColor::Text);
+        let error_color = theme.color(ThemeColor::TextDanger);
         let popup = self.popup;
         let editor = self.editor;
         let block_id = self.block_id;

@@ -15,4 +15,5 @@ block-toc = { path = "../plugins/toc" }
 editor = { path = "../editor" }
 freya.workspace = true
 mark = { path = "../plugins/mark" }
+theme = { path = "../theme" }
 ui = { path = "../ui" }

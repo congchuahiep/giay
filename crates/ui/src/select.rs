@@ -1,6 +1,8 @@
 //! A compact select: a trigger that opens a floating panel of choices.
 
 use freya::prelude::*;
+use theme::{ThemeColor, use_theme};
+use ui_behaviours::{AttachExt, use_hover};
 
 /// The distance between the trigger and the panel, in pixels.
 const PANEL_GAP: f32 = 4.;
@@ -43,14 +45,12 @@ impl Component for Select {
         let theme = use_theme();
         let theme = theme.read();
         let mut open = use_state(|| false);
-        let mut hovering = use_state(|| false);
+        let hover = use_hover();
         let mut trigger_height = use_state(|| 0.0);
 
         let on_sized = move |event: Event<SizedEventData>| {
             trigger_height.set_if_modified(event.area.size.height);
         };
-        let on_pointer_enter = move |_| hovering.set_if_modified(true);
-        let on_pointer_leave = move |_| hovering.set_if_modified(false);
         let on_global_pointer_up = move |_: Event<PointerEventData>| open.set_if_modified(false);
         let on_global_key_down = move |event: Event<KeyboardEventData>| {
             if event.key == Key::Named(NamedKey::Escape) {
@@ -64,8 +64,8 @@ impl Component for Select {
         };
         let close = move |_: Event<PressEventData>| open.set(false);
 
-        let trigger = if *open.read() || *hovering.read() {
-            theme.color(ColorRole::SurfaceSecondary)
+        let trigger = if *open.read() || hover.is_hovered() {
+            theme.color(ThemeColor::BgHover)
         } else {
             Color::TRANSPARENT
         };
@@ -75,15 +75,14 @@ impl Component for Select {
             .child(
                 rect()
                     .cursor(CursorIcon::Pointer)
-                    .on_pointer_enter(on_pointer_enter)
-                    .on_pointer_leave(on_pointer_leave)
                     .on_press(on_press)
                     .on_global_pointer_up(on_global_pointer_up)
                     .on_global_key_down(on_global_key_down)
                     .padding(Gaps::new_all(4.))
                     .corner_radius(6.)
                     .background(trigger)
-                    .child(self.trigger.clone()),
+                    .child(self.trigger.clone())
+                    .attach(hover),
             )
             .maybe_child(open().then(|| {
                 Element::from(
@@ -92,11 +91,11 @@ impl Component for Select {
                             Position::new_absolute().top(trigger_height() + PANEL_GAP).left(0.),
                         )
                         .layer(Layer::Overlay)
-                        .background(theme.color(ColorRole::Background))
+                        .background(theme.color(ThemeColor::BgPopup))
                         .backdrop_blur(32.)
                         .border(
                             Border::new()
-                                .fill(theme.color(ColorRole::Border))
+                                .fill(theme.color(ThemeColor::Border))
                                 .width(1.)
                                 .alignment(BorderAlignment::Inner),
                         )

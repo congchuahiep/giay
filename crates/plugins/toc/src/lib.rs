@@ -6,6 +6,7 @@ use editor::{
     GraphemeOffset, HtmlElement, Inline, Plugin, Point, Registry, block_selection_fill, focus_ring,
 };
 use freya::prelude::*;
+use theme::{Theme, ThemeColor, use_theme};
 
 /// The kind of a table of contents.
 pub const KIND: BlockType = BlockType::new("toc");
@@ -111,8 +112,8 @@ impl Component for TocView {
             let state = self.editor.read();
             headings(state.document())
         };
-        let text_color = theme.color(ColorRole::TextPrimary);
-        let muted_color = theme.color(ColorRole::TextSecondary);
+        let text_color = theme.color(ThemeColor::Text);
+        let muted_color = theme.color(ThemeColor::TextSecondary);
 
         rect()
             .width(Size::fill())
@@ -219,6 +220,18 @@ mod tests {
     use editor::{BlockRule, EditorView, GraphemeOffset, MarkType, Marks, Point, Registry, Schema};
     use freya::elements::paragraph::Paragraph;
     use freya_testing::prelude::*;
+    use theme::ThemeMode;
+
+    fn test_theme() -> Theme {
+        Theme::new(
+            ThemeMode::Light,
+            &[
+                (ThemeColor::BgHighlight, Color::from_rgb(40, 80, 120)),
+                (ThemeColor::Focus, Color::from_rgb(35, 131, 226)),
+                (ThemeColor::Text, Color::from_rgb(30, 30, 30)),
+            ],
+        )
+    }
 
     /// A kind the editor falls back to.
     const TEXT: BlockType = BlockType::new("text");
@@ -356,7 +369,7 @@ mod tests {
 
     #[test]
     fn toc_entries_are_always_underlined() {
-        let theme = Theme::new("test", Default::default());
+        let theme = Theme::new(ThemeMode::Light, &[]);
         let registry = Registry::new(Vec::new());
         let spans = entry_spans(
             &[Inline::Text(editor::InlineText::new(
@@ -396,7 +409,7 @@ mod tests {
     fn click_area(runner: &mut TestingRunner, area: Area) {
         let x = (area.origin.x + area.size.width / 2.) as f64;
         let y = (area.origin.y + area.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         sync(runner);
     }
 
@@ -459,7 +472,7 @@ mod tests {
             },
             (400., 300.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(test_theme()));
                 runner.provide_root_context(|| State::create(editor.clone()))
             },
             1.,
@@ -507,7 +520,7 @@ mod tests {
             (400., 300.).into(),
             move |runner| {
                 runner.provide_root_context(|| {
-                    let state = State::create(light_theme());
+                    let state = State::create(test_theme());
                     *theme_state.borrow_mut() = Some(state);
                     state
                 });
@@ -518,9 +531,9 @@ mod tests {
         sync(&mut runner);
         let theme_state = *theme_handle.borrow().as_ref().unwrap();
         let theme = theme_state.read();
-        let primary = theme.color(ColorRole::Primary);
-        let highlight = theme.color(ColorRole::TextHighlight);
-        let text_color = theme.color(ColorRole::TextPrimary);
+        let primary = theme.color(ThemeColor::Focus);
+        let highlight = theme.color(ThemeColor::BgHighlight);
+        let text_color = theme.color(ThemeColor::Text);
         drop(theme);
         let before = paragraph_areas(&runner, "before")[0];
         click_area(&mut runner, before);
@@ -577,7 +590,7 @@ mod tests {
             },
             (400., 300.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(test_theme()));
                 runner.provide_root_context(|| State::create(editor.clone()))
             },
             1.,

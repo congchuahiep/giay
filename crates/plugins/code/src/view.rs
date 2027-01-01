@@ -4,9 +4,10 @@
 use editor::{BlockId, Editor};
 use freya::prelude::*;
 use keymap::use_hotkey;
+use theme::{ThemeColor, use_theme};
 use ui_behaviours::{Popup, PopupAlign, use_listbox, use_popup};
 
-use crate::{CodeColor, LANGUAGE, hotkeys::OPEN_LANGUAGE_PICKER, lang, theme};
+use crate::{CodeColor, LANGUAGE, hotkeys::OPEN_LANGUAGE_PICKER, lang};
 
 /// The code block component: the frame, the language trigger and the
 /// language popup.
@@ -35,13 +36,13 @@ impl Component for CodeView {
     fn render(&self) -> impl IntoElement {
         let theme = use_theme();
         let theme = theme.read();
-        let surface: Color = theme::color(&theme, CodeColor::Background)
-            .unwrap_or_else(|| theme.color(ColorRole::SurfacePrimary));
-        let chip = theme.color(ColorRole::SurfaceSecondary);
-        let border = theme.color(ColorRole::Border);
-        let text_color = theme.color(ColorRole::TextPrimary);
-        let highlight = theme.color(ColorRole::TextHighlight);
-        let primary = theme.color(ColorRole::Primary);
+        let surface = theme.color(CodeColor::Background);
+        let chip = theme.color(ThemeColor::BgHover);
+        let border = theme.color(ThemeColor::Border);
+        let text_color = theme.color(ThemeColor::Text);
+        let popup_surface = theme.color(ThemeColor::BgPopup);
+        let highlight = theme.color(ThemeColor::BgSelected);
+        let accent = theme.color(ThemeColor::Accent);
         let state = self.state;
         let block_id = self.id;
         let current = self.language.clone();
@@ -99,7 +100,7 @@ impl Component for CodeView {
                     Color::TRANSPARENT
                 })
                 .border(if selected {
-                    Border::new().fill(primary).width(1.)
+                    Border::new().fill(accent).width(1.)
                 } else {
                     Border::new().width(0.)
                 })
@@ -117,7 +118,7 @@ impl Component for CodeView {
                     .padding(6.)
                     .vertical()
                     .spacing(2.)
-                    .background(chip)
+                    .background(popup_surface)
                     .corner_radius(10.)
                     .border(Border::new().fill(border).width(1.))
                     .color(text_color)

@@ -8,6 +8,7 @@ use std::{cell::RefCell, rc::Rc};
 use freya::prelude::*;
 
 use crate::scroll::{RevealOptions, Scroll};
+use crate::utils::attach::AttachBehavior;
 
 /// A handle that reveals a target when its trigger changes, or when a
 /// measured area arrives while a reveal is waiting.
@@ -31,13 +32,7 @@ impl ScrollReveal {
     where
         T: EventHandlersExt + LayoutExt,
     {
-        let reveal = self.clone();
-        element.on_sized(
-            EventHandler::new(move |event: Event<SizedEventData>| {
-                reveal.area_ready(event.area);
-            })
-            .stacked(),
-        )
+        self.attach_to(element)
     }
 
     /// Evaluates the target area resolver and reveals it when a trigger is
@@ -49,6 +44,21 @@ impl ScrollReveal {
         if let Some(area) = resolver() {
             self.area_ready(area);
         }
+    }
+}
+
+impl<T> AttachBehavior<T> for ScrollReveal
+where
+    T: EventHandlersExt + LayoutExt,
+{
+    fn attach_to(&self, element: T) -> T {
+        let reveal = self.clone();
+        element.on_sized(
+            EventHandler::new(move |event: Event<SizedEventData>| {
+                reveal.area_ready(event.area);
+            })
+            .stacked(),
+        )
     }
 }
 

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use freya::prelude::*;
+use theme::{ThemeColor, use_theme};
 
 use crate::{
     performance::{FRAME_CAPACITY, INTERACTION_CAPACITY, PerformanceProbe, PerformanceSnapshot},
@@ -57,11 +58,11 @@ impl Component for InpCard {
         let (muted, primary, success, warning, error) = {
             let theme = theme.read();
             (
-                theme.color(ColorRole::TextSecondary),
-                theme.color(ColorRole::Primary),
-                theme.color(ColorRole::Success),
-                theme.color(ColorRole::Warning),
-                theme.color(ColorRole::Error),
+                theme.color(ThemeColor::TextSecondary),
+                theme.color(ThemeColor::Accent),
+                theme.color(ThemeColor::TextSuccess),
+                theme.color(ThemeColor::TextWarning),
+                theme.color(ThemeColor::TextDanger),
             )
         };
         let inp_color = |ms: f64| match inp_rating(ms) {
@@ -169,9 +170,9 @@ impl Component for BreakdownCard {
         let (text, muted, warning) = {
             let theme = theme.read();
             (
-                theme.color(ColorRole::TextPrimary),
-                theme.color(ColorRole::TextSecondary),
-                theme.color(ColorRole::Warning),
+                theme.color(ThemeColor::Text),
+                theme.color(ThemeColor::TextSecondary),
+                theme.color(ThemeColor::TextWarning),
             )
         };
         let row = |name: &'static str, value: Option<f64>, emphasis: bool| {

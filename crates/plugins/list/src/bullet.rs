@@ -4,6 +4,7 @@ use editor::{
     Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, HtmlElement, Plugin,
 };
 use freya::prelude::*;
+use theme::{Theme, ThemeColor};
 
 use crate::html::{data_checked, in_ordered_list};
 use crate::layout::item;
@@ -47,7 +48,7 @@ impl BlockPlugin for Bullet {
 
 /// The dot a bullet item draws in its marker column.
 fn dot(theme: &Theme) -> Element {
-    Element::from(label().color(theme.color(ColorRole::TextSecondary)).font_size(16.).text("•"))
+    Element::from(label().color(theme.color(ThemeColor::TextSecondary)).font_size(16.).text("•"))
 }
 
 #[cfg(test)]

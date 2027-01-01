@@ -726,6 +726,7 @@ mod tests {
     };
     use crate::plugin::{AtomPlugin, BlockPlugin, MarkPlugin, Plugin};
     use freya::prelude::*;
+    use theme::Theme;
 
     /// A kind the core knows nothing about.
     const TEXT: BlockType = BlockType::new("text");

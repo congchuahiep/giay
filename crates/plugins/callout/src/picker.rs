@@ -5,7 +5,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use editor::{BlockAttrs, BlockId, Editor, Key, Modifiers, NamedKey};
 use freya::prelude::*;
 use keymap::use_hotkey;
-use ui_behaviours::{Gridbox, Popup, use_gridbox, use_popup};
+use theme::{ThemeColor, use_theme};
+use ui_behaviours::{AttachExt, Gridbox, Popup, use_gridbox, use_hover, use_popup};
 
 use crate::{DEFAULT_ICON, ICON, ICONS, icon_of};
 
@@ -169,10 +170,10 @@ impl Component for IconPicker {
                 .vertical()
                 .spacing(CELL_GAP)
                 .cursor(CursorIcon::Pointer)
-                .background(theme.color(ColorRole::SurfaceSecondary))
+                .background(theme.color(ThemeColor::BgPopup))
                 .corner_radius(10.)
-                .border(Border::new().fill(theme.color(ColorRole::Border)).width(1.))
-                .color(theme.color(ColorRole::TextPrimary))
+                .border(Border::new().fill(theme.color(ThemeColor::Border)).width(1.))
+                .color(theme.color(ThemeColor::Text))
                 .on_mouse_down(|event: Event<MouseEventData>| event.stop_propagation())
                 .on_press(|event: Event<PressEventData>| event.stop_propagation())
                 .children(rows),
@@ -196,17 +197,17 @@ impl Component for IconOption {
     fn render(&self) -> impl IntoElement {
         let theme = use_theme();
         let theme = theme.read();
-        let mut hovering = use_state(|| false);
+        let hover = use_hover();
 
         let background = if self.highlighted || self.selected {
-            theme.color(ColorRole::TextHighlight)
-        } else if hovering() {
-            theme.color(ColorRole::SurfacePrimary)
+            theme.color(ThemeColor::BgSelected)
+        } else if hover.is_hovered() {
+            theme.color(ThemeColor::BgHover)
         } else {
             Color::TRANSPARENT
         };
         let border = if self.selected {
-            Border::new().fill(theme.color(ColorRole::Primary)).width(1.)
+            Border::new().fill(theme.color(ThemeColor::Accent)).width(1.)
         } else {
             Border::new().width(0.)
         };
@@ -220,10 +221,9 @@ impl Component for IconOption {
             .cursor(CursorIcon::Pointer)
             .background(background)
             .border(border)
-            .on_pointer_enter(move |_| hovering.set_if_modified(true))
-            .on_pointer_leave(move |_| hovering.set_if_modified(false))
             .on_press(move |event: Event<PressEventData>| on_press.call(event))
             .child(label().font_size(18.).text(self.icon.to_string()))
+            .attach(hover)
             .into_element()
     }
 }

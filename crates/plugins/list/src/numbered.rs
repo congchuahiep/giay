@@ -4,6 +4,7 @@ use editor::{
     Block, BlockData, BlockParts, BlockPlugin, BlockRule, BlockType, Editor, HtmlElement, Plugin,
 };
 use freya::prelude::*;
+use theme::ThemeColor;
 
 use crate::html::{data_checked, in_ordered_list};
 use crate::layout::item;
@@ -38,7 +39,7 @@ impl BlockPlugin for Numbered {
         let number = number(&parts.state.read(), parts.block);
         let marker = Element::from(
             label()
-                .color(parts.theme.color(ColorRole::TextSecondary))
+                .color(parts.theme.color(ThemeColor::TextSecondary))
                 .font_size(16.)
                 .text(format!("{number}.")),
         );

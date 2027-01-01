@@ -7,6 +7,8 @@
 
 use freya::prelude::*;
 
+use crate::utils::attach::AttachBehavior;
+
 /// The default space between the trigger and the panel, in pixels.
 const DEFAULT_GAP: f32 = 6.;
 
@@ -278,6 +280,20 @@ impl Popup {
     where
         T: EventHandlersExt + LayoutExt,
     {
+        self.attach_to(element)
+    }
+
+    /// The area of a whole window of `size`, starting at `(0, 0)`.
+    pub fn window_bounds(size: Size2D) -> Area {
+        Area::new((0., 0.).into(), size)
+    }
+}
+
+impl<T> AttachBehavior<T> for Popup
+where
+    T: EventHandlersExt + LayoutExt,
+{
+    fn attach_to(&self, element: T) -> T {
         let popup = *self;
         element.on_sized(
             EventHandler::new(move |event: Event<SizedEventData>| {
@@ -285,11 +301,6 @@ impl Popup {
             })
             .stacked(),
         )
-    }
-
-    /// The area of a whole window of `size`, starting at `(0, 0)`.
-    pub fn window_bounds(size: Size2D) -> Area {
-        Area::new((0., 0.).into(), size)
     }
 }
 
@@ -591,7 +602,7 @@ mod tests {
             .expect("label exists");
         let x = (area.origin.x + area.size.width / 2.) as f64;
         let y = (area.origin.y + area.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         runner.sync_and_update();
     }
 
@@ -923,7 +934,7 @@ mod tests {
         runner.sync_and_update();
         assert!(label_exists(&runner, "Panel"));
 
-        runner.click_cursor((10., 10.));
+        runner.click_at((10., 10.));
         runner.sync_and_update();
         assert!(label_exists(&runner, "Panel"));
     }
@@ -1001,7 +1012,7 @@ mod tests {
         let (mut runner, counters) = launch_wheel_app(wheel_default_app);
         runner.sync_and_update();
         click_label(&mut runner, "Open");
-        runner.scroll((300., 200.), (0., -10.));
+        runner.scroll_at((300., 200.), (0., -10.));
         assert_eq!(counters.peek().0, 1);
     }
 
@@ -1011,7 +1022,7 @@ mod tests {
         runner.sync_and_update();
         click_label(&mut runner, "Open");
 
-        runner.scroll((300., 200.), (0., -10.));
+        runner.scroll_at((300., 200.), (0., -10.));
         assert_eq!(counters.peek().0, 0);
         assert!(label_exists(&runner, "Panel"));
 
@@ -1026,7 +1037,7 @@ mod tests {
         runner.sync_and_update();
         click_label(&mut runner, "Open");
 
-        runner.scroll((300., 200.), (0., -10.));
+        runner.scroll_at((300., 200.), (0., -10.));
         assert_eq!(counters.peek().0, 0);
     }
 }

@@ -5,6 +5,7 @@ use editor::{
     GraphemeOffset, HtmlElement, Key, Modifiers, NamedKey, Plugin, Point,
 };
 use freya::prelude::*;
+use theme::ThemeColor;
 
 use crate::image::KIND;
 
@@ -43,8 +44,8 @@ impl BlockPlugin for ImageCaption {
     }
 
     fn render(&self, parts: BlockParts<'_>) -> Element {
-        let muted = parts.theme.color(ColorRole::TextSecondary);
-        let primary = parts.theme.color(ColorRole::TextPrimary);
+        let muted = parts.theme.color(ThemeColor::TextSecondary);
+        let primary = parts.theme.color(ThemeColor::Text);
         let empty = parts.block.is_empty();
 
         Element::from(

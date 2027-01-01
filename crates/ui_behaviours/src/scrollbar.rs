@@ -8,6 +8,7 @@
 use std::time::{Duration, Instant};
 
 use freya::prelude::*;
+use theme::{Theme, ThemeColor};
 
 use crate::scroll::{Scroll, ScrollbarPlacement};
 
@@ -64,7 +65,7 @@ impl Style {
         let Some(theme) = try_consume_context::<State<Theme>>() else {
             return Self::default();
         };
-        let color = theme.read().color(ColorRole::TextSecondary);
+        let color = theme.read().color(ThemeColor::TextSecondary);
         Self { track: color.with_a(45), thumb: color.with_a(120), active_thumb: color.with_a(190) }
     }
 }
@@ -263,9 +264,21 @@ impl Component for ScrollbarView {
         let active = scrollbar.is_active();
         let style = Style::current();
         let reserved = scroll.scrollbar_placement() == ScrollbarPlacement::Reserved;
-        let right = if reserved { BAR_RIGHT - GUTTER_WIDTH } else { BAR_RIGHT };
-        let (thumb_width, thumb_right) =
-            if active { (ACTIVE_THUMB_WIDTH, 3.) } else { (THUMB_WIDTH, 4.) };
+        let flush = scroll.scrollbar_flush();
+        let right = if reserved {
+            BAR_RIGHT - GUTTER_WIDTH
+        } else if flush {
+            0.
+        } else {
+            BAR_RIGHT
+        };
+        let (thumb_width, thumb_right) = if flush {
+            (if active { ACTIVE_THUMB_WIDTH } else { THUMB_WIDTH }, 0.)
+        } else if active {
+            (ACTIVE_THUMB_WIDTH, 3.)
+        } else {
+            (THUMB_WIDTH, 4.)
+        };
         let track_length = (geometry.viewport_height - MARGIN * 2.).max(0.);
         // Scrollbar hit areas sit on the overlay layer and claim mouse presses,
         // so a block hit shell cannot swallow the press that starts a drag.
@@ -323,7 +336,7 @@ impl Component for ScrollbarView {
                 })
                 .stacked(),
             )
-            .maybe_child(visible.then(|| {
+            .maybe_child((visible && scroll.scrollbar_track()).then(|| {
                 rect()
                     .position(Position::new_absolute().top(MARGIN).right(5.))
                     .width(Size::px(TRACK_WIDTH))
@@ -417,6 +430,8 @@ mod tests {
         content_height: f32,
         auto_hide: f32,
         placement: ScrollbarPlacement,
+        track: bool,
+        flush: bool,
     }
 
     fn fixture(viewport_height: f32, content_height: f32) -> Fixture {
@@ -425,13 +440,17 @@ mod tests {
             content_height,
             auto_hide: 0.,
             placement: ScrollbarPlacement::Overlay,
+            track: true,
+            flush: false,
         }
     }
 
     fn app(fixture: Fixture) -> impl IntoElement {
         let scroll = use_scroll()
             .with_auto_hide(fixture.auto_hide)
-            .with_scrollbar_placement(fixture.placement);
+            .with_scrollbar_placement(fixture.placement)
+            .with_scrollbar_track(fixture.track)
+            .with_scrollbar_flush(fixture.flush);
         let content = scroll.content(
             rect()
                 .width(Size::fill())
@@ -533,6 +552,22 @@ mod tests {
     }
 
     #[test]
+    fn trackless_flush_scrollbar_hugs_the_edge_and_hides_when_fitting() {
+        let mut overflowing = launch(Fixture { track: false, flush: true, ..fixture(100., 300.) });
+        overflowing.sync_and_update();
+        assert!(track_area(&overflowing).is_none());
+        let thumb = thumb_area(&overflowing).expect("thumb");
+        let right = thumb.origin.x + thumb.size.width;
+        assert!((right - VIEWPORT_WIDTH).abs() < 0.5, "thumb right was {right}");
+        assert_eq!(content_width(&overflowing), VIEWPORT_WIDTH);
+
+        let mut fitting = launch(Fixture { track: false, flush: true, ..fixture(100., 50.) });
+        fitting.sync_and_update();
+        assert!(thumb_area(&fitting).is_none());
+        assert_eq!(content_width(&fitting), VIEWPORT_WIDTH);
+    }
+
+    #[test]
     fn dragging_the_thumb_scrolls_and_stops_after_release() {
         let mut runner = launch(fixture(100., 300.));
         runner.sync_and_update();
@@ -545,26 +580,26 @@ mod tests {
         let x = (thumb.origin.x + thumb.size.width / 2.) as f64;
         let press_y = (thumb.origin.y + 10.) as f64;
 
-        runner.press_cursor((x, press_y));
+        runner.press_at((x, press_y));
         assert_eq!(label_area(&runner).origin.y, before);
 
-        runner.move_cursor((x, press_y + 22.));
+        runner.move_cursor_to((x, press_y + 22.));
         let moved = label_area(&runner).origin.y;
         assert_eq!(before - moved, 100.);
 
-        runner.move_cursor((x, press_y + 500.));
+        runner.move_cursor_to((x, press_y + 500.));
         let bottom = label_area(&runner).origin.y;
         assert_eq!(before - bottom, 200.);
 
-        runner.move_cursor((x, press_y - 500.));
+        runner.move_cursor_to((x, press_y - 500.));
         let top = label_area(&runner).origin.y;
         assert_eq!(top, before);
 
-        runner.move_cursor((x, press_y + 22.));
+        runner.move_cursor_to((x, press_y + 22.));
         let dragged = label_area(&runner).origin.y;
         assert_eq!(before - dragged, 100.);
-        runner.release_cursor((x, press_y + 22.));
-        runner.move_cursor((x, press_y + 200.));
+        runner.release_at((x, press_y + 22.));
+        runner.move_cursor_to((x, press_y + 200.));
         assert_eq!(label_area(&runner).origin.y, dragged);
     }
 
@@ -582,16 +617,16 @@ mod tests {
         let press = 200.;
         let expected = (press - MARGIN) / travel * range;
 
-        runner.press_cursor((x, press as f64));
+        runner.press_at((x, press as f64));
         let placed = label_area(&runner).origin.y;
         assert!((before - placed - expected).abs() < 0.01, "placed at {}", before - placed);
 
-        runner.move_cursor((x, (press + 10.) as f64));
+        runner.move_cursor_to((x, (press + 10.) as f64));
         let dragged = label_area(&runner).origin.y;
         assert!(before - dragged > expected + 20.);
 
-        runner.release_cursor((x, (press + 10.) as f64));
-        runner.move_cursor((x, (press + 30.) as f64));
+        runner.release_at((x, (press + 10.) as f64));
+        runner.move_cursor_to((x, (press + 30.) as f64));
         assert_eq!(label_area(&runner).origin.y, dragged);
     }
 
@@ -604,19 +639,19 @@ mod tests {
         runner.poll(Duration::from_millis(5), Duration::from_millis(25));
         assert!(track_area(&runner).is_some());
 
-        runner.scroll((50., 50.), (0., -20.));
+        runner.scroll_at((50., 50.), (0., -20.));
         runner.poll(Duration::from_millis(5), Duration::from_millis(200));
         assert!(track_area(&runner).is_none());
 
-        runner.move_cursor((50., 50.));
+        runner.move_cursor_to((50., 50.));
         runner.poll(Duration::from_millis(5), Duration::from_millis(30));
         assert!(track_area(&runner).is_some());
 
-        runner.move_cursor((195., 50.));
+        runner.move_cursor_to((195., 50.));
         runner.poll(Duration::from_millis(5), Duration::from_millis(220));
         assert!(track_area(&runner).is_some());
 
-        runner.move_cursor((50., 50.));
+        runner.move_cursor_to((50., 50.));
         runner.poll(Duration::from_millis(5), Duration::from_millis(220));
         assert!(track_area(&runner).is_none());
     }
@@ -629,9 +664,9 @@ mod tests {
         let x = (thumb.origin.x + thumb.size.width / 2.) as f64;
         let y = (thumb.origin.y + 10.) as f64;
 
-        runner.press_cursor((x, y));
-        runner.move_cursor((250., 250.));
-        runner.release_cursor((250., 250.));
+        runner.press_at((x, y));
+        runner.move_cursor_to((250., 250.));
+        runner.release_at((250., 250.));
         runner.poll(Duration::from_millis(5), Duration::from_millis(200));
         assert!(track_area(&runner).is_none());
     }

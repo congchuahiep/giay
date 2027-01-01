@@ -14,12 +14,17 @@ use freya::{
     winit::platform::windows::{BackdropType, WindowExtWindows},
 };
 use keymap::{HotkeyConfig, use_hotkey_area};
+use kubai_icons_freya::{KubaiIconsConfig, use_init_kubai_icons};
 use mark::{Markdown, TextMarks};
 use mention::{Mention, Person};
-use theme::use_window_theme;
+use slash_command::SlashCommand;
+use theme::ThemeColor;
+use theme_palette::use_window_theme;
 use toolbar::Toolbar;
 
 mod sample;
+mod slash_commands;
+mod theme_palette;
 
 fn main() {
     let performance = PerformanceProbe::new();
@@ -61,6 +66,7 @@ impl KeyExt for App {
 impl Component for App {
     fn render(&self) -> impl IntoElement {
         let theme = use_window_theme();
+        let mut icons = use_init_kubai_icons(KubaiIconsConfig::new());
 
         // The hotkey config is shared by every hotkey area in the window; the
         // global area handles actions that no inner area consumed.
@@ -70,9 +76,14 @@ impl Component for App {
         // The editing state is built once, when the window mounts; the toolbar,
         // the block list and the devtool window share it.
         let editor = use_hook(|| State::create_global(self.editor.clone()));
-        let _ = use_devtool_window(editor, self.performance.clone());
+        let _ = use_devtool_window(editor, self.performance.clone(), theme_palette::theme_for);
         let theme = theme.read();
-        let text_color = theme.color(ColorRole::TextPrimary);
+        let text_color = theme.color(ThemeColor::Text);
+        let icon_config = KubaiIconsConfig::new().color(text_color).size(18.);
+        let icons_changed = *icons.read() != icon_config;
+        if icons_changed {
+            *icons.write() = icon_config;
+        }
 
         let on_global_key_down = global_hotkeys.on_global_key_down();
 
@@ -85,11 +96,11 @@ impl Component for App {
             .padding(5.)
             .child(
                 rect()
-                    .background(theme.color(ColorRole::Background))
+                    .background(theme.color(ThemeColor::BgSurface))
                     .rounded()
                     .border(
                         Border::new()
-                            .fill(theme.color(ColorRole::Border))
+                            .fill(theme.color(ThemeColor::Border))
                             .width(1.)
                             .alignment(BorderAlignment::Outer),
                     )
@@ -137,6 +148,7 @@ fn registry() -> Registry {
         Box::new(Image::new()),
         Box::new(ImageCaption),
         Box::new(Mention::new(people())),
+        Box::new(SlashCommand::new().with_items(slash_commands::items())),
         Box::new(TextMarks),
         Box::new(Markdown),
     ])

@@ -5,6 +5,7 @@ use editor::{
     GraphemeOffset, HtmlElement, Plugin, Point, block_selection_fill, focus_ring,
 };
 use freya::prelude::*;
+use theme::ThemeColor;
 
 /// The kind of a divider.
 pub const KIND: BlockType = BlockType::new("divider");
@@ -84,7 +85,7 @@ impl BlockPlugin for Divider {
     }
 
     fn render(&self, parts: BlockParts<'_>) -> Element {
-        let line = parts.theme.color(ColorRole::Border);
+        let line = parts.theme.color(ThemeColor::Border);
 
         Element::from(
             rect()
@@ -125,9 +126,9 @@ mod tests {
         BlockData, BlockId, BlockPlugin, BlockType, Document, Editor, EditorView, GraphemeOffset,
         Key, NamedKey, Plugin, Point, Registry, Schema,
     };
-    use freya::components::Theme;
     use freya::elements::paragraph::Paragraph;
     use freya_testing::prelude::*;
+    use theme::{Theme, ThemeColor, ThemeMode};
 
     /// The kind the editor falls back to.
     const TEXT: BlockType = BlockType::new("text");
@@ -197,6 +198,17 @@ mod tests {
         assert!(Divider::new().rule().is_void);
     }
 
+    fn test_theme() -> Theme {
+        Theme::new(
+            ThemeMode::Light,
+            &[
+                (ThemeColor::BgHighlight, Color::from_rgb(40, 80, 120)),
+                (ThemeColor::Border, Color::from_rgb(120, 120, 120)),
+                (ThemeColor::Focus, Color::from_rgb(35, 131, 226)),
+            ],
+        )
+    }
+
     #[test]
     fn a_focused_divider_is_selected_as_a_block_and_keeps_its_caret_hidden() {
         let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Divider::new())]);
@@ -220,7 +232,7 @@ mod tests {
             (400., 300.).into(),
             move |runner| {
                 runner.provide_root_context(|| {
-                    let state = State::create(light_theme());
+                    let state = State::create(test_theme());
                     *theme_state.borrow_mut() = Some(state);
                     state
                 });
@@ -231,9 +243,9 @@ mod tests {
         sync(&mut runner);
         let theme_state = *theme_handle.borrow().as_ref().unwrap();
         let theme = theme_state.read();
-        let primary = theme.color(ColorRole::Primary);
-        let highlight = theme.color(ColorRole::TextHighlight);
-        let border = theme.color(ColorRole::Border);
+        let primary = theme.color(ThemeColor::Focus);
+        let highlight = theme.color(ThemeColor::BgHighlight);
+        let border = theme.color(ThemeColor::Border);
         drop(theme);
         assert_eq!(line_color(&runner), Some(border));
         assert!(selection_fill_area(&runner, highlight).is_none());
@@ -246,7 +258,7 @@ mod tests {
                     .map(|_| node.layout().area)
             })
             .expect("divider box");
-        runner.click_cursor((
+        runner.click_at((
             (divider_box.origin.x + divider_box.size.width / 2.) as f64,
             (divider_box.origin.y + divider_box.size.height / 2.) as f64,
         ));
@@ -256,7 +268,7 @@ mod tests {
         assert!(focus_ring_area(&runner, primary).is_some());
 
         let before = paragraph_area(&runner, "before").expect("before paragraph");
-        runner.click_cursor((
+        runner.click_at((
             (before.origin.x + before.size.width / 2.) as f64,
             (before.origin.y + before.size.height / 2.) as f64,
         ));

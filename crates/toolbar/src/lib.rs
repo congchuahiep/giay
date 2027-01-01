@@ -7,6 +7,7 @@ use block_toc::KIND as TOC;
 use editor::{BlockAttrs, Editor, MarkType};
 use freya::prelude::*;
 use mark::{BOLD, CODE, ITALIC, STRIKETHROUGH};
+use theme::{ThemeColor, use_theme};
 use ui::{Button, PressScaleExt};
 
 /// The formatting toolbar above the block list.
@@ -37,10 +38,10 @@ impl Component for Toolbar {
         let (text_color, muted_color, background, border) = {
             let theme = theme.read();
             (
-                theme.color(ColorRole::TextPrimary),
-                theme.color(ColorRole::TextSecondary),
-                theme.color(ColorRole::Background),
-                theme.color(ColorRole::Border),
+                theme.color(ThemeColor::Text),
+                theme.color(ThemeColor::TextSecondary),
+                theme.color(ThemeColor::BgPopup),
+                theme.color(ThemeColor::Border),
             )
         };
 

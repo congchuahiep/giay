@@ -287,10 +287,20 @@ mod tests {
         BlockData, BlockRule, BlockType, ChildrenRule, Document, GraphemeOffset, MarkType,
     };
     use crate::plugin::{BlockParts, BlockPlugin, Plugin, Registry};
-    use freya::components::Theme;
     use freya::elements::paragraph::Paragraph;
     use freya_testing::prelude::*;
     use keymap::{HotkeyAction, KeyChord, use_hotkey};
+    use theme::{Theme, ThemeColor, ThemeMode};
+
+    fn test_theme() -> Theme {
+        Theme::new(
+            ThemeMode::Light,
+            &[
+                (ThemeColor::BgHighlight, Color::from_rgb(40, 80, 120)),
+                (ThemeColor::Text, Color::from_rgb(30, 30, 30)),
+            ],
+        )
+    }
 
     const TEXT: BlockType = BlockType::new("test_text");
     const VOID: BlockType = BlockType::new("test_void");
@@ -485,7 +495,7 @@ mod tests {
             },
             size.into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(test_theme()));
                 runner.provide_root_context(move || {
                     let state = State::create(editor.clone());
                     *state_handle.borrow_mut() = Some(state);
@@ -523,7 +533,7 @@ mod tests {
     fn click_area(runner: &mut TestingRunner, area: Area) {
         let x = (area.origin.x + area.size.width / 2.) as f64;
         let y = (area.origin.y + area.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -557,7 +567,7 @@ mod tests {
             },
             (400., 300.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(test_theme()));
                 runner.provide_root_context(|| State::create(editor.clone()));
             },
             1.,
@@ -639,7 +649,7 @@ mod tests {
         let blocks: Vec<_> =
             (0..30).map(|index| BlockData::from_text(TEXT, &format!("short {index}"))).collect();
         let mut runner = launch(blocks, (360., 300.));
-        runner.scroll((180., 150.), (0., -100.));
+        runner.scroll_at((180., 150.), (0., -100.));
         for _ in 0..2 {
             runner.sync_and_update();
         }
@@ -667,7 +677,7 @@ mod tests {
             .find(|(_, area)| area.origin.y < 300. && area.origin.y + area.size.height > 300.)
             .expect("clipped block");
         let click_y = ((clipped.1.origin.y + 300.) / 2.) as f64;
-        runner.click_cursor((20., click_y));
+        runner.click_at((20., click_y));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -711,14 +721,14 @@ mod tests {
         let mut runner = launch(blocks, (360., 300.));
         let before = paragraph_area(&runner, "short 0").expect("first block");
 
-        runner.press_cursor((350., 10.));
-        runner.move_cursor((350., 40.));
+        runner.press_at((350., 10.));
+        runner.move_cursor_to((350., 40.));
         runner.sync_and_update();
         let dragged = paragraph_area(&runner, "short 0").expect("first block");
         assert!(before.origin.y - dragged.origin.y > 0.);
 
-        runner.release_cursor((350., 40.));
-        runner.move_cursor((350., 100.));
+        runner.release_at((350., 40.));
+        runner.move_cursor_to((350., 100.));
         assert_eq!(
             paragraph_area(&runner, "short 0").expect("first block").origin.y,
             dragged.origin.y,
@@ -747,7 +757,7 @@ mod tests {
             (400., 300.).into(),
             move |runner| {
                 runner.provide_root_context(|| {
-                    let state = State::create(light_theme());
+                    let state = State::create(test_theme());
                     *theme_state.borrow_mut() = Some(state);
                     state
                 });
@@ -759,7 +769,7 @@ mod tests {
             runner.sync_and_update();
         }
         let theme_state = *theme_handle.borrow().as_ref().expect("theme state");
-        let highlight = theme_state.read().color(ColorRole::TextHighlight);
+        let highlight = theme_state.read().color(ThemeColor::BgHighlight);
 
         {
             let mut editor = state.write();
@@ -848,8 +858,10 @@ mod tests {
         );
         let paragraph = paragraph_area(&runner, "one").expect("paragraph");
 
-        runner
-            .move_cursor((f64::from(paragraph.origin.x - 2.), f64::from(paragraph.origin.y + 8.)));
+        runner.move_cursor_to((
+            f64::from(paragraph.origin.x - 2.),
+            f64::from(paragraph.origin.y + 8.),
+        ));
         for _ in 0..2 {
             runner.sync_and_update();
         }
@@ -901,7 +913,7 @@ mod tests {
         let first = paragraph_area(&runner, "one").expect("paragraph");
         assert!((first.origin.x - 104.).abs() < 1.);
 
-        runner.click_cursor((20., 650.));
+        runner.click_at((20., 650.));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -954,11 +966,11 @@ mod tests {
         let first_id = state.read().document().blocks()[0].id();
         let second_id = state.read().document().blocks()[1].id();
 
-        runner.click_cursor((2., 2.));
+        runner.click_at((2., 2.));
         runner.sync_and_update();
         assert_eq!(state.read().caret(), Point { block_id: first_id, index: GraphemeOffset::ZERO });
 
-        runner.click_cursor((
+        runner.click_at((
             (first.origin.x + first.size.width + 2.) as f64,
             (first.origin.y + first.size.height + 2.) as f64,
         ));
@@ -969,11 +981,11 @@ mod tests {
         );
 
         let boundary = first.origin.y + first.size.height + 4.;
-        runner.click_cursor((5., (boundary - 1.) as f64));
+        runner.click_at((5., (boundary - 1.) as f64));
         runner.sync_and_update();
         assert_eq!(state.read().caret().block_id, first_id);
 
-        runner.click_cursor((5., (boundary + 1.) as f64));
+        runner.click_at((5., (boundary + 1.) as f64));
         runner.sync_and_update();
         assert_eq!(
             state.read().caret(),
@@ -986,7 +998,7 @@ mod tests {
         let blocks: Vec<_> =
             (0..12).map(|index| BlockData::from_text(TEXT, &format!("short {index}"))).collect();
         let (mut runner, state) = launch_with_state(blocks, default_registry(), (360., 300.));
-        runner.scroll((180., 150.), (0., -100.));
+        runner.scroll_at((180., 150.), (0., -100.));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -994,7 +1006,7 @@ mod tests {
         let paragraph = paragraph_area(&runner, "short 3").expect("third paragraph");
         assert!(paragraph.origin.y > 4.);
 
-        runner.click_cursor(((paragraph.origin.x + 6.) as f64, (paragraph.origin.y - 2.) as f64));
+        runner.click_at(((paragraph.origin.x + 6.) as f64, (paragraph.origin.y - 2.) as f64));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1012,7 +1024,7 @@ mod tests {
         let pad_x = paragraph.origin.x + 10.;
         let pad_y = paragraph.origin.y - 2.;
 
-        runner.press_cursor((pad_x as f64, pad_y as f64));
+        runner.press_at((pad_x as f64, pad_y as f64));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1021,7 +1033,7 @@ mod tests {
         let anchor = pressed.0;
         assert_eq!(anchor.block_id, state.read().document().blocks()[0].id());
 
-        runner.move_cursor(((pad_x + 20.) as f64, pad_y as f64));
+        runner.move_cursor_to(((pad_x + 20.) as f64, pad_y as f64));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1029,7 +1041,7 @@ mod tests {
 
         let focus_x = (paragraph.origin.x + paragraph.size.width - 2.) as f64;
         let focus_y = (paragraph.origin.y + paragraph.size.height / 2.) as f64;
-        runner.move_cursor((focus_x, focus_y));
+        runner.move_cursor_to((focus_x, focus_y));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1038,7 +1050,7 @@ mod tests {
         assert_eq!(start.block_id, end.block_id);
         assert!(end.index > start.index);
 
-        runner.release_cursor((focus_x, focus_y));
+        runner.release_at((focus_x, focus_y));
         runner.sync_and_update();
     }
 
@@ -1052,7 +1064,7 @@ mod tests {
         let first = paragraph_area(&runner, "one").expect("first paragraph");
         let first_id = state.read().document().blocks()[0].id();
 
-        runner.click_cursor((200., 650.));
+        runner.click_at((200., 650.));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1071,7 +1083,7 @@ mod tests {
 
         click_area(&mut runner, first);
         assert_eq!(state.read().caret().block_id, first_id);
-        runner.click_cursor((200., 650.));
+        runner.click_at((200., 650.));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1087,7 +1099,7 @@ mod tests {
         let (mut runner, _) = launch_with_state(blocks, default_registry(), (400., 300.));
         let first = paragraph_area(&runner, "short 0").expect("first paragraph");
 
-        runner.scroll((200., 150.), (0., -1000.));
+        runner.scroll_at((200., 150.), (0., -1000.));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1107,7 +1119,7 @@ mod tests {
         let outer = paragraph_area(&runner, "outer").expect("outer paragraph");
         let child = paragraph_area(&runner, "child").expect("child paragraph");
 
-        runner.click_cursor((
+        runner.click_at((
             (child.origin.x - 10.) as f64,
             (child.origin.y + child.size.height / 2.) as f64,
         ));
@@ -1116,7 +1128,7 @@ mod tests {
         }
         assert_eq!(state.read().caret(), Point { block_id: child_id, index: GraphemeOffset::ZERO });
 
-        runner.click_cursor((
+        runner.click_at((
             (outer.origin.x - 10.) as f64,
             (outer.origin.y + outer.size.height / 2.) as f64,
         ));
@@ -1141,13 +1153,13 @@ mod tests {
         let child_top = child.origin.y;
         assert!(child_top > outer_bottom);
 
-        runner.click_cursor((x, (outer_bottom + 1.) as f64));
+        runner.click_at((x, (outer_bottom + 1.) as f64));
         for _ in 0..4 {
             runner.sync_and_update();
         }
         assert_eq!(state.read().caret(), Point { block_id: outer_id, index: GraphemeOffset::ZERO });
 
-        runner.click_cursor((x, (child_top - 1.) as f64));
+        runner.click_at((x, (child_top - 1.) as f64));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1174,7 +1186,7 @@ mod tests {
         let inner_paragraph = paragraph_area(&runner, "inner").expect("inner paragraph");
         let deep = paragraph_area(&runner, "deep").expect("deep paragraph");
 
-        runner.click_cursor((
+        runner.click_at((
             (deep.origin.x - 35.) as f64,
             (deep.origin.y + deep.size.height / 2.) as f64,
         ));
@@ -1183,7 +1195,7 @@ mod tests {
         }
         assert_eq!(state.read().caret().block_id, deep_id);
 
-        runner.click_cursor((
+        runner.click_at((
             (deep.origin.x - 10.) as f64,
             (inner_paragraph.origin.y + inner_paragraph.size.height / 2.) as f64,
         ));
@@ -1206,7 +1218,7 @@ mod tests {
         };
         let empty = paragraph_area(&runner, "").expect("empty paragraph");
 
-        runner.click_cursor((
+        runner.click_at((
             (empty.origin.x - 10.) as f64,
             (empty.origin.y + empty.size.height / 2.) as f64,
         ));
@@ -1224,7 +1236,7 @@ mod tests {
         container.children.push(BlockData::from_text(TEXT, "child"));
         blocks.push(container);
         let (mut runner, state) = launch_with_state(blocks, default_registry(), (360., 300.));
-        runner.scroll((180., 150.), (0., -200.));
+        runner.scroll_at((180., 150.), (0., -200.));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1236,7 +1248,7 @@ mod tests {
         let child = paragraph_area(&runner, "child").expect("child paragraph");
         assert!(child.origin.y > 4., "scrolled child is at {}", child.origin.y);
 
-        runner.click_cursor((
+        runner.click_at((
             (child.origin.x - 10.) as f64,
             (child.origin.y + child.size.height / 2.) as f64,
         ));
@@ -1259,7 +1271,7 @@ mod tests {
         let child = paragraph_area(&runner, "child").expect("child paragraph");
         let click_y = child.origin.y + child.size.height + 10.;
 
-        runner.click_cursor((150., click_y as f64));
+        runner.click_at((150., click_y as f64));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1291,7 +1303,7 @@ mod tests {
         let child_id = state.read().document().blocks()[0].children()[0].id();
         let click_y = child.origin.y + child.size.height + 10.;
 
-        runner.click_cursor((150., click_y as f64));
+        runner.click_at((150., click_y as f64));
         for _ in 0..4 {
             runner.sync_and_update();
         }
@@ -1302,6 +1314,99 @@ mod tests {
         assert_eq!(blocks[0].children()[0].id(), child_id);
     }
 
+    const MARGINED: BlockType = BlockType::new("test_margined");
+    const MARKER: Color = Color::from_rgb(1, 2, 3);
+
+    struct MarginedBlock;
+
+    impl Plugin for MarginedBlock {
+        fn block_at(&self) -> Option<&dyn BlockPlugin> {
+            Some(self)
+        }
+
+        fn overlay(
+            &self,
+            editor: State<Editor>,
+            _theme: &Theme,
+            geometry: &CaretSelection,
+        ) -> Option<Element> {
+            let state = editor.read();
+            let caret = state.caret();
+            let text = state.block_text(caret.block_id)?;
+            let anchor = geometry.caret(caret.block_id, caret.index, &text)?;
+            drop(state);
+
+            Some(
+                rect()
+                    .position(Position::new_global().left(anchor.origin.x).top(anchor.origin.y))
+                    .width(Size::px(1.))
+                    .height(Size::px(anchor.size.height))
+                    .background(MARKER)
+                    .into_element(),
+            )
+        }
+    }
+
+    impl BlockPlugin for MarginedBlock {
+        fn kind(&self) -> BlockType {
+            MARGINED
+        }
+
+        fn render(&self, parts: BlockParts<'_>) -> Element {
+            Element::from(parts.text.font_size(36.).margin(Gaps::new(24., 0., 4., 0.)))
+        }
+    }
+
+    #[test]
+    fn the_caret_anchor_ignores_the_paragraph_margin() {
+        let registry = Registry::new(vec![Box::new(MarginedBlock)]);
+        let mut editor = Editor::new(
+            Document::from_blocks([BlockData::from_text(MARGINED, "Xin chào /")]),
+            registry.schema(MARGINED),
+        );
+        let block = editor.document().blocks()[0].id();
+        let end = editor.block_len(block).unwrap();
+        editor.place_caret(Point { block_id: block, index: end }, false);
+        let (mut runner, _) = TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                rect().expanded().child(EditorView::new(editor, registry))
+            },
+            (500., 300.).into(),
+            move |runner| {
+                runner.provide_root_context(|| State::create(test_theme()));
+                runner.provide_root_context(move || State::create(editor.clone()));
+            },
+            1.,
+        );
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+
+        let paragraph = runner
+            .find(|node, element| {
+                Paragraph::try_downcast(element).map(|_| node.layout().visible_area())
+            })
+            .expect("paragraph");
+        let marker = runner
+            .find(|node, element| {
+                Rect::try_downcast(element)
+                    .filter(|rect| rect.style.background.as_color() == Some(MARKER))
+                    .map(|_| node.layout().area)
+            })
+            .expect("caret marker");
+
+        assert!(
+            marker.origin.y >= paragraph.origin.y - 0.5,
+            "marker {marker:?} above visible paragraph {paragraph:?}"
+        );
+        assert!(
+            marker.origin.y < paragraph.origin.y + paragraph.size.height,
+            "marker {marker:?} below visible paragraph {paragraph:?}"
+        );
+    }
+
     #[test]
     fn a_root_blank_bottom_inserts_after_an_empty_non_default_block() {
         let (mut runner, state) = launch_with_state(
@@ -1310,7 +1415,7 @@ mod tests {
             (400., 700.),
         );
 
-        runner.click_cursor((200., 600.));
+        runner.click_at((200., 600.));
         for _ in 0..4 {
             runner.sync_and_update();
         }

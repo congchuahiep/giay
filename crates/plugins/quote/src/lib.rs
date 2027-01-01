@@ -5,6 +5,7 @@ use editor::{
     ChildrenRule, Editor, GraphemeOffset, HtmlElement, Plugin, Point,
 };
 use freya::prelude::*;
+use theme::ThemeColor;
 
 /// The kind of a quote.
 pub const KIND: BlockType = BlockType::new("quote");
@@ -87,7 +88,7 @@ impl BlockPlugin for Quote {
     }
 
     fn render(&self, parts: BlockParts<'_>) -> Element {
-        let bar = parts.theme.color(ColorRole::TextSecondary);
+        let bar = parts.theme.color(ThemeColor::TextSecondary);
         let text = Element::from(parts.text.line_height(BODY_LINE_HEIGHT));
 
         Element::from(QuoteBody { bar, text, children: parts.children })
@@ -148,6 +149,7 @@ mod tests {
     };
     use freya::elements::paragraph::Paragraph;
     use freya_testing::prelude::*;
+    use theme::{Theme, ThemeMode};
 
     const TEXT: BlockType = BlockType::new("text");
 
@@ -213,7 +215,7 @@ mod tests {
             },
             (400., 300.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(Theme::new(ThemeMode::Light, &[])));
                 runner.provide_root_context(|| State::create(editor.clone()));
             },
             1.,
@@ -302,7 +304,7 @@ mod tests {
             },
             (400., 300.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(Theme::new(ThemeMode::Light, &[])));
                 runner.provide_root_context(move || {
                     let state = State::create(editor.clone());
                     *state_handle.borrow_mut() = Some(state);
@@ -326,7 +328,7 @@ mod tests {
             .expect("quote child paragraph");
         let state = (*state_slot.borrow()).expect("editor state");
 
-        runner.click_cursor((
+        runner.click_at((
             (child.origin.x - 8.) as f64,
             (child.origin.y + child.size.height / 2.) as f64,
         ));

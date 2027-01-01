@@ -7,7 +7,7 @@ publish = false
 [features]
 dev = ["devtools", "hotreload"]
 devtools = ["freya/devtools"]
-hotreload = ["freya/hotreload"]
+hotreload = ["freya/hotpath"]
 
 [dependencies]
 freya.workspace = true

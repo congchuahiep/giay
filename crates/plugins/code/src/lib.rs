@@ -1,12 +1,12 @@
 //! The code block kind: monospace text in a framed surface, with syntax colors
 //! and a language picker, where Enter and Tab write inside the block.
 
+mod colors;
 pub mod hotkeys;
 mod lang;
-mod theme;
 mod view;
 
-pub use theme::CodeColor;
+pub use colors::CodeColor;
 
 use view::CodeView;
 
@@ -16,6 +16,7 @@ use editor::{
     slice_graphemes,
 };
 use freya::prelude::*;
+use theme::Theme;
 
 /// The kind of a code block.
 pub const KIND: BlockType = BlockType::new("code");
@@ -265,6 +266,7 @@ mod tests {
     use super::*;
     use editor::{BlockData, BlockId, Document, Editor, EditorView, Registry, Schema};
     use freya_testing::prelude::{KeyboardEventName, PlatformEvent, TestingRunner};
+    use theme::ThemeMode;
 
     fn editor() -> Editor {
         Editor::new(Document::new(KIND), Schema::new(BlockType::new("text")))
@@ -497,7 +499,7 @@ mod tests {
             },
             (500., 400.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(Theme::new(ThemeMode::Light, &[])));
                 runner.provide_root_context(|| State::create(editor.clone()))
             },
             1.,

@@ -5,16 +5,18 @@
 //! there is no state that can drift out of sync with the document.
 
 use std::cell::RefCell;
-use std::ops::Range;
 use std::rc::Rc;
 
 use editor::{
-    AtomPlugin, AtomType, BlockAttrs, BlockId, CaretSelection, Editor, GraphemeOffset, InlineAtom,
-    Key, Modifiers, NamedKey, Plugin, Point, len_graphemes, slice_graphemes,
+    AtomPlugin, AtomType, BlockAttrs, CaretSelection, Editor, InlineAtom, Key, Modifiers, NamedKey,
+    Plugin, Point,
 };
 use freya::prelude::*;
+use plugin_utils::{QueryAtCaret as Query, TriggerActivation};
+use theme::{Theme, ThemeColor, use_theme};
 use ui_behaviours::{
-    Listbox, Popup, Scroll, ScrollPadding, use_listbox, use_popup, use_scroll, use_scroll_reveal,
+    Listbox, Popup, Scroll, ScrollPadding, use_hover, use_listbox, use_popup, use_scroll,
+    use_scroll_reveal,
 };
 
 /// The kind every mention atom carries.
@@ -44,11 +46,12 @@ pub fn atom(person: &Person) -> InlineAtom {
 pub struct Mention {
     people: Vec<Person>,
     controls: Rc<RefCell<Option<Controls>>>,
+    trigger: TriggerActivation,
 }
 
 impl Mention {
     pub fn new(people: Vec<Person>) -> Self {
-        Self { people, controls: Rc::new(RefCell::new(None)) }
+        Self { people, controls: Rc::new(RefCell::new(None)), trigger: TriggerActivation::new("@") }
     }
 }
 
@@ -65,7 +68,7 @@ impl Plugin for Mention {
     }
 
     fn on_key(&self, editor: &mut Editor, key: &Key, modifiers: Modifiers) -> bool {
-        let Some(query) = query(editor) else {
+        let Some(query) = self.trigger.current(editor) else {
             return false;
         };
         let controls = *self.controls.borrow();
@@ -78,6 +81,7 @@ impl Plugin for Mention {
 
         if *key == Key::Named(NamedKey::Escape) {
             controls.popup.close();
+            self.trigger.dismiss();
             return true;
         }
 
@@ -92,7 +96,11 @@ impl Plugin for Mention {
             else {
                 return false;
             };
-            return choose(editor, &query, person);
+            let chosen = choose(editor, &query, person);
+            if chosen {
+                self.trigger.dismiss();
+            }
+            return chosen;
         }
 
         false
@@ -106,7 +114,7 @@ impl Plugin for Mention {
     ) -> Option<Element> {
         let (query, text) = {
             let state = editor.read();
-            let query = query(&state)?;
+            let query = self.trigger.update(&state)?;
             let text = state.block_text(query.block)?;
             (query, text)
         };
@@ -126,50 +134,17 @@ impl AtomPlugin for Mention {
 
     fn render(&self, atom: &InlineAtom, theme: &Theme) -> Element {
         rect()
-            .background(theme.color(ColorRole::SurfaceSecondary))
+            .background(theme.color(ThemeColor::BgHover))
             .corner_radius(4.)
             .padding(Gaps::new(1., 4., 1., 4.))
-            .color(theme.color(ColorRole::Primary))
+            .color(theme.color(ThemeColor::TextAccent))
             .child(atom.text().to_string())
             .into_element()
     }
 }
 
-/// The `@word` the caret is inside, and the range it covers.
-#[derive(Clone, Debug, PartialEq)]
-struct Query {
-    block: BlockId,
-    range: Range<GraphemeOffset>,
-    text: String,
-}
-
-/// The query before the caret, when the caret sits inside `@word`.
-///
-/// The `@` counts only at the start of the block or after whitespace, so an
-/// address in the middle of a word does not open the list. A block that stores
-/// its text as written has no query at all.
-fn query(editor: &Editor) -> Option<Query> {
-    if editor.is_verbatim_at_caret() {
-        return None;
-    }
-
-    let caret = editor.caret();
-    let index = editor.caret_offset_in(caret.block_id)?;
-    let text = editor.block_text(caret.block_id)?;
-    let before = slice_graphemes(&text, GraphemeOffset::ZERO..index);
-    let at = before.rfind('@')?;
-    let word = &before[at + '@'.len_utf8()..];
-
-    if word.chars().any(char::is_whitespace) {
-        return None;
-    }
-    if at > 0 && !before[..at].chars().next_back().is_some_and(char::is_whitespace) {
-        return None;
-    }
-
-    let start = GraphemeOffset::new(len_graphemes(&before[..at]));
-    Some(Query { block: caret.block_id, range: start..index, text: word.to_string() })
-}
+/// Number of rows PageUp and PageDown move by in the menu.
+const PAGE_ROWS: usize = 7;
 
 /// The people whose name starts with `text`, ignoring case.
 fn matching<'a>(people: &'a [Person], text: &str) -> Vec<&'a Person> {
@@ -215,7 +190,7 @@ impl Component for MentionMenu {
         let popup = use_popup().with_anchor(self.anchor);
         let matches: Vec<Person> =
             matching(&self.people, &self.query.text).into_iter().cloned().collect();
-        let listbox = use_listbox(matches.len());
+        let listbox = use_listbox(matches.len()).with_page_size(PAGE_ROWS);
         let scroll = use_scroll();
         let controls = Controls { listbox, popup };
         let slot = self.controls.clone();
@@ -238,9 +213,9 @@ impl Component for MentionMenu {
                     .width(Size::px(240.))
                     .padding(6.)
                     .corner_radius(10.)
-                    .background(theme.color(ColorRole::SurfaceSecondary))
-                    .border(Border::new().fill(theme.color(ColorRole::Border)).width(1.))
-                    .color(theme.color(ColorRole::TextPrimary))
+                    .background(theme.color(ThemeColor::BgPopup))
+                    .border(Border::new().fill(theme.color(ThemeColor::Border)).width(1.))
+                    .color(theme.color(ThemeColor::Text))
                     .child(
                         scroll.viewport(
                             rect().width(Size::fill()).max_height(Size::px(240.)).child(
@@ -276,7 +251,7 @@ impl Component for MentionMenu {
                                         .maybe_child(matches.is_empty().then(|| {
                                             rect()
                                                 .padding(Gaps::new(6., 8., 6., 8.))
-                                                .color(theme.color(ColorRole::TextSecondary))
+                                                .color(theme.color(ThemeColor::TextSecondary))
                                                 .child(format!(
                                                     "Không có ai tên @{}",
                                                     self.query.text
@@ -321,24 +296,30 @@ impl KeyExt for MentionRow {
 
 impl Component for MentionRow {
     fn render(&self) -> impl IntoElement {
+        let hover = use_hover();
         let theme = use_theme();
         let theme = theme.read();
         let reveal = use_scroll_reveal(self.scroll, self.highlighted, ScrollPadding::all(8.));
         let on_press = self.on_press.clone();
+        let background = if self.highlighted {
+            theme.color(ThemeColor::BgSelected)
+        } else if hover.is_hovered() {
+            theme.color(ThemeColor::BgHover)
+        } else {
+            Color::TRANSPARENT
+        };
 
         reveal.attach(
-            rect()
-                .width(Size::fill())
-                .padding(Gaps::new(6., 8., 6., 8.))
-                .corner_radius(6.)
-                .cursor(CursorIcon::Pointer)
-                .background(if self.highlighted {
-                    theme.color(ColorRole::TextHighlight)
-                } else {
-                    Color::TRANSPARENT
-                })
-                .on_press(move |event| on_press.call(event))
-                .child(format!("@{}", self.person.name)),
+            hover.attach(
+                rect()
+                    .width(Size::fill())
+                    .padding(Gaps::new(6., 8., 6., 8.))
+                    .corner_radius(6.)
+                    .cursor(CursorIcon::Pointer)
+                    .background(background)
+                    .on_press(move |event| on_press.call(event))
+                    .child(format!("@{}", self.person.name)),
+            ),
         )
     }
 
@@ -366,13 +347,32 @@ fn choose(editor: &mut Editor, query: &Query, person: &Person) -> bool {
 mod tests {
     use super::*;
     use editor::{
-        BlockData, BlockPlugin, BlockRule, BlockType, Document, EditorView, Point, Registry, Schema,
+        BlockData, BlockPlugin, BlockRule, BlockType, Document, EditorView, GraphemeOffset, Point,
+        Registry, Schema, len_graphemes,
     };
     use freya::elements::paragraph::Paragraph;
     use freya_testing::prelude::*;
+    use theme::ThemeMode;
+
+    fn test_theme() -> Theme {
+        Theme::new(
+            ThemeMode::Light,
+            &[
+                (ThemeColor::BgPopup, Color::from_rgb(250, 250, 250)),
+                (ThemeColor::BgHover, Color::from_rgb(239, 239, 238)),
+                (ThemeColor::BgSelected, Color::from_rgb(200, 220, 240)),
+                (ThemeColor::Text, Color::from_rgb(30, 30, 30)),
+                (ThemeColor::TextAccent, Color::from_rgb(20, 100, 200)),
+            ],
+        )
+    }
 
     /// A kind the editor knows nothing about.
     const TEXT: BlockType = BlockType::new("text");
+
+    fn query(editor: &Editor) -> Option<Query> {
+        Query::at(editor, "@")
+    }
 
     fn person(id: &str, name: &str) -> Person {
         Person { id: id.to_string(), name: name.to_string() }
@@ -555,7 +555,7 @@ mod tests {
             },
             (500., 400.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(test_theme()));
                 runner.provide_root_context(|| State::create(editor.clone()))
             },
             1.,
@@ -575,7 +575,7 @@ mod tests {
             (500., 400.).into(),
             move |runner| {
                 runner.provide_root_context(|| {
-                    let theme = State::create(light_theme());
+                    let theme = State::create(test_theme());
                     *captured.borrow_mut() = Some(theme);
                     theme
                 });
@@ -613,7 +613,7 @@ mod tests {
         let area = paragraph_area(runner);
         let x = (area.origin.x + area.size.width / 2.) as f64;
         let y = (area.origin.y + area.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         for _ in 0..3 {
             runner.sync_and_update();
         }
@@ -623,7 +623,7 @@ mod tests {
         let area = paragraph_area(runner);
         let x = (area.origin.x + area.size.width - 2.) as f64;
         let y = (area.origin.y + area.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         for _ in 0..3 {
             runner.sync_and_update();
         }
@@ -701,14 +701,14 @@ mod tests {
         sync(&mut runner);
         let before = label_area(&runner, "@Alice").expect("mention item");
 
-        runner.scroll((300., 250.), (0., -40.));
+        runner.scroll_at((300., 250.), (0., -40.));
         sync(&mut runner);
         let after = label_area(&runner, "@Alice").expect("mention item");
         assert!(after.origin.y < before.origin.y, "before={before:?} after={after:?}");
     }
 
     #[test]
-    fn moving_the_caret_into_an_existing_query_opens_the_popup() {
+    fn moving_the_caret_into_an_existing_query_does_not_open_the_popup() {
         let registry = Registry::new(vec![Box::new(TextBlock), Box::new(Mention::new(people()))]);
         let mut editor = Editor::new(
             Document::from_blocks([
@@ -724,7 +724,51 @@ mod tests {
         click_paragraph_end(&mut runner);
         sync(&mut runner);
 
-        assert!(label_area(&runner, "@Alice").is_some());
+        assert!(label_area(&runner, "@Alice").is_none());
+    }
+
+    #[test]
+    fn hovering_a_mention_item_uses_the_hover_surface() {
+        let editor =
+            Editor::new(Document::from_blocks([BlockData::from_text(TEXT, "")]), Schema::new(TEXT));
+        let (mut runner, _, theme) = launch_with_theme(editor);
+        sync(&mut runner);
+        click_paragraph(&mut runner);
+
+        runner.write_text("@");
+        sync(&mut runner);
+        let hover = theme.read().color(ThemeColor::BgHover);
+        let before = highlight_areas(&runner, hover).len();
+        let item = label_area(&runner, "@Bảo").expect("bao item");
+        let x = (item.origin.x + item.size.width / 2.) as f64;
+        let y = (item.origin.y + item.size.height / 2.) as f64;
+        runner.move_cursor_to((x, y));
+        sync(&mut runner);
+
+        assert!(highlight_areas(&runner, hover).len() > before);
+    }
+
+    #[test]
+    fn the_selected_mention_row_keeps_the_selected_surface_while_hovered() {
+        let editor =
+            Editor::new(Document::from_blocks([BlockData::from_text(TEXT, "")]), Schema::new(TEXT));
+        let (mut runner, _, theme) = launch_with_theme(editor);
+        sync(&mut runner);
+        click_paragraph(&mut runner);
+
+        runner.write_text("@");
+        sync(&mut runner);
+        let selected = theme.read().color(ThemeColor::BgSelected);
+        let hover = theme.read().color(ThemeColor::BgHover);
+        assert_eq!(highlight_areas(&runner, selected).len(), 1);
+        let item = label_area(&runner, "@Alice").expect("alice item");
+        let x = (item.origin.x + item.size.width / 2.) as f64;
+        let y = (item.origin.y + item.size.height / 2.) as f64;
+        runner.move_cursor_to((x, y));
+        sync(&mut runner);
+
+        assert_eq!(highlight_areas(&runner, selected).len(), 1);
+        assert!(highlight_areas(&runner, hover).is_empty());
     }
 
     #[test]
@@ -740,7 +784,7 @@ mod tests {
 
         runner.write_text("@");
         sync(&mut runner);
-        let highlight = theme.read().color(ColorRole::TextHighlight);
+        let highlight = theme.read().color(ThemeColor::BgSelected);
         let before = highlight_areas(&runner, highlight);
         assert_eq!(before.len(), 1);
 
@@ -792,7 +836,7 @@ mod tests {
         let item = label_area(&runner, "@Bảo").expect("mention item");
         let x = (item.origin.x + item.size.width / 2.) as f64;
         let y = (item.origin.y + item.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         sync(&mut runner);
 
         let block = state.read().document().blocks()[0].id();

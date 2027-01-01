@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use freya::prelude::*;
+use theme::Theme;
 
 use crate::editing::Editor;
 use crate::input::{KeyPlugin, TextPlugin};
@@ -307,7 +308,7 @@ mod tests {
         let span = registry.style_span(
             Span::new("text".to_string()),
             &marks,
-            &Theme::new("test", Default::default()),
+            &Theme::new(theme::ThemeMode::Light, &[]),
         );
         assert_eq!(span.text.as_ref(), "text");
     }

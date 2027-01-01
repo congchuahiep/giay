@@ -6,6 +6,7 @@ use freya::clipboard::{Clipboard, DataFormat, DataValue, TransferData};
 use freya::elements::paragraph::Paragraph;
 use freya::prelude::*;
 use keymap::use_hotkey_area;
+use theme::{Theme, ThemeColor, use_theme};
 use ui_behaviours::{Oversize, RevealAlign, RevealOptions, ScrollPadding, use_scroll_reveal_when};
 
 use super::editor::{EditorEnvironment, RevealOrigin};
@@ -148,7 +149,7 @@ impl Component for BlockView {
         });
 
         let theme = theme.read();
-        let text_color = theme.color(ColorRole::TextPrimary);
+        let text_color = theme.color(ThemeColor::Text);
 
         layouts.set_holder(id, holder.read().clone());
         if is_caret_focused {
@@ -206,7 +207,7 @@ impl Component for BlockView {
             let reveal = reveal.clone();
             move |event: Event<SizedEventData>| {
                 let caret = editor.peek().caret().block_id == id;
-                geometry.remember_origin(id, event.area.origin, caret);
+                geometry.remember_origin(id, event.visible_area.origin, caret);
                 layouts.set_paragraph(id, event.area);
                 paragraph_area.set(Some(event.visible_area));
                 paragraph_box.set(Some(event.area));
@@ -431,7 +432,7 @@ impl Component for BlockView {
             .color(text_color)
             .cursor(CursorIcon::Text)
             .cursor_color(if is_void { Color::TRANSPARENT } else { text_color })
-            .highlight_color(theme.color(ColorRole::TextHighlight))
+            .highlight_color(theme.color(ThemeColor::BgHighlight))
             .cursor_index(caret)
             .highlights(highlights.map(|range| vec![range]))
             .on_sized(EventHandler::new(on_paragraph_sized).stacked());
@@ -563,8 +564,8 @@ fn fill(
     plugins: &Registry,
     preedit: Option<&(GraphemeOffset, String)>,
 ) -> Paragraph {
-    let atom_background = theme.color(ColorRole::SurfaceSecondary);
-    let atom_color = theme.color(ColorRole::TextPrimary);
+    let atom_background = theme.color(ThemeColor::BgHover);
+    let atom_color = theme.color(ThemeColor::Text);
     let mut taken = 0;
     let mut pending = preedit;
 

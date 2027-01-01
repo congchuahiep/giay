@@ -5,6 +5,7 @@ use editor::{
     HtmlElement, Inline, Plugin, Point,
 };
 use freya::prelude::*;
+use theme::ThemeColor;
 
 /// The kind of a heading.
 pub const KIND: BlockType = BlockType::new("heading");
@@ -95,14 +96,31 @@ impl BlockPlugin for Heading {
 
     fn render(&self, parts: BlockParts<'_>) -> Element {
         let level = parts.block.attrs().number(LEVEL).unwrap_or(1);
-
-        Element::from(
-            parts
-                .text
+        let placeholder = parts.block.is_empty().then(|| {
+            paragraph()
+                .position(Position::new_absolute().top(margin(level).top()).left(0.))
+                .width(Size::fill())
                 .font_size(font_size(level))
                 .font_weight(FontWeight::BOLD)
-                .margin(margin(level)),
-        )
+                .spans_iter(
+                    [Span::new(format!("Heading {level}"))
+                        .color(parts.theme.color(ThemeColor::TextSecondary))]
+                    .into_iter(),
+                )
+                .into_element()
+        });
+
+        let text = parts
+            .text
+            .font_size(font_size(level))
+            .font_weight(FontWeight::BOLD)
+            .margin(margin(level));
+        match placeholder {
+            Some(placeholder) => Element::from(
+                rect().width(Size::fill()).child(placeholder).child(Element::from(text)),
+            ),
+            None => Element::from(text),
+        }
     }
 }
 
@@ -150,10 +168,79 @@ fn font_size(level: i64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor::{BlockData, BlockId, Document, GraphemeOffset, Point, Schema};
+    use editor::{
+        BlockData, BlockId, Document, EditorView, GraphemeOffset, Point, Registry, Schema,
+    };
+    use freya::elements::paragraph::Paragraph;
+    use freya_testing::prelude::*;
+    use theme::{Theme, ThemeMode};
 
     const PARAGRAPH: BlockType = BlockType::new("paragraph");
     const LIST: BlockType = BlockType::new("list");
+
+    fn launch(editor: Editor) -> TestingRunner {
+        let registry = Registry::new(vec![Box::new(Heading::new())]);
+        TestingRunner::new(
+            move || {
+                let editor = use_consume::<State<Editor>>();
+                let registry = registry.clone();
+                rect().expanded().child(EditorView::new(editor, registry))
+            },
+            (500., 300.).into(),
+            move |runner| {
+                runner.provide_root_context(|| State::create(Theme::new(ThemeMode::Light, &[])));
+                runner.provide_root_context(|| State::create(editor.clone()))
+            },
+            1.,
+        )
+        .0
+    }
+
+    fn sync(runner: &mut TestingRunner) {
+        for _ in 0..4 {
+            runner.sync_and_update();
+        }
+    }
+
+    fn paragraph_area(runner: &TestingRunner, text: &str) -> Option<Area> {
+        runner.find(|node, element| {
+            Paragraph::try_downcast(element)
+                .filter(|paragraph| {
+                    paragraph.spans.iter().map(|span| span.text.as_ref()).collect::<String>()
+                        == text
+                })
+                .map(|_| node.layout().area)
+        })
+    }
+
+    #[test]
+    fn an_empty_heading_shows_its_placeholder() {
+        let editor = Editor::new(
+            Document::from_blocks([
+                BlockData::new(KIND, Vec::new()).with_attrs(BlockAttrs::from_number(LEVEL, 2))
+            ]),
+            Schema::new(KIND),
+        );
+        let mut runner = launch(editor);
+        sync(&mut runner);
+
+        assert!(paragraph_area(&runner, "Heading 2").is_some());
+    }
+
+    #[test]
+    fn a_heading_with_text_does_not_show_its_placeholder() {
+        let editor = Editor::new(
+            Document::from_blocks([
+                BlockData::from_text(KIND, "hello").with_attrs(BlockAttrs::from_number(LEVEL, 1))
+            ]),
+            Schema::new(KIND),
+        );
+        let mut runner = launch(editor);
+        sync(&mut runner);
+
+        assert!(paragraph_area(&runner, "Heading 1").is_none());
+        assert!(paragraph_area(&runner, "hello").is_some());
+    }
 
     fn rule(kinds: impl IntoIterator<Item = BlockType>) -> Heading {
         Heading::new().with_kinds_convertible_to_heading(kinds)

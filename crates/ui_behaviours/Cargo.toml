@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 freya.workspace = true
+theme = { path = "../theme" }
 
 [dev-dependencies]
 freya-testing.workspace = true

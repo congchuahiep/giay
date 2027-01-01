@@ -1,6 +1,7 @@
 //! The elements the plugins draw over the block list.
 
 use freya::prelude::*;
+use theme::use_theme;
 
 use crate::editing::Editor;
 use crate::plugin::{CaretSelection, Registry};

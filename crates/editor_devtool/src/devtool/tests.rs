@@ -12,8 +12,13 @@ use freya::{elements::paragraph::Paragraph, elements::rect::Rect, winit::window:
 use freya_testing::prelude::*;
 
 use super::*;
+use theme::ThemeMode;
 
 const TEXT: BlockType = BlockType::new("text");
+
+fn test_theme(_: PreferredTheme) -> Theme {
+    Theme::new(ThemeMode::Light, &[])
+}
 
 fn launch(editor: Editor) -> (TestingRunner, State<Editor>) {
     launch_with_probe(editor, PerformanceProbe::default())
@@ -31,7 +36,7 @@ fn launch_with_probe_size(
     TestingRunner::new(
         move || {
             let editor = use_consume::<State<Editor>>();
-            DevtoolWindow::new(editor, probe.clone())
+            DevtoolWindow::new(editor, probe.clone(), test_theme)
         },
         size.into(),
         move |runner| runner.provide_root_context(|| State::create(editor.clone())),
@@ -72,7 +77,7 @@ fn click_label(runner: &mut TestingRunner, text: &str) {
     let area = label_area(runner, text).unwrap_or_else(|| panic!("label {text:?}"));
     let x = (area.origin.x + area.size.width / 2.) as f64;
     let y = (area.origin.y + area.size.height / 2.) as f64;
-    runner.click_cursor((x, y));
+    runner.click_at((x, y));
     sync(runner);
 }
 
@@ -80,7 +85,7 @@ fn click_json(runner: &mut TestingRunner) {
     let area = visible_lines(runner).first().expect("json line").0;
     let x = (area.origin.x + 12.) as f64;
     let y = (area.origin.y + area.size.height / 2.) as f64;
-    runner.click_cursor((x, y));
+    runner.click_at((x, y));
     sync(runner);
 }
 
@@ -226,7 +231,7 @@ fn pointer_presses_do_not_edit_the_document() {
     let (mut runner, state) = launch(editor);
     sync(&mut runner);
 
-    runner.click_cursor((240., 120.));
+    runner.click_at((240., 120.));
     sync(&mut runner);
 
     assert!(*state.read() == before);
@@ -329,7 +334,7 @@ fn document_json_scrolls_inside_its_viewer() {
     let header = label_area(&runner, "Document JSON").expect("document json header");
     let x = 240.;
     let y = (header.origin.y + header.size.height + 40.) as f64;
-    runner.scroll((x, y), (0., -120.));
+    runner.scroll_at((x, y), (0., -120.));
     sync(&mut runner);
     let after = json_text(&runner);
 

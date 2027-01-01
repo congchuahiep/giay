@@ -225,6 +225,17 @@ impl Block {
         result.unwrap_or_default()
     }
 
+    /// A copy of this block and its children with fresh block IDs.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            id: BlockId::new(),
+            kind: self.kind,
+            attrs: self.attrs.clone(),
+            inlines: self.inlines.clone(),
+            children: self.children.iter().map(Self::duplicate).collect(),
+        }
+    }
+
     pub fn id(&self) -> BlockId {
         self.id
     }
@@ -343,5 +354,24 @@ mod tests {
 
         assert!(block.is_empty());
         assert_eq!(block.text_plain(), "");
+    }
+
+    #[test]
+    fn duplicating_a_block_copies_children_with_fresh_ids() {
+        let mut parent = Block::with_text(BlockId::new(), TEXT, "parent");
+        parent.attrs = BlockAttrs::from_text("role", "top");
+        let child = Block::with_text(BlockId::new(), TEXT, "child");
+        let child_id = child.id();
+        parent.children.push(child);
+
+        let copy = parent.duplicate();
+
+        assert_ne!(copy.id(), parent.id());
+        assert_eq!(copy.kind(), TEXT);
+        assert_eq!(copy.attrs().text("role"), Some("top"));
+        assert_eq!(copy.text_plain(), "parent");
+        assert_eq!(copy.children().len(), 1);
+        assert_eq!(copy.children()[0].text_plain(), "child");
+        assert_ne!(copy.children()[0].id(), child_id);
     }
 }

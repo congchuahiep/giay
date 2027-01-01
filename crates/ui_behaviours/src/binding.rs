@@ -113,7 +113,7 @@ mod tests {
             .expect("label exists");
         let x = (area.origin.x + area.size.width / 2.) as f64;
         let y = (area.origin.y + area.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         runner.sync_and_update();
     }
 

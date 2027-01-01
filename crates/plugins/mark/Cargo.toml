@@ -8,3 +8,4 @@ publish = false
 editor = { path = "../../editor" }
 freya.workspace = true
 keymap = { path = "../../keymap" }
+theme = { path = "../../theme" }

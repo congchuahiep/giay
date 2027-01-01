@@ -1,6 +1,7 @@
 //! Styling a run for the paragraph that draws it.
 
 use freya::prelude::*;
+use theme::Theme;
 
 use crate::model::Marks;
 use crate::plugin::Registry;

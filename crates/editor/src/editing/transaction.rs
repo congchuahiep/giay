@@ -71,9 +71,9 @@ impl std::ops::Deref for Transaction<'_> {
 }
 
 impl Transaction<'_> {
-    /// Delete the selection, or the grapheme before the caret, or merge the caret block into the
-    /// one above it or change the block kind to Paragraph if the caret is at the start of a
-    /// special block.
+    /// Delete the selection or the grapheme before the caret, merge the caret block into the one
+    /// above it, replace a caret void block with an empty default block, focus a void sibling
+    /// above the caret block, or turn a special block at the caret start into Paragraph.
     pub fn delete_backward_at_selection(&mut self) {
         if self.delete_selection() {
             return;
@@ -81,9 +81,19 @@ impl Transaction<'_> {
 
         if self.is_void_at_caret() {
             let block = self.editor.selection.focus.block_id;
-            if let Some(point) = self.delete_block(block) {
-                self.editor.place_caret(point, false);
+            let Some(path) = self.editor.doc.path_of(block) else {
+                return;
+            };
+            let index = path.last().copied().unwrap_or(0);
+            let _ = self.take_block(block);
+            let id = BlockId::new();
+            let created = Block::new(id, self.editor.schema.default_kind());
+            if let Some(siblings) = self.siblings_mut_at_path(&path) {
+                siblings.insert(index.min(siblings.len()), created);
             }
+            self.editor.selection =
+                Selection::caret(Point { block_id: id, index: GraphemeOffset::ZERO });
+            self.editor.request_focus(id);
             return;
         }
 
@@ -100,6 +110,15 @@ impl Transaction<'_> {
                 self.editor.schema.default_kind(),
                 BlockAttrs::default(),
             );
+            return;
+        }
+
+        if let Some(previous) = self.editor.doc.previous_block_sibling(caret.block_id)
+            && self.is_void(previous)
+        {
+            self.editor.selection =
+                Selection::caret(Point { block_id: previous, index: GraphemeOffset::ZERO });
+            self.editor.request_focus(previous);
             return;
         }
 
@@ -218,6 +237,14 @@ impl Transaction<'_> {
         true
     }
 
+    /// Duplicate `block` and its children right after it, returning the copy's ID.
+    pub fn duplicate_block(&mut self, block: BlockId) -> Option<BlockId> {
+        let copy = self.editor.doc.block(block)?.duplicate();
+        let id = copy.id();
+        self.insert_blocks_after(block, [copy]);
+        Some(id)
+    }
+
     /// Move the caret block, or every block the selection covers, into the
     /// children of the container right above it.
     pub fn indent_at_selection(&mut self) {
@@ -290,6 +317,15 @@ impl Transaction<'_> {
             self.editor.selection = Selection::caret(Point { block_id: caret.block_id, index });
         }
         self.editor.preedit = None;
+    }
+
+    /// Insert `data` right after the block `after`, as its sibling.
+    pub fn insert_block_after(&mut self, after: BlockId, data: BlockData) -> Option<BlockId> {
+        self.editor.doc.path_of(after)?;
+        let block = Block::from_data(data);
+        let id = block.id();
+        self.insert_blocks_after(after, [block]);
+        Some(id)
     }
 
     /// Insert `blocks` right after the block `id`, as its siblings.

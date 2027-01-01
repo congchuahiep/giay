@@ -18,13 +18,15 @@ editor = { path = "../editor" }
 editor_devtool = { path = "../editor_devtool" }
 freya.workspace = true
 keymap = { path = "../keymap" }
+kubai-icons-freya = "0.1.1"
 mark = { path = "../plugins/mark" }
 mention = { path = "../plugins/mention" }
+slash_command = { path = "../plugins/slash_command" }
 theme = { path = "../theme" }
 toolbar = { path = "../toolbar" }
 ui = { path = "../ui" }
 
 [features]
-hotreload = ["freya/hotreload"]
+hotreload = ["freya/hotpath"]
 devtools = ["freya/devtools"]
 dev = ["devtools", "hotreload"]

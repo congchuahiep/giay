@@ -556,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn backspace_on_a_void_block_deletes_it() {
+    fn backspace_on_a_void_block_replaces_it_with_an_empty_text_block() {
         let mut editor = void_editor(&[(TEXT, "one"), (VOID, "")]);
         let first = ids(&editor)[0];
         let void = ids(&editor)[1];
@@ -564,8 +564,28 @@ mod tests {
 
         editor.transaction().delete_backward_at_selection();
 
-        assert_eq!(ids(&editor), [first]);
-        assert_eq!(editor.caret(), Point { block_id: first, index: at(3) });
+        let blocks = editor.document().blocks();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].id(), first);
+        assert_eq!(text_of(&editor, first), "one");
+        assert_eq!(blocks[1].kind(), TEXT);
+        assert_ne!(blocks[1].id(), void);
+        assert!(blocks[1].is_empty());
+        assert_eq!(editor.caret(), Point { block_id: blocks[1].id(), index: GraphemeOffset::ZERO });
+    }
+
+    #[test]
+    fn backspace_at_the_start_below_a_void_focuses_the_void() {
+        let mut editor = void_editor(&[(VOID, ""), (TEXT, "two")]);
+        let void = ids(&editor)[0];
+        let second = ids(&editor)[1];
+        editor.place_caret(Point { block_id: second, index: GraphemeOffset::ZERO }, false);
+
+        editor.transaction().delete_backward_at_selection();
+
+        assert_eq!(ids(&editor), [void, second]);
+        assert_eq!(text_of(&editor, second), "two");
+        assert_eq!(editor.caret(), Point { block_id: void, index: GraphemeOffset::ZERO });
     }
 
     #[test]

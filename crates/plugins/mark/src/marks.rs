@@ -3,6 +3,7 @@
 use editor::{Editor, MarkPlugin, MarkType, Plugin};
 use freya::prelude::*;
 use keymap::{HotkeyAction, use_hotkey};
+use theme::{Theme, ThemeColor};
 
 use crate::hotkeys;
 
@@ -73,7 +74,7 @@ impl MarkPlugin for TextMarks {
         } else if kind == ITALIC {
             span.font_slant(FontSlant::Italic)
         } else if kind == CODE {
-            span.color(theme.color(ColorRole::SurfacePrimary))
+            span.color(theme.color(ThemeColor::TextAccent))
         } else if kind == STRIKETHROUGH {
             span.text_decoration(TextDecoration::LineThrough)
         } else {

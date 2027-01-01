@@ -1,0 +1,8 @@
+[package]
+name = "plugin_utils"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+editor = { path = "../editor" }

@@ -20,6 +20,7 @@ mod tests {
     use freya::elements::paragraph::Paragraph;
     use freya::prelude::*;
     use freya_testing::prelude::*;
+    use theme::{Theme, ThemeMode};
 
     use crate::{BULLET, Bullet, NUMBERED, Numbered, TASK, Task};
 
@@ -78,7 +79,7 @@ mod tests {
             },
             (360., 300.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(Theme::new(ThemeMode::Light, &[])));
                 runner.provide_root_context(move || State::create(editor.clone()));
             },
             1.,
@@ -117,7 +118,7 @@ mod tests {
             },
             (360., 300.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(Theme::new(ThemeMode::Light, &[])));
                 runner.provide_root_context(move || State::create(editor.clone()));
             },
             1.,
@@ -129,13 +130,13 @@ mod tests {
         let checkbox =
             (f64::from(task.origin.x - 14.), f64::from(task.origin.y + task.size.height / 2.));
 
-        runner.move_cursor(checkbox);
+        runner.move_cursor_to(checkbox);
         for _ in 0..2 {
             runner.sync_and_update();
         }
         assert_eq!(runner.cursor_icon(), CursorIcon::Pointer);
 
-        runner.move_cursor((2., f64::from(task.origin.y + task.size.height / 2.)));
+        runner.move_cursor_to((2., f64::from(task.origin.y + task.size.height / 2.)));
         for _ in 0..2 {
             runner.sync_and_update();
         }

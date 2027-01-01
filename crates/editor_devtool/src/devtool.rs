@@ -1,32 +1,44 @@
 //! The devtool window: a read-only view of the editor state beside the editor.
 
 use editor::Editor;
-use freya::{code_editor::CodeEditorThemeExt, prelude::*};
-use theme::theme_for;
+use freya::{
+    code_editor::CodeEditorThemeExt,
+    components::{
+        Theme as FreyaTheme, dark_theme as freya_dark_theme, light_theme as freya_light_theme,
+        use_init_theme as use_init_freya_theme,
+    },
+    prelude::*,
+};
+use theme::{Theme, ThemeColor, use_init_theme};
 
 use crate::{
     editor_tab::EditorTab, performance::PerformanceProbe, performance_tab::PerformanceTab,
     ui::TabButton,
 };
 
-/// The devtool window theme, with the code editor theme keys registered.
-fn devtool_theme(preferred: PreferredTheme) -> Theme {
-    let theme = theme_for(preferred);
+/// Builds the theme a devtool window uses for `preferred`.
+pub type ThemePalette = fn(PreferredTheme) -> Theme;
+
+/// The Freya theme the built-in code editor reads, with its theme keys registered.
+fn freya_theme_for(preferred: PreferredTheme) -> FreyaTheme {
     match preferred {
-        PreferredTheme::Dark => theme.with_dark_code_editor(),
-        PreferredTheme::Light => theme.with_light_code_editor(),
+        PreferredTheme::Dark => freya_dark_theme().with_dark_code_editor(),
+        PreferredTheme::Light => freya_light_theme().with_light_code_editor(),
     }
 }
 
-/// Provide the devtool window theme and follow the platform preference.
-fn use_load_theme() -> State<Theme> {
+/// Provides the devtool window theme and follows the platform preference.
+fn use_load_theme(theme_for: ThemePalette) -> State<Theme> {
     let preferred = Platform::get().current_window().preferred_theme;
-    let mut theme = use_init_theme(|| devtool_theme(*preferred.peek()));
+    let mut theme = use_init_theme(|| theme_for(*preferred.peek()));
+    let mut freya_theme = use_init_freya_theme(|| freya_theme_for(*preferred.peek()));
 
     use_side_effect(move || {
-        let next = devtool_theme(*preferred.read());
-        if theme.peek().name != next.name {
+        let preference = *preferred.read();
+        let next = theme_for(preference);
+        if theme.peek().mode() != next.mode() {
             *theme.write() = next;
+            *freya_theme.write() = freya_theme_for(preference);
         }
     });
 
@@ -50,17 +62,21 @@ impl DevtoolTab {
 }
 
 /// The standalone window showing the editor state.
-#[derive(PartialEq)]
 pub struct DevtoolWindow {
     editor: State<Editor>,
     performance: PerformanceProbe,
+    theme_for: ThemePalette,
     key: DiffKey,
 }
 
 impl DevtoolWindow {
     /// The devtool window observing `editor` and `performance`.
-    pub fn new(editor: State<Editor>, performance: PerformanceProbe) -> Self {
-        Self { editor, performance, key: DiffKey::None }
+    pub fn new(
+        editor: State<Editor>,
+        performance: PerformanceProbe,
+        theme_for: ThemePalette,
+    ) -> Self {
+        Self { editor, performance, theme_for, key: DiffKey::None }
     }
 }
 
@@ -70,9 +86,18 @@ impl KeyExt for DevtoolWindow {
     }
 }
 
+impl PartialEq for DevtoolWindow {
+    fn eq(&self, other: &Self) -> bool {
+        self.editor == other.editor
+            && self.performance == other.performance
+            && std::ptr::fn_addr_eq(self.theme_for, other.theme_for)
+            && self.key == other.key
+    }
+}
+
 impl Component for DevtoolWindow {
     fn render(&self) -> impl IntoElement {
-        let theme = use_load_theme();
+        let theme = use_load_theme(self.theme_for);
         let theme = theme.read();
         let tab = use_state(|| DevtoolTab::Editor);
 
@@ -103,7 +128,7 @@ impl Component for DevtoolWindow {
             .padding(16.)
             .spacing(10.)
             .font_size(12.)
-            .color(theme.color(ColorRole::TextPrimary))
+            .color(theme.color(ThemeColor::Text))
             .child(
                 rect()
                     .horizontal()

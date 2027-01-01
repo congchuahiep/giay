@@ -1,0 +1,15 @@
+[package]
+name = "slash_command"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+editor = { path = "../../editor" }
+freya.workspace = true
+plugin_utils = { path = "../../plugin_utils" }
+theme = { path = "../../theme" }
+ui_behaviours = { path = "../../ui_behaviours" }
+
+[dev-dependencies]
+freya-testing.workspace = true

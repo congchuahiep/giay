@@ -8,6 +8,7 @@ use editor::{
     ChildrenRule, Editor, HtmlElement, Key, Modifiers, Plugin,
 };
 use freya::prelude::*;
+use theme::ThemeColor;
 
 use picker::{Pickers, icon_picker, icon_picker_on_key, new_pickers};
 
@@ -30,12 +31,12 @@ const DEFAULT_COLOR: &str = "grey";
 const ICONS: &[&str] = &["💡", "⚠️", "ℹ️", "✅", "📌", "📝", "🔥", "🚀", "🗣️"];
 
 /// The colors a callout can name, in order, with the theme role each is drawn with.
-const COLORS: &[(&str, ColorRole)] = &[
-    ("grey", ColorRole::TextSecondary),
-    ("blue", ColorRole::Primary),
-    ("green", ColorRole::Success),
-    ("yellow", ColorRole::Warning),
-    ("red", ColorRole::Error),
+const COLORS: &[(&str, ThemeColor)] = &[
+    ("grey", ThemeColor::TextSecondary),
+    ("blue", ThemeColor::TextAccent),
+    ("green", ThemeColor::TextSuccess),
+    ("yellow", ThemeColor::TextWarning),
+    ("red", ThemeColor::TextDanger),
 ];
 
 /// The alpha the tinted surface is drawn at.
@@ -158,13 +159,13 @@ fn color_of(block: &Block) -> &str {
 }
 
 /// The theme role the color named `name` is drawn with.
-fn role_of_name(name: &str) -> Option<ColorRole> {
+fn role_of_name(name: &str) -> Option<ThemeColor> {
     COLORS.iter().find_map(|(color, role)| (*color == name).then_some(*role))
 }
 
 /// The theme role `block` is drawn with.
-fn role_of(block: &Block) -> ColorRole {
-    role_of_name(color_of(block)).unwrap_or(ColorRole::TextSecondary)
+fn role_of(block: &Block) -> ThemeColor {
+    role_of_name(color_of(block)).unwrap_or(ThemeColor::TextSecondary)
 }
 
 #[cfg(test)]
@@ -173,6 +174,7 @@ mod tests {
     use editor::{Document, Editor, EditorView, GraphemeOffset, Point, Registry, Schema};
     use freya::elements::paragraph::Paragraph;
     use freya_testing::prelude::*;
+    use theme::{Theme, ThemeMode};
 
     /// The kind the editor falls back to.
     const TEXT: BlockType = BlockType::new("text");
@@ -286,7 +288,7 @@ mod tests {
             },
             (500., 400.).into(),
             move |runner| {
-                runner.provide_root_context(|| State::create(light_theme()));
+                runner.provide_root_context(|| State::create(Theme::new(ThemeMode::Light, &[])));
                 runner.provide_root_context(|| State::create(editor.clone()))
             },
             1.,
@@ -320,7 +322,7 @@ mod tests {
 
     fn open_picker(runner: &mut TestingRunner) {
         let area = paragraph_area(runner, "note").expect("callout text");
-        runner.click_cursor((
+        runner.click_at((
             (area.origin.x + area.size.width / 2.) as f64,
             (area.origin.y + area.size.height / 2.) as f64,
         ));
@@ -448,7 +450,7 @@ mod tests {
         sync(&mut runner);
 
         let child = paragraph_area(&runner, "child").expect("callout child");
-        runner.click_cursor((8., (child.origin.y + child.size.height / 2.) as f64));
+        runner.click_at((8., (child.origin.y + child.size.height / 2.) as f64));
         sync(&mut runner);
         assert_eq!(state.read().caret(), Point { block_id: child_id, index: GraphemeOffset::ZERO });
     }

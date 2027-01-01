@@ -147,6 +147,8 @@ pub struct Scroll {
     touchpad_speed: f32,
     auto_hide: f32,
     scrollbar_placement: ScrollbarPlacement,
+    scrollbar_track: bool,
+    scrollbar_flush: bool,
 }
 
 impl Scroll {
@@ -164,6 +166,15 @@ impl Scroll {
         self
     }
 
+    /// Returns a copy with the scrollbar drawn flush against the right edge
+    /// when `flush` is true.
+    ///
+    /// The default is `false`: the scrollbar keeps a small right inset.
+    pub fn with_scrollbar_flush(mut self, flush: bool) -> Self {
+        self.scrollbar_flush = flush;
+        self
+    }
+
     /// Returns a copy with the scrollbar placement set to `placement`.
     ///
     /// The default is [`ScrollbarPlacement::Overlay`].
@@ -171,6 +182,14 @@ impl Scroll {
     /// the scrollbar, even while the scrollbar is hidden or the content fits.
     pub fn with_scrollbar_placement(mut self, placement: ScrollbarPlacement) -> Self {
         self.scrollbar_placement = placement;
+        self
+    }
+
+    /// Returns a copy that draws the scrollbar track when `track` is true.
+    ///
+    /// The default is `true`.
+    pub fn with_scrollbar_track(mut self, track: bool) -> Self {
+        self.scrollbar_track = track;
         self
     }
 
@@ -356,8 +375,16 @@ impl Scroll {
         *self.hovering.read()
     }
 
+    pub(crate) fn scrollbar_flush(&self) -> bool {
+        self.scrollbar_flush
+    }
+
     pub(crate) fn scrollbar_placement(&self) -> ScrollbarPlacement {
         self.scrollbar_placement
+    }
+
+    pub(crate) fn scrollbar_track(&self) -> bool {
+        self.scrollbar_track
     }
 
     pub(crate) fn set_hovered(&self, hovered: bool) {
@@ -411,6 +438,8 @@ pub fn use_scroll() -> Scroll {
         touchpad_speed: DEFAULT_TOUCHPAD_SPEED,
         auto_hide: DEFAULT_AUTO_HIDE,
         scrollbar_placement: ScrollbarPlacement::Overlay,
+        scrollbar_track: true,
+        scrollbar_flush: false,
     }
 }
 
@@ -483,15 +512,15 @@ mod tests {
         runner.sync_and_update();
         let initial = label_area(&runner, "Content").expect("content label");
 
-        runner.scroll((50., 50.), (0., -50.));
+        runner.scroll_at((50., 50.), (0., -50.));
         let scrolled = label_area(&runner, "Content").expect("content label");
         assert_eq!(initial.origin.y - scrolled.origin.y, 50.);
 
-        runner.scroll((50., 50.), (0., -1000.));
+        runner.scroll_at((50., 50.), (0., -1000.));
         let clamped = label_area(&runner, "Content").expect("content label");
         assert_eq!(initial.origin.y - clamped.origin.y, 200.);
 
-        runner.scroll((50., 50.), (0., 1000.));
+        runner.scroll_at((50., 50.), (0., 1000.));
         let top = label_area(&runner, "Content").expect("content label");
         assert_eq!(top.origin.y, initial.origin.y);
     }
@@ -506,7 +535,7 @@ mod tests {
         runner.sync_and_update();
         let before = label_area(&runner, "Content").expect("content label");
 
-        runner.scroll((50., 50.), (0., -50.));
+        runner.scroll_at((50., 50.), (0., -50.));
         let after = label_area(&runner, "Content").expect("content label");
         assert_eq!(before.origin.y - after.origin.y, 100.);
     }
@@ -578,7 +607,7 @@ mod tests {
         let inner_before = label_area(&runner, "Inner").expect("inner label");
         let marker_before = label_area(&runner, "Outer marker").expect("outer marker");
 
-        runner.scroll((50., 50.), (0., -1000.));
+        runner.scroll_at((50., 50.), (0., -1000.));
         let inner_after = label_area(&runner, "Inner").expect("inner label");
         assert_eq!(inner_before.origin.y - inner_after.origin.y, 200.);
         assert_eq!(
@@ -586,14 +615,14 @@ mod tests {
             marker_before.origin.y
         );
 
-        runner.scroll((50., 50.), (0., -100.));
+        runner.scroll_at((50., 50.), (0., -100.));
         assert_eq!(
             label_area(&runner, "Outer marker").expect("outer marker").origin.y,
             marker_before.origin.y
         );
 
-        runner.scroll((50., 50.), (0., 1000.));
-        runner.scroll((50., 50.), (0., 100.));
+        runner.scroll_at((50., 50.), (0., 1000.));
+        runner.scroll_at((50., 50.), (0., 100.));
         assert_eq!(
             label_area(&runner, "Outer marker").expect("outer marker").origin.y,
             marker_before.origin.y

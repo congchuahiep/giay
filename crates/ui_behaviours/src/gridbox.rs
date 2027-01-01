@@ -3,6 +3,8 @@
 
 use freya::prelude::*;
 
+use crate::utils::attach::AttachBehavior;
+
 /// The direction one arrow key moves the highlighted cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Direction {
@@ -27,16 +29,7 @@ impl Gridbox {
     where
         T: EventHandlersExt,
     {
-        let gridbox = *self;
-        element.on_key_down(
-            EventHandler::new(move |event: Event<KeyboardEventData>| {
-                if gridbox.handle_key(&event.key, &event.modifiers) {
-                    event.stop_propagation();
-                    event.prevent_default();
-                }
-            })
-            .stacked(),
-        )
+        self.attach_to(element)
     }
 
     /// Moves the highlight to `index`, or to the first cell when there is none.
@@ -82,6 +75,24 @@ impl Gridbox {
             return None;
         }
         Some((*self.highlighted.read()).min(self.len - 1))
+    }
+}
+
+impl<T> AttachBehavior<T> for Gridbox
+where
+    T: EventHandlersExt,
+{
+    fn attach_to(&self, element: T) -> T {
+        let gridbox = *self;
+        element.on_key_down(
+            EventHandler::new(move |event: Event<KeyboardEventData>| {
+                if gridbox.handle_key(&event.key, &event.modifiers) {
+                    event.stop_propagation();
+                    event.prevent_default();
+                }
+            })
+            .stacked(),
+        )
     }
 }
 

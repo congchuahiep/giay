@@ -8,6 +8,7 @@ use freya::{
     prelude::*,
     text_edit::TextEditor,
 };
+use theme::{ThemeMode, use_theme};
 
 /// The monospace family the platform is most likely to have.
 const FONT_FAMILY: &str = if cfg!(target_os = "windows") {
@@ -78,7 +79,7 @@ fn read_only_key_allowed(key: &Key, modifiers: Modifiers) -> bool {
 impl Component for JsonViewer {
     fn render(&self) -> impl IntoElement {
         let theme = use_theme();
-        let dark = theme.read().name == "dark";
+        let dark = theme.read().mode() == ThemeMode::Dark;
         let editor = self.editor;
         let initial_revision = editor.peek().document_revision();
         let mut code_editor = use_hook(move || {
@@ -110,7 +111,7 @@ impl Component for JsonViewer {
                 }
 
                 let pretty = document_json_pretty(&editor.peek());
-                let dark = theme.peek().name == "dark";
+                let dark = theme.peek().mode() == ThemeMode::Dark;
                 let mut data = code_editor.write();
                 data.set(&pretty);
                 data.set_theme(syntax_theme(dark));
@@ -120,7 +121,7 @@ impl Component for JsonViewer {
         });
 
         use_side_effect(move || {
-            let dark = theme.read().name == "dark";
+            let dark = theme.read().mode() == ThemeMode::Dark;
             if dark == *applied_dark.peek() {
                 return;
             }

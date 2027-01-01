@@ -3,9 +3,10 @@
 use std::cell::RefCell;
 
 use freya::prelude::*;
+use theme::Theme;
 use tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator};
 
-use crate::theme::{self, CodeColor};
+use crate::colors::CodeColor;
 
 /// The languages the picker offers, in order.
 pub(super) const NAMES: &[&str] = &[crate::DEFAULT_LANGUAGE, "rust", "typescript"];
@@ -144,9 +145,9 @@ fn spans_of(text: &str, colors: &[Option<Color>]) -> Vec<Span<'static>> {
     spans
 }
 
-/// The color the capture `capture` is drawn with, if the theme has one.
+/// The color the capture `capture` is drawn with, if it has a role.
 fn color_of(capture: &str, theme: &Theme) -> Option<Color> {
-    role_of(capture).and_then(|role| theme::color(theme, role))
+    role_of(capture).map(|role| theme.color(role))
 }
 
 /// The slot a capture name belongs to.

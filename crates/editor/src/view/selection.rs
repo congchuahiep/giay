@@ -1,6 +1,7 @@
 //! Shared visuals for blocks: selection fill and focus ring.
 
 use freya::prelude::*;
+use theme::{Theme, ThemeColor};
 
 /// Padding between a block's hit shell and its body, in pixels.
 pub(super) const HIT_SHELL_PADDING: f32 = 4.;
@@ -36,7 +37,7 @@ pub(super) fn block_selection_fill_at(theme: &Theme, size: Size2D, x: f32, y: f3
             .width(Size::px(size.width))
             .height(Size::px(size.height))
             .corner_radius(CORNER_RADIUS)
-            .background(theme.color(ColorRole::TextHighlight))
+            .background(theme.color(ThemeColor::BgHighlight))
             .interactive(false),
     )
 }
@@ -58,7 +59,7 @@ pub fn focus_ring(theme: &Theme, size: Size2D) -> Rect {
     if size.width > 0. && size.height > 0. {
         ring = ring.border(
             Border::new()
-                .fill(theme.color(ColorRole::Primary))
+                .fill(theme.color(ThemeColor::Focus))
                 .width(FOCUS_RING_WIDTH)
                 .alignment(BorderAlignment::Outer),
         );

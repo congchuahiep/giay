@@ -377,13 +377,24 @@ mod tests {
         Editor, EditorView, GraphemeOffset, Key, MarkPlugin, MarkType, Marks, Modifiers, NamedKey,
         Plugin, Point, Registry,
     };
-    use freya::components::Theme;
     use freya::elements::image::Image as FreyaImage;
     use freya::elements::paragraph::Paragraph;
     use freya_testing::prelude::*;
+    use theme::{Theme, ThemeColor, ThemeMode};
 
     use super::*;
     use crate::image_caption::{IMAGE_CAPTION, ImageCaption};
+
+    fn test_theme() -> Theme {
+        Theme::new(
+            ThemeMode::Light,
+            &[
+                (ThemeColor::BgHighlight, Color::from_rgb(40, 80, 120)),
+                (ThemeColor::Focus, Color::from_rgb(35, 131, 226)),
+                (ThemeColor::Text, Color::from_rgb(30, 30, 30)),
+            ],
+        )
+    }
 
     /// The kind the editor falls back to.
     const TEXT: BlockType = BlockType::new("text");
@@ -582,7 +593,7 @@ mod tests {
         hide_caption(&mut editor, image);
         let (mut runner, state) = launch(editor);
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.click_cursor(center(placeholder));
+        runner.click_at(center(placeholder));
         sync(&mut runner);
 
         let press_shift_enter = |runner: &mut TestingRunner| {
@@ -607,7 +618,7 @@ mod tests {
         }
 
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.click_cursor(center(placeholder));
+        runner.click_at(center(placeholder));
         sync(&mut runner);
         press_shift_enter(&mut runner);
         assert_eq!(state.peek().document().block(image).unwrap().children().len(), 1);
@@ -932,7 +943,7 @@ mod tests {
             (500., 400.).into(),
             move |runner| {
                 runner.provide_root_context(|| {
-                    let state = State::create(light_theme());
+                    let state = State::create(test_theme());
                     *theme_state.borrow_mut() = Some(state);
                     state
                 });
@@ -1052,7 +1063,7 @@ mod tests {
     fn an_image_focus_ring_excludes_its_caption() {
         let (editor, image, _) = image_editor(None, Some("cap"));
         let (mut runner, mut state, theme) = launch_with_theme(editor);
-        let primary = theme.read().color(ColorRole::Primary);
+        let primary = theme.read().color(ThemeColor::Focus);
         let placeholder = runner
             .find(|node, element| {
                 Rect::try_downcast(element)
@@ -1082,13 +1093,13 @@ mod tests {
     fn a_focused_placeholder_gets_a_ring_while_a_selected_range_gets_the_fill() {
         let (editor, _, _) = image_editor(None, None);
         let (mut runner, mut state, theme) = launch_with_theme(editor);
-        let highlight = theme.read().color(ColorRole::TextHighlight);
-        let primary = theme.read().color(ColorRole::Primary);
+        let highlight = theme.read().color(ThemeColor::BgHighlight);
+        let primary = theme.read().color(ThemeColor::Focus);
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
         assert!(colored_rect_area(&runner, highlight).is_none());
         assert!(focus_ring_area(&runner, primary).is_none());
 
-        runner.click_cursor(center(placeholder));
+        runner.click_at(center(placeholder));
         sync(&mut runner);
         assert!(colored_rect_area(&runner, highlight).is_none());
         let ring = focus_ring_area(&runner, primary).expect("image focus ring");
@@ -1107,7 +1118,7 @@ mod tests {
         assert!(ring.origin.x + ring.size.width < 500.);
 
         let before = paragraph_area(&runner, "before").expect("before paragraph");
-        runner.click_cursor(center(before));
+        runner.click_at(center(before));
         sync(&mut runner);
         assert_ne!(state.read().caret().block_id, state.read().document().blocks()[1].id());
         assert!(colored_rect_area(&runner, highlight).is_none());
@@ -1125,7 +1136,7 @@ mod tests {
         assert_eq!(wash.size, Size2D::new(360., 160.));
         assert!(focus_ring_area(&runner, primary).is_none());
 
-        runner.move_cursor(center(placeholder));
+        runner.move_cursor_to(center(placeholder));
         sync(&mut runner);
         let show = label_area(&runner, "Show caption").expect("caption toggle");
         let change = label_area(&runner, "Change").expect("change url");
@@ -1148,8 +1159,8 @@ mod tests {
         let src = format!("http://127.0.0.1:{port}/pixel.png");
         let (editor, image, _) = image_editor(Some(&src), None);
         let (mut runner, mut state, theme) = launch_with_theme(editor);
-        let primary = theme.read().color(ColorRole::Primary);
-        let highlight = theme.read().color(ColorRole::TextHighlight);
+        let primary = theme.read().color(ThemeColor::Focus);
+        let highlight = theme.read().color(ThemeColor::BgHighlight);
 
         let image_area = wait_for_loaded_image(&mut runner);
         let surface = runner
@@ -1198,7 +1209,7 @@ mod tests {
         let src = format!("http://127.0.0.1:{port}/wash.png");
         let (editor, image, _) = image_editor(Some(&src), None);
         let (mut runner, mut state, theme) = launch_with_theme(editor);
-        let highlight = theme.read().color(ColorRole::TextHighlight);
+        let highlight = theme.read().color(ThemeColor::BgHighlight);
 
         let area = wait_for_loaded_image(&mut runner);
         assert_eq!(area.size, Size2D::new(100., 50.));
@@ -1226,7 +1237,7 @@ mod tests {
         let (mut runner, state) = launch(editor);
 
         let before = paragraph_area(&runner, "before").expect("before paragraph");
-        runner.click_cursor(center(before));
+        runner.click_at(center(before));
         sync(&mut runner);
         runner.press_key(Key::Named(NamedKey::ArrowDown));
         sync(&mut runner);
@@ -1267,7 +1278,7 @@ mod tests {
             let after_area = paragraph_area(&runner, &"x".repeat(45)).expect("after paragraph");
             assert!(after_area.size.height < 40., "after paragraph wrapped");
             let x = caption_area.origin.x + 30.;
-            runner.click_cursor((x as f64, center(after_area).1));
+            runner.click_at((x as f64, center(after_area).1));
             sync(&mut runner);
             assert_eq!(state.peek().caret().block_id, after);
             assert!(state.peek().caret().index > at(0), "{align}: click missed the line");
@@ -1295,7 +1306,7 @@ mod tests {
         assert!(paragraph_area(&runner, "cap").is_none());
 
         let before = paragraph_area(&runner, "before").expect("before paragraph");
-        runner.click_cursor(center(before));
+        runner.click_at(center(before));
         sync(&mut runner);
         runner.press_key(Key::Named(NamedKey::ArrowDown));
         sync(&mut runner);
@@ -1325,11 +1336,11 @@ mod tests {
         assert!(label_area(&runner, "Show caption").is_none());
         assert!(label_area(&runner, "Change").is_none());
 
-        runner.move_cursor(center(placeholder));
+        runner.move_cursor_to(center(placeholder));
         sync(&mut runner);
         assert!(label_area(&runner, "Change").is_some());
         let show = label_area(&runner, "Show caption").expect("show caption button");
-        runner.click_cursor(center(show));
+        runner.click_at(center(show));
         sync(&mut runner);
 
         let (visible, children) = {
@@ -1344,10 +1355,10 @@ mod tests {
         assert!(paragraph_area(&runner, "cap").is_some());
 
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.move_cursor(center(placeholder));
+        runner.move_cursor_to(center(placeholder));
         sync(&mut runner);
         let hide = label_area(&runner, "Hide caption").expect("hide caption button");
-        runner.click_cursor(center(hide));
+        runner.click_at(center(hide));
         sync(&mut runner);
 
         let (visible, after) = {
@@ -1369,26 +1380,26 @@ mod tests {
         let (editor, image, _) = image_editor(None, None);
         let (mut runner, state) = launch(editor);
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.move_cursor(center(placeholder));
+        runner.move_cursor_to(center(placeholder));
         sync(&mut runner);
         let button = label_area(&runner, "Change").expect("change url button");
-        runner.click_cursor(center(button));
+        runner.click_at(center(button));
         sync(&mut runner);
         assert!(label_area(&runner, "Image URL").is_some());
 
         let save = label_area(&runner, "Save").expect("save button");
-        runner.click_cursor(center(save));
+        runner.click_at(center(save));
         sync(&mut runner);
         assert!(label_area(&runner, "URL cannot be empty").is_some());
         assert_eq!(state.peek().document().block(image).unwrap().attrs().text(SRC), None);
 
         let input = paragraph_area(&runner, "https://...").expect("url input");
-        runner.click_cursor(center(input));
+        runner.click_at(center(input));
         sync(&mut runner);
         runner.write_text("http://127.0.0.1:1/image.png");
         sync(&mut runner);
         let save = label_area(&runner, "Save").expect("save button");
-        runner.click_cursor(center(save));
+        runner.click_at(center(save));
         sync(&mut runner);
 
         assert!(label_area(&runner, "Image URL").is_none());
@@ -1403,7 +1414,7 @@ mod tests {
         let (editor, image, _) = image_editor(None, None);
         let (mut runner, state) = launch(editor);
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.click_cursor(center(placeholder));
+        runner.click_at(center(placeholder));
         sync(&mut runner);
         assert_eq!(state.peek().caret().block_id, image);
 
@@ -1423,7 +1434,7 @@ mod tests {
         let (editor, image, _) = image_editor(None, None);
         let (mut runner, state) = launch(editor);
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.click_cursor(center(placeholder));
+        runner.click_at(center(placeholder));
         sync(&mut runner);
         assert_eq!(state.peek().caret().block_id, image);
 
@@ -1451,7 +1462,7 @@ mod tests {
         let (editor, image, _) = image_editor(None, None);
         let (mut runner, state) = launch(editor);
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.click_cursor(center(placeholder));
+        runner.click_at(center(placeholder));
         sync(&mut runner);
 
         runner.send_event(PlatformEvent::Keyboard {
@@ -1479,13 +1490,13 @@ mod tests {
         let (editor, image, _) = image_editor(None, None);
         let (mut runner, state) = launch(editor);
         let before = paragraph_area(&runner, "before").expect("before paragraph");
-        runner.click_cursor(center(before));
+        runner.click_at(center(before));
         sync(&mut runner);
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.move_cursor(center(placeholder));
+        runner.move_cursor_to(center(placeholder));
         sync(&mut runner);
         let button = label_area(&runner, "Change").expect("change url button");
-        runner.click_cursor(center(button));
+        runner.click_at(center(button));
         sync(&mut runner);
         assert!(label_area(&runner, "Image URL").is_some());
 
@@ -1506,17 +1517,17 @@ mod tests {
         assert_eq!(state.peek().document().block(image).unwrap().attrs().text(ALIGN), None);
         let centered_origin = placeholder.origin.x;
 
-        runner.move_cursor(center(placeholder));
+        runner.move_cursor_to(center(placeholder));
         sync(&mut runner);
         let button = label_area(&runner, "Align").expect("align button");
-        runner.click_cursor(center(button));
+        runner.click_at(center(button));
         sync(&mut runner);
         assert!(label_area(&runner, "Left").is_some());
         assert!(label_area(&runner, "Center").is_some());
         assert!(label_area(&runner, "Right").is_some());
 
         let left = label_area(&runner, "Left").expect("left option");
-        runner.click_cursor(center(left));
+        runner.click_at(center(left));
         sync(&mut runner);
         assert_eq!(state.peek().document().block(image).unwrap().attrs().text(ALIGN), Some("left"));
         let left_origin =
@@ -1525,13 +1536,13 @@ mod tests {
         assert!((left_shift - 66.).abs() < 2., "left shift was {left_shift}");
 
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.move_cursor(center(placeholder));
+        runner.move_cursor_to(center(placeholder));
         sync(&mut runner);
         let button = label_area(&runner, "Align").expect("align button");
-        runner.click_cursor(center(button));
+        runner.click_at(center(button));
         sync(&mut runner);
         let middle = label_area(&runner, "Center").expect("center option");
-        runner.click_cursor(center(middle));
+        runner.click_at(center(middle));
         sync(&mut runner);
         assert_eq!(
             state.peek().document().block(image).unwrap().attrs().text(ALIGN),
@@ -1542,13 +1553,13 @@ mod tests {
         assert!((centered - centered_origin).abs() < 2., "center origin was {centered}");
 
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.move_cursor(center(placeholder));
+        runner.move_cursor_to(center(placeholder));
         sync(&mut runner);
         let button = label_area(&runner, "Align").expect("align button");
-        runner.click_cursor(center(button));
+        runner.click_at(center(button));
         sync(&mut runner);
         let right = label_area(&runner, "Right").expect("right option");
-        runner.click_cursor(center(right));
+        runner.click_at(center(right));
         sync(&mut runner);
         assert_eq!(
             state.peek().document().block(image).unwrap().attrs().text(ALIGN),
@@ -1565,16 +1576,16 @@ mod tests {
         let (editor, image, _) = image_editor(None, None);
         let (mut runner, state) = launch(editor);
         let before = paragraph_area(&runner, "before").expect("before paragraph");
-        runner.click_cursor(center(before));
+        runner.click_at(center(before));
         sync(&mut runner);
         let caret_before = state.peek().caret();
         assert_ne!(caret_before.block_id, image);
 
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.move_cursor(center(placeholder));
+        runner.move_cursor_to(center(placeholder));
         sync(&mut runner);
         let button = label_area(&runner, "Align").expect("align button");
-        runner.click_cursor(center(button));
+        runner.click_at(center(button));
         sync(&mut runner);
         assert!(label_area(&runner, "Left").is_some());
         assert!(label_area(&runner, "Center").is_some());
@@ -1604,13 +1615,13 @@ mod tests {
         let (editor, image, _) = image_editor(None, None);
         let (mut runner, state) = launch(editor);
         let before = paragraph_area(&runner, "before").expect("before paragraph");
-        runner.click_cursor(center(before));
+        runner.click_at(center(before));
         sync(&mut runner);
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.move_cursor(center(placeholder));
+        runner.move_cursor_to(center(placeholder));
         sync(&mut runner);
         let button = label_area(&runner, "Align").expect("align button");
-        runner.click_cursor(center(button));
+        runner.click_at(center(button));
         sync(&mut runner);
         assert!(label_area(&runner, "Left").is_some());
 
@@ -1635,14 +1646,14 @@ mod tests {
 
         let y = (area.origin.y + area.size.height / 2.) as f64;
         let handle_x = (area.origin.x + area.size.width - 2.) as f64;
-        runner.move_cursor((handle_x, y));
+        runner.move_cursor_to((handle_x, y));
         sync(&mut runner);
-        runner.press_cursor((handle_x, y));
+        runner.press_at((handle_x, y));
         sync(&mut runner);
-        runner.move_cursor((handle_x + 95., y));
+        runner.move_cursor_to((handle_x + 95., y));
         sync(&mut runner);
         assert_eq!(runner.cursor_icon(), CursorIcon::EResize);
-        runner.release_cursor((handle_x + 95., y));
+        runner.release_at((handle_x + 95., y));
         sync(&mut runner);
         assert_ne!(runner.cursor_icon(), CursorIcon::EResize);
 
@@ -1654,14 +1665,14 @@ mod tests {
 
         let y = (resized.origin.y + resized.size.height / 2.) as f64;
         let left_handle_x = (resized.origin.x + 2.) as f64;
-        runner.move_cursor((left_handle_x, y));
+        runner.move_cursor_to((left_handle_x, y));
         sync(&mut runner);
-        runner.press_cursor((left_handle_x, y));
+        runner.press_at((left_handle_x, y));
         sync(&mut runner);
-        runner.move_cursor((left_handle_x - 95., y));
+        runner.move_cursor_to((left_handle_x - 95., y));
         sync(&mut runner);
         assert_eq!(runner.cursor_icon(), CursorIcon::WResize);
-        runner.release_cursor((left_handle_x - 95., y));
+        runner.release_at((left_handle_x - 95., y));
         sync(&mut runner);
         assert_ne!(runner.cursor_icon(), CursorIcon::WResize);
 
@@ -1688,7 +1699,7 @@ mod tests {
         }
         let (mut runner, state) = launch(editor);
         let placeholder = label_area(&runner, "Image has no valid URL").expect("image placeholder");
-        runner.click_cursor(center(placeholder));
+        runner.click_at(center(placeholder));
         sync(&mut runner);
         runner.send_event(PlatformEvent::Keyboard {
             name: KeyboardEventName::KeyDown,
@@ -1698,12 +1709,12 @@ mod tests {
         });
         sync(&mut runner);
         let input = paragraph_area(&runner, "https://...").expect("url input");
-        runner.click_cursor(center(input));
+        runner.click_at(center(input));
         sync(&mut runner);
         runner.write_text("http://127.0.0.1:1/image.png");
         sync(&mut runner);
         let save = label_area(&runner, "Save").expect("save button");
-        runner.click_cursor(center(save));
+        runner.click_at(center(save));
         sync(&mut runner);
 
         let attrs = state.peek().document().block(image).unwrap().attrs().clone();

@@ -8,6 +8,7 @@ publish = false
 editor = { path = "../../editor" }
 freya.workspace = true
 keymap = { path = "../../keymap" }
+theme = { path = "../../theme" }
 tree-sitter = "0.26"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"

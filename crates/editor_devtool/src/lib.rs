@@ -9,6 +9,6 @@ mod performance_tab;
 mod shortcut;
 mod ui;
 
-pub use devtool::DevtoolWindow;
+pub use devtool::{DevtoolWindow, ThemePalette};
 pub use performance::{PerformancePlugin, PerformanceProbe};
 pub use shortcut::{DevtoolWindowHandle, use_devtool_window};

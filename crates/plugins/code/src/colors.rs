@@ -1,6 +1,7 @@
 //! The color slots a code block reads from the editor theme.
 
 use freya::prelude::*;
+use theme::{ColorSlot, Theme, ThemeColor, ThemeToken};
 
 /// The colors a code block is drawn with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,9 +27,9 @@ impl CodeColor {
         CodeColor::Type,
     ];
 
-    /// The key the editor theme stores this color under.
-    pub const fn key(self) -> &'static str {
-        match self {
+    /// The slot the editor theme stores this color under.
+    pub const fn slot(self) -> ColorSlot {
+        ColorSlot::new(match self {
             Self::Background => "code.background",
             Self::Keyword => "code.keyword",
             Self::String => "code.string",
@@ -36,11 +37,24 @@ impl CodeColor {
             Self::Number => "code.number",
             Self::Function => "code.function",
             Self::Type => "code.type",
-        }
+        })
     }
 }
 
-/// The color the editor theme stores for `role`, if it stores one.
-pub(super) fn color(theme: &Theme, role: CodeColor) -> Option<Color> {
-    theme.variables.try_get::<Color>(role.key()).copied()
+impl ThemeToken for CodeColor {
+    fn resolve(self, theme: &Theme) -> Color {
+        if let Some(color) = theme.slot(self.slot()) {
+            return color;
+        }
+
+        match self {
+            Self::Background => theme.color(ThemeColor::BgSurface),
+            Self::Keyword => theme.color(ThemeColor::TextAccent),
+            Self::String => theme.color(ThemeColor::TextSuccess),
+            Self::Comment => theme.color(ThemeColor::TextMuted),
+            Self::Number => theme.color(ThemeColor::TextWarning),
+            Self::Function => theme.color(ThemeColor::TextDanger),
+            Self::Type => theme.color(ThemeColor::TextInfo),
+        }
+    }
 }

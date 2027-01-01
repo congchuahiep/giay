@@ -575,7 +575,7 @@ mod tests {
         let area = label_area(&runner, "Dũng").expect("the popup shows Dũng");
         let x = (area.origin.x + area.size.width / 2.) as f64;
         let y = (area.origin.y + area.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         for _ in 0..3 {
             runner.sync_and_update();
         }
@@ -612,7 +612,7 @@ mod tests {
         let item = label_area(&runner, "Dũng").expect("the Dũng item");
         let x = (item.origin.x + item.size.width / 2.) as f64;
         let y = (item.origin.y + item.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         for _ in 0..3 {
             runner.sync_and_update();
         }
@@ -634,7 +634,7 @@ mod tests {
         press_ctrl(&mut runner, "k");
         assert!(label_exists(&runner, "Alice"));
 
-        runner.click_cursor((10., 10.));
+        runner.click_at((10., 10.));
         for _ in 0..3 {
             runner.sync_and_update();
         }
@@ -657,7 +657,7 @@ mod tests {
             .expect("the sidebar non-modal picker trigger");
         let x = (trigger.origin.x + trigger.size.width / 2.) as f64;
         let y = (trigger.origin.y + trigger.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         for _ in 0..3 {
             runner.sync_and_update();
         }
@@ -673,7 +673,7 @@ mod tests {
         runner.sync_and_update();
 
         let before = label_area(&runner, "Scroll section 2").expect("section 2");
-        runner.scroll((600., 550.), (0., -100.));
+        runner.scroll_at((600., 550.), (0., -100.));
         let after = label_area(&runner, "Scroll section 2").expect("section 2");
 
         assert_eq!(before.origin.y - after.origin.y, 100.);
@@ -692,7 +692,7 @@ mod tests {
 
         let x = (first_before.origin.x + first_before.size.width / 2.) as f64;
         let y = (first_before.origin.y + first_before.size.height / 2.) as f64;
-        runner.scroll((x, y), (0., -100.));
+        runner.scroll_at((x, y), (0., -100.));
 
         let panel_after = surface_area(&runner, true).expect("the panel box");
         let first_after = label_area(&runner, "Alice").expect("first person");
@@ -714,11 +714,11 @@ mod tests {
         let x = (first_before.origin.x + first_before.size.width / 2.) as f64;
         let y = (first_before.origin.y + first_before.size.height / 2.) as f64;
 
-        runner.scroll((x, y), (0., -1000.));
+        runner.scroll_at((x, y), (0., -1000.));
         let first_after = label_area(&runner, "Alice").expect("first person");
         assert!(first_after.origin.y < first_before.origin.y);
 
-        runner.scroll((x, y), (0., -100.));
+        runner.scroll_at((x, y), (0., -100.));
         let page_after = label_area(&runner, "Scroll section 2").expect("section 2");
         assert_eq!(page_before.origin.y, page_after.origin.y);
     }
@@ -808,7 +808,7 @@ mod tests {
         let page_before = label_area(&runner, "Scroll section 2").expect("section 2");
         let x = (first_before.origin.x + first_before.size.width / 2.) as f64;
         let y = (first_before.origin.y + first_before.size.height / 2.) as f64;
-        runner.scroll((x, y), (0., -100.));
+        runner.scroll_at((x, y), (0., -100.));
 
         let first_after = label_area(&runner, "Alice").expect("first person");
         let page_after = label_area(&runner, "Scroll section 2").expect("section 2");
@@ -823,7 +823,7 @@ mod tests {
 
         press_ctrl(&mut runner, "k");
         let before = label_area(&runner, "Scroll section 2").expect("section 2");
-        runner.scroll((600., 550.), (0., -100.));
+        runner.scroll_at((600., 550.), (0., -100.));
         let after = label_area(&runner, "Scroll section 2").expect("section 2");
         assert_eq!(before.origin.y - after.origin.y, 100.);
 
@@ -831,7 +831,7 @@ mod tests {
         runner.sync_and_update();
         press_ctrl(&mut runner, "m");
         let before = label_area(&runner, "Scroll section 2").expect("section 2");
-        runner.scroll((600., 550.), (0., -100.));
+        runner.scroll_at((600., 550.), (0., -100.));
         let after = label_area(&runner, "Scroll section 2").expect("section 2");
         assert_eq!(before.origin.y, after.origin.y);
     }
@@ -857,7 +857,7 @@ mod tests {
     fn click_trigger_and_close(runner: &mut TestingRunner, trigger: Area) {
         let x = (trigger.origin.x + trigger.size.width / 2.) as f64;
         let y = (trigger.origin.y + trigger.size.height / 2.) as f64;
-        runner.click_cursor((x, y));
+        runner.click_at((x, y));
         for _ in 0..3 {
             runner.sync_and_update();
         }
@@ -906,19 +906,19 @@ mod tests {
         let x = 792.;
         let y = 15.;
 
-        runner.press_cursor((x, y));
-        runner.move_cursor((x, y + 40.));
+        runner.press_at((x, y));
+        runner.move_cursor_to((x, y + 40.));
         let dragged = label_area(&runner, "Scroll section 2").expect("section 2");
         assert!(before.origin.y - dragged.origin.y > 0.);
 
-        runner.release_cursor((x, y + 40.));
-        runner.move_cursor((x, y + 120.));
+        runner.release_at((x, y + 40.));
+        runner.move_cursor_to((x, y + 120.));
         assert_eq!(
             label_area(&runner, "Scroll section 2").expect("section 2").origin.y,
             dragged.origin.y,
         );
 
-        runner.click_cursor((x, 500.));
+        runner.click_at((x, 500.));
         let jumped = label_area(&runner, "Scroll section 2").expect("section 2");
         assert!(jumped.origin.y < dragged.origin.y);
     }
@@ -930,7 +930,7 @@ mod tests {
 
         let picker_before = label_area(&runner, "Sidebar non-modal").expect("sidebar picker title");
         let content_before = label_area(&runner, "Scroll section 2").expect("section 2");
-        runner.scroll((600., 550.), (0., -100.));
+        runner.scroll_at((600., 550.), (0., -100.));
         let picker_after = label_area(&runner, "Sidebar non-modal").expect("sidebar picker title");
         let content_after = label_area(&runner, "Scroll section 2").expect("section 2");
 

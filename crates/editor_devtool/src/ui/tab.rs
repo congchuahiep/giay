@@ -1,6 +1,7 @@
 //! A tab button for switching between sections.
 
 use freya::prelude::*;
+use theme::{ThemeColor, use_theme};
 
 /// A tab button showing selected styling and reporting when it is pressed.
 #[derive(PartialEq)]
@@ -36,11 +37,11 @@ impl Component for TabButton {
         let (surface, active_surface, border, text, muted) = {
             let theme = theme.read();
             (
-                theme.color(ColorRole::SurfaceSecondary),
-                theme.color(ColorRole::Active),
-                theme.color(ColorRole::Border),
-                theme.color(ColorRole::TextPrimary),
-                theme.color(ColorRole::TextSecondary),
+                theme.color(ThemeColor::BgHover),
+                theme.color(ThemeColor::BgSelected),
+                theme.color(ThemeColor::Border),
+                theme.color(ThemeColor::Text),
+                theme.color(ThemeColor::TextSecondary),
             )
         };
         let on_press = self.on_press.clone();
